@@ -6,6 +6,7 @@ import { useFileUpload } from "@/hooks/use-file-upload"
 import { MessageRenderer } from "./message-renderer"
 import { isActivityLogMessage } from "./message-filter"
 import { OrchestratorStatusBanner } from "./orchestrator-status-banner"
+import { ChatScopeChip } from "@/components/chat-scope-chip"
 import type { ChannelMessage } from "@/stores/channel-store"
 
 /**
@@ -50,6 +51,10 @@ export function MobileChannelPanel({
   const postMessage = useChannelStore((s) => s.postMessage)
 
   const channel = channels.find((c) => c.id === activeChannelId)
+  const isHomebase = !activeChannelId || activeChannelId === "ch-system" || channel?.type === "system"
+  const scopeLabel = isHomebase
+    ? "HomeBase"
+    : `#${channel?.name.replace(/^#/, "") || "workstream"}`
   const projectName = channel?.project_names?.[0] || channel?.name.replace(/^#/, "").split("/")[0] || ""
 
   const orchestrator = useOrchestrator({
@@ -96,45 +101,97 @@ export function MobileChannelPanel({
 
   // ── Inline embedded view (Mobile & Kiosk tabs) ──
   if (inline) {
+    const showUtilityStrip = !hideHeader || !isHomebase || activityCount > 0 || Boolean(channel?.auto_mode)
+
     return (
       <div className="flex-1 flex flex-col min-h-0 bg-gray-900 overflow-hidden">
-        {!hideHeader && (
-          <div className="flex items-center gap-3 px-4 py-2 border-b border-gray-800 flex-shrink-0">
-            <div className="flex-1 min-w-0">
-              <span className="text-sm font-semibold text-gray-200 truncate">
-                {channel?.name.replace(/^#/, "") || "Chat"}
+        {showUtilityStrip && (
+          <div className="flex items-center gap-2 px-3 py-1.5 border-b border-gray-800/80 bg-gray-950/50 flex-shrink-0">
+            {hideHeader ? (
+              <ChatScopeChip compact />
+            ) : (
+              <div className="flex-1 min-w-0">
+                <span className="text-sm font-semibold text-gray-200 truncate">
+                  {isHomebase ? "HomeBase" : channel?.name.replace(/^#/, "") || "Chat"}
+                </span>
+                {projectName && !isHomebase && (
+                  <span className="text-xs text-gray-400 ml-2">{projectName}</span>
+                )}
+              </div>
+            )}
+            {channel?.auto_mode && (
+              <span className="text-[10px] bg-yellow-600/30 text-yellow-400 px-2 py-0.5 rounded font-medium flex-shrink-0">
+                Auto
               </span>
-              {projectName && (
-                <span className="text-xs text-gray-400 ml-2">{projectName}</span>
+            )}
+            <div className="ml-auto flex items-center gap-1.5">
+              {activityCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setShowActivityLogs((v) => !v)}
+                  className={`rounded-full border px-2.5 py-0.5 text-[11px] whitespace-nowrap transition-colors min-h-[28px] ${
+                    showActivityLogs
+                      ? "border-blue-500/50 bg-blue-950/50 text-blue-200"
+                      : "border-gray-700 bg-gray-800/90 text-gray-400 hover:text-gray-200"
+                  }`}
+                  title={showActivityLogs ? "Hide background goal/system activity logs" : "Show background goal/system activity logs"}
+                >
+                  {showActivityLogs ? `Logs on (${activityCount})` : `Logs (${activityCount})`}
+                </button>
+              )}
+              {!sending && visibleMessages.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => { void sendToChannel("Brief me") }}
+                  className="rounded-full border border-gray-700 bg-gray-800/90 px-2.5 py-0.5 text-[11px] text-gray-300 hover:border-blue-500/50 hover:text-blue-300 whitespace-nowrap transition-colors min-h-[28px]"
+                  title="Get an instant status brief"
+                >
+                  ⚡ Brief
+                </button>
               )}
             </div>
-            {channel?.auto_mode && (
-              <span className="text-[10px] bg-yellow-600/30 text-yellow-400 px-2 py-0.5 rounded font-medium">Auto</span>
-            )}
-            {activityCount > 0 && (
-              <button
-                type="button"
-                onClick={() => setShowActivityLogs((v) => !v)}
-                className={`rounded-full border px-2 py-0.5 text-[10px] ${
-                  showActivityLogs
-                    ? "border-blue-500/50 bg-blue-950/50 text-blue-200"
-                    : "border-gray-700 bg-gray-800 text-gray-400"
-                }`}
-              >
-                {showActivityLogs ? `Logs on (${activityCount})` : `Logs (${activityCount})`}
-              </button>
-            )}
           </div>
         )}
 
         {/* Messages */}
         <div className="flex-1 overflow-y-auto px-4 py-3 space-y-3">
           {visibleMessages.length === 0 && (
-            <div className="text-center py-12">
-              <p className="text-gray-400 text-sm font-medium">Start a conversation with HomeBase</p>
-              <p className="text-gray-500 text-xs mt-1 max-w-xs mx-auto">
-                Ask a question, propose a goal, run shell commands, or supervise active workers.
-              </p>
+            <div className="text-center py-10 space-y-3">
+              <div>
+                <p className="text-gray-300 text-sm font-medium">{scopeLabel}</p>
+                <p className="text-gray-500 text-xs mt-1 max-w-xs mx-auto">
+                  Ask about this workspace, get a quick brief, or coordinate goals.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                <button
+                  type="button"
+                  disabled={sending}
+                  onClick={() => { void sendToChannel("Brief me") }}
+                  className="rounded-full border border-blue-500/40 bg-blue-500/10 px-3 py-1.5 text-xs font-medium text-blue-200 hover:bg-blue-500/20 disabled:opacity-50 min-h-[34px]"
+                >
+                  ⚡ Brief me
+                </button>
+                <button
+                  type="button"
+                  disabled={sending}
+                  onClick={() => { void sendToChannel("What needs me") }}
+                  className="rounded-full border border-gray-700 bg-gray-800 px-3 py-1.5 text-xs font-medium text-gray-300 hover:border-amber-500/50 hover:text-amber-200 disabled:opacity-50 min-h-[34px]"
+                >
+                  🔔 What needs me
+                </button>
+              </div>
+              {activityCount > 0 && !showActivityLogs && (
+                <div>
+                  <button
+                    type="button"
+                    onClick={() => setShowActivityLogs(true)}
+                    className="text-xs text-gray-400 hover:text-gray-200 underline underline-offset-2"
+                  >
+                    Show {activityCount} background activity log{activityCount === 1 ? "" : "s"}
+                  </button>
+                </div>
+              )}
             </div>
           )}
           {visibleMessages.map((msg) => (
@@ -179,7 +236,7 @@ export function MobileChannelPanel({
             value={input}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); handleSend() } }}
-            placeholder={projectName ? `Message ${projectName}...` : "Message agent..."}
+            placeholder={isHomebase ? "Ask HomeBase…" : `Ask ${scopeLabel}…`}
             className="flex-1 min-w-0 px-4 py-2 text-sm bg-gray-800 border border-gray-700 rounded-full text-gray-200 outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
             disabled={sending}
           />
@@ -237,11 +294,20 @@ export function MobileChannelPanel({
         {/* Messages */}
         <div className="flex-1 overflow-y-auto px-4 py-3 space-y-3">
           {visibleMessages.length === 0 && (
-            <div className="text-center py-12">
-              <p className="text-gray-500 text-sm">Start a conversation</p>
-              <p className="text-gray-600 text-xs mt-1">
-                Try "show tasks", "open terminal", or describe what you want to build
+            <div className="text-center py-12 space-y-2">
+              <p className="text-gray-400 text-sm">{scopeLabel}</p>
+              <p className="text-gray-500 text-xs mt-1">
+                Try &quot;Brief me&quot;, &quot;What needs me&quot;, or describe a goal to run.
               </p>
+              {activityCount > 0 && !showActivityLogs && (
+                <button
+                  type="button"
+                  onClick={() => setShowActivityLogs(true)}
+                  className="text-xs text-gray-400 hover:text-gray-200 underline underline-offset-2"
+                >
+                  Show {activityCount} background activity log{activityCount === 1 ? "" : "s"}
+                </button>
+              )}
             </div>
           )}
           {visibleMessages.map((msg) => (

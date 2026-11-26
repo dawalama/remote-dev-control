@@ -100,15 +100,38 @@ export interface SessionInfo {
   archived_at?: string | null
 }
 
-const RECIPE_PILLS = [
-  { id: "auto", label: "Auto", icon: "✦", hint: "Auto-pick approach from your goal" },
-  { id: "bugfix", label: "Bugfix", icon: "🐞", hint: "Reproduce first → isolate root cause → regression test → minimal fix" },
-  { id: "feature", label: "Feature", icon: "✨", hint: "Plan contract & boundaries → implement → verify" },
-  { id: "refactor", label: "Refactor", icon: "🔧", hint: "Lock behavior with tests → incremental cleanup → verify zero drift" },
-  { id: "design-plan", label: "Plan", icon: "🗺", hint: "Read-only architecture & tradeoff plan (1-click Execute Plan after)" },
-  { id: "code-review", label: "Review", icon: "🔍", hint: "Paranoid diff review for bugs, races, edge cases & security" },
-  { id: "code-audit", label: "Audit", icon: "🛡", hint: "Full 5-category scored security & reliability audit" },
-] as const
+type RecipePill = { id: string; label: string; icon: string; hint: string; advisory?: boolean }
+
+const RECIPE_PILLS_BY_KIND: Record<"code" | "writing" | "video" | "general", readonly RecipePill[]> = {
+  code: [
+    { id: "auto", label: "Auto", icon: "✦", hint: "Auto-pick approach from your goal" },
+    { id: "bugfix", label: "Bugfix", icon: "🐞", hint: "Reproduce first → isolate root cause → regression test → minimal fix" },
+    { id: "feature", label: "Feature", icon: "✨", hint: "Plan contract & boundaries → implement → verify" },
+    { id: "refactor", label: "Refactor", icon: "🔧", hint: "Lock behavior with tests → incremental cleanup → verify zero drift" },
+    { id: "design-plan", label: "Plan", icon: "🗺", hint: "Read-only architecture & tradeoff plan (1-click Execute Plan after)", advisory: true },
+    { id: "code-review", label: "Review", icon: "🔍", hint: "Paranoid diff review for bugs, races, edge cases & security", advisory: true },
+    { id: "code-audit", label: "Audit", icon: "🛡", hint: "Full 5-category scored security & reliability audit", advisory: true },
+  ],
+  writing: [
+    { id: "auto", label: "Auto", icon: "✦", hint: "Auto-pick writing workflow from your goal" },
+    { id: "write-draft", label: "Draft", icon: "✍️", hint: "Outline thesis & examples → write a clean, structured draft", advisory: true },
+    { id: "write-edit", label: "Edit", icon: "✂️", hint: "Tighten clarity, flow, and structure while keeping your voice", advisory: true },
+    { id: "write-research", label: "Research", icon: "📚", hint: "Synthesize notes, facts, counter-arguments, and outlines", advisory: true },
+    { id: "write-repurpose", label: "Repurpose", icon: "🔁", hint: "Adapt a piece into newsletter, thread, or social variants", advisory: true },
+  ],
+  video: [
+    { id: "auto", label: "Auto", icon: "✦", hint: "Auto-pick video workflow from your goal" },
+    { id: "video-script", label: "Script", icon: "🎬", hint: "Hook-first script with spoken lines, pacing, and visual cues", advisory: true },
+    { id: "video-produce", label: "Produce", icon: "🎞️", hint: "Assemble cuts, captions, audio, or renders without touching raw footage" },
+    { id: "video-review", label: "Review", icon: "👁️", hint: "Critique hook, pacing, captions, and title/thumbnail angle", advisory: true },
+  ],
+  general: [
+    { id: "auto", label: "Auto", icon: "✦", hint: "Auto-pick workflow from your goal" },
+    { id: "general-task", label: "Task", icon: "⚡", hint: "Execute a bounded workspace task cleanly and summarize deliverables", advisory: true },
+    { id: "design-plan", label: "Plan", icon: "🗺", hint: "Compare options, tradeoffs, and concrete next steps", advisory: true },
+    { id: "write-research", label: "Research", icon: "📚", hint: "Synthesize notes, facts, and decision-ready briefs", advisory: true },
+  ],
+}
 
 const ROUTING_PROFILES = [
   { id: "balanced", label: "⚖ Balanced", title: "Balanced routing: reasoning plans/escalates/reviews, coding implements" },
@@ -116,8 +139,27 @@ const ROUTING_PROFILES = [
   { id: "fast", label: "⚡ Fast", title: "Fast/local tier for quick low-cost tasks" },
 ] as const
 
-function guessRecipeLabel(goal: string): string {
+function guessRecipeLabel(goal: string, kind: "code" | "writing" | "video" | "general" = "code"): string {
   const text = goal.trim()
+  if (kind === "writing") {
+    if (!text) return "Draft"
+    if (/\b(repurpose|thread|linkedin|twitter|newsletter|adapt|social|summary)\b/i.test(text)) return "Repurpose"
+    if (/\b(edit|proofread|tighten|polish|rewrite|cut|revise|tone|copyedit)\b/i.test(text)) return "Edit"
+    if (/\b(research|outline|fact[- ]?check|sources|notes|brief|synthesize)\b/i.test(text)) return "Research"
+    return "Draft"
+  }
+  if (kind === "video") {
+    if (!text) return "Script"
+    if (/\b(review|critique|feedback|thumbnail|title|pacing)\b/i.test(text)) return "Review"
+    if (/\b(cut|render|ffmpeg|caption|subtitle|srt|audio|trim|export|clip|remotion|assemble)\b/i.test(text)) return "Produce"
+    return "Script"
+  }
+  if (kind === "general") {
+    if (!text) return "Task"
+    if (/\b(research|analyze|compare|summarize|notes|brief)\b/i.test(text)) return "Research"
+    if (/\b(plan|roadmap|strategy|options|tradeoff|approach)\b/i.test(text)) return "Plan"
+    return "Task"
+  }
   if (!text) return "Feature"
   if (/\b(security audit|code audit|pentest|vulnerability scan)\b/i.test(text)) return "Audit"
   if (/\b(review|audit diff|check pr|inspect diff)\b/i.test(text)) return "Review"
@@ -311,6 +353,12 @@ export function SessionsCard({
     ? projects.filter((p) => workstreamProjects.includes(p.name))
     : projects
   const selectedProject = draft.project || availableProjects[0]?.name || (projects[0]?.name ?? "")
+  const selectedProjectObj =
+    availableProjects.find((p) => p.name === selectedProject) ??
+    projects.find((p) => p.name === selectedProject)
+  const projectKind = selectedProjectObj?.kind || "code"
+  const recipePills = RECIPE_PILLS_BY_KIND[projectKind] ?? RECIPE_PILLS_BY_KIND.code
+  const effectiveRecipeId = recipePills.some((r) => r.id === draft.recipeId) ? draft.recipeId : "auto"
 
   const fetchGitBranches = useCallback(async (projectName: string) => {
     if (!projectName) return
@@ -424,9 +472,9 @@ export function SessionsCard({
         acceptance_criteria: draft.criteria.split("\n").map((item) => item.trim()).filter(Boolean),
         provider: draft.provider,
         status: asStaged ? "proposed" : "pending",
-        worktree_mode: draft.worktreeMode,
+        worktree_mode: projectKind !== "code" && draft.worktreeMode === "isolated" ? "direct" : draft.worktreeMode,
         worktree_branch:
-          draft.worktreeMode === "isolated"
+          projectKind === "code" && draft.worktreeMode === "isolated"
             ? (draft.branchOption === "new"
                 ? draft.newBranchName.trim() || undefined
                 : draft.branchOption === "existing"
@@ -435,7 +483,7 @@ export function SessionsCard({
             : undefined,
         max_rounds: draft.maxRounds,
         verification_command: draft.verificationCommand.trim() || undefined,
-        recipe_id: draft.recipeId || undefined,
+        recipe_id: effectiveRecipeId || undefined,
         routing_profile: draft.routingProfile,
       })
 
@@ -650,7 +698,7 @@ export function SessionsCard({
 
   const activeRoutingMeta =
     ROUTING_PROFILES.find((p) => p.id === draft.routingProfile) ?? ROUTING_PROFILES[0]
-  const autoGuess = draft.recipeId === "auto" && draft.goal.trim() ? guessRecipeLabel(draft.goal) : null
+  const autoGuess = effectiveRecipeId === "auto" && draft.goal.trim() ? guessRecipeLabel(draft.goal, projectKind) : null
 
   return (
     <div className="space-y-3">
@@ -672,11 +720,11 @@ export function SessionsCard({
               className="min-w-[180px] flex-1 rounded border border-gray-800 bg-gray-950 px-3 py-1.5 text-xs sm:text-sm text-gray-100 placeholder:text-gray-500 focus:border-blue-500/60 focus:outline-none"
             />
 
-            <div className="flex items-center gap-1.5 flex-shrink-0 ml-auto">
+            <div className="flex w-full sm:w-auto items-center justify-between sm:justify-end gap-1.5 flex-shrink-0 sm:ml-auto">
               <button
                 type="button"
                 onClick={cycleMaxRounds}
-                className={`rounded border px-2 py-1 text-[11px] font-mono whitespace-nowrap transition-colors ${
+                className={`rounded border px-2 py-1.5 sm:py-1 text-[11px] font-mono whitespace-nowrap transition-colors ${
                   draft.maxRounds > 1
                     ? "border-emerald-500/40 bg-emerald-950/30 text-emerald-300 hover:bg-emerald-950/50"
                     : "border-gray-700 bg-gray-800 text-gray-400 hover:text-gray-200"
@@ -695,7 +743,7 @@ export function SessionsCard({
                     return next
                   })
                 }}
-                className={`rounded border px-2 py-1 text-[11px] whitespace-nowrap transition-colors ${
+                className={`rounded border px-2 py-1.5 sm:py-1 text-[11px] whitespace-nowrap transition-colors ${
                   showOptions || chosenFiles.length > 0 || draft.criteria.trim()
                     ? "border-blue-500/50 bg-blue-950/40 text-blue-300"
                     : "border-gray-700 bg-gray-800 text-gray-400 hover:text-gray-200"
@@ -705,40 +753,41 @@ export function SessionsCard({
                 ⚙ Options{chosenFiles.length > 0 ? ` (${chosenFiles.length})` : ""}
               </button>
 
-              <button
-                type="button"
-                disabled={creating || !draft.goal.trim() || !selectedProject}
-                onClick={() => void handleCreate(true)}
-                className="rounded border border-purple-500/40 bg-purple-950/30 px-2.5 py-1 text-xs font-medium text-purple-300 hover:bg-purple-900/40 disabled:opacity-40 whitespace-nowrap"
-                title="Stage goal on board without starting an agent immediately"
-              >
-                Stage
-              </button>
+              <div className="flex items-center gap-1.5 ml-auto sm:ml-0">
+                <button
+                  type="button"
+                  disabled={creating || !draft.goal.trim() || !selectedProject}
+                  onClick={() => void handleCreate(true)}
+                  className="rounded border border-purple-500/40 bg-purple-950/30 px-2.5 py-1.5 sm:py-1 text-xs font-medium text-purple-300 hover:bg-purple-900/40 disabled:opacity-40 whitespace-nowrap"
+                  title="Stage goal on board without starting an agent immediately"
+                >
+                  Stage
+                </button>
 
-              <button
-                type="submit"
-                disabled={creating || !draft.goal.trim() || !selectedProject}
-                className="rounded bg-blue-600 px-3 py-1 text-xs font-semibold text-white hover:bg-blue-500 disabled:opacity-40 whitespace-nowrap"
-              >
-                {creating ? "Starting…" : "⚡ Run"}
-              </button>
+                <button
+                  type="submit"
+                  disabled={creating || !draft.goal.trim() || !selectedProject}
+                  className="rounded bg-blue-600 px-3 py-1.5 sm:py-1 text-xs font-semibold text-white hover:bg-blue-500 disabled:opacity-40 whitespace-nowrap"
+                >
+                  {creating ? "Starting…" : "⚡ Run"}
+                </button>
+              </div>
             </div>
           </div>
 
-          {/* Compact Issue-Type Recipe + Multi-Model Routing Strip */}
-          <div className="mt-1.5 flex flex-wrap items-center gap-1 border-t border-gray-800/70 pt-1.5">
-            {RECIPE_PILLS.map((r) => {
-              const selected = draft.recipeId === r.id
+          {/* Compact Recipe + Multi-Model Routing Strip (adapts to project kind) */}
+          <div className="mt-1.5 flex items-center gap-1 overflow-x-auto no-scrollbar sm:flex-wrap border-t border-gray-800/70 pt-1.5">
+            {recipePills.map((r) => {
+              const selected = effectiveRecipeId === r.id
               return (
                 <button
                   key={r.id}
                   type="button"
                   onClick={() => {
-                    const advisory = r.id === "design-plan" || r.id === "code-review" || r.id === "code-audit"
                     setDraft((prev) => ({
                       ...prev,
                       recipeId: r.id,
-                      maxRounds: advisory ? 1 : prev.maxRounds === 1 ? 3 : prev.maxRounds,
+                      maxRounds: r.advisory ? 1 : prev.maxRounds === 1 ? 3 : prev.maxRounds,
                     }))
                   }}
                   title={r.hint}
@@ -1013,7 +1062,7 @@ export function SessionsCard({
             {archivedGoalCards.length > 0
               ? `All ${archivedGoalCards.length} goal${archivedGoalCards.length === 1 ? "" : "s"} here are archived. Expand Archived below to view or restore them.`
               : isSystemWorkstream
-                ? "No goals yet across HomeBase. Pick a workstream on the left to start your first goal."
+                ? "No goals yet across HomeBase. Pick a workstream to start your first goal."
                 : `No goals yet in ${activeChannel?.name || "this workstream"}. Type a goal above or pick a starter:`}
           </p>
           {!isSystemWorkstream && (
@@ -1314,6 +1363,7 @@ function AttentionColumnsGrid({
   const layout = useUIStore((state) => state.layout)
   const isMobile = layout === "mobile"
   const [viewMode, setViewMode] = useState<"stream" | "board">(isMobile ? "stream" : "board")
+  const effectiveViewMode = isMobile ? "stream" : viewMode
   const [laneFilter, setLaneFilter] = useState<"all" | "needs_attention" | "running" | "staged" | "accepted">("all")
 
   const totalCards = needsAttention.length + running.length + staged.length + accepted.length
@@ -1395,32 +1445,34 @@ function AttentionColumnsGrid({
           </button>
         </div>
 
-        {/* View Switcher: Stream vs Kanban Board */}
-        <div className="flex rounded-md border border-gray-700 bg-gray-800 p-0.5 flex-shrink-0">
-          <button
-            type="button"
-            onClick={() => setViewMode("stream")}
-            className={`rounded px-2.5 py-0.5 text-xs font-medium transition-colors ${
-              viewMode === "stream" ? "bg-blue-600 text-white" : "text-gray-400 hover:text-gray-200"
-            }`}
-            title="Stream View (Full-width touch cards)"
-          >
-            ≡ Stream
-          </button>
-          <button
-            type="button"
-            onClick={() => setViewMode("board")}
-            className={`rounded px-2.5 py-0.5 text-xs font-medium transition-colors ${
-              viewMode === "board" ? "bg-blue-600 text-white" : "text-gray-400 hover:text-gray-200"
-            }`}
-            title="Kanban Board View (Side-by-side columns)"
-          >
-            ⊞ Board
-          </button>
-        </div>
+        {/* View Switcher: Stream vs Kanban Board (hidden on phone — always Stream) */}
+        {!isMobile && (
+          <div className="flex rounded-md border border-gray-700 bg-gray-800 p-0.5 flex-shrink-0">
+            <button
+              type="button"
+              onClick={() => setViewMode("stream")}
+              className={`rounded px-2.5 py-0.5 text-xs font-medium transition-colors ${
+                effectiveViewMode === "stream" ? "bg-blue-600 text-white" : "text-gray-400 hover:text-gray-200"
+              }`}
+              title="Stream View (Full-width touch cards)"
+            >
+              ≡ Stream
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode("board")}
+              className={`rounded px-2.5 py-0.5 text-xs font-medium transition-colors ${
+                effectiveViewMode === "board" ? "bg-blue-600 text-white" : "text-gray-400 hover:text-gray-200"
+              }`}
+              title="Kanban Board View (Side-by-side columns)"
+            >
+              ⊞ Board
+            </button>
+          </div>
+        )}
       </div>
 
-      {viewMode === "stream" ? (
+      {effectiveViewMode === "stream" ? (
         /* ── Stream Mode (Touch-first Full-Width Cards) ── */
         <div className="space-y-4">
           {totalCards === 0 && (

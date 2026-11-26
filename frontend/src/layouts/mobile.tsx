@@ -25,6 +25,7 @@ import { RecordingPlayer } from "@/features/browser/recording-player"
 import { FloatingAgentPanel } from "@/features/browser/floating-agent-panel"
 import { useChannelStore } from "@/stores/channel-store"
 import { MobileChannelPanel } from "@/features/channels/mobile-channel-panel"
+import { isActivityLogMessage } from "@/features/channels/message-filter"
 import { WorkspaceSelectorSheet } from "@/features/channels/mobile-workspace-selector"
 import { WorkstreamGoalsWorkspace } from "@/features/sessions/sessions-hub"
 import { Sheet } from "@/features/mobile/sheet"
@@ -48,6 +49,8 @@ export function MobileLayout() {
   const disconnect = useStateStore((s) => s.disconnect)
   const connected = useStateStore((s) => s.connected)
   const serverState = useStateStore((s) => s.serverState)
+  const serverVersion = useStateStore((s) => s.serverVersion)
+  const versionMismatch = Boolean(serverVersion && serverVersion !== __APP_VERSION__)
   const terminals = useStateStore((s) => s.terminals)
   const processes = useStateStore((s) => s.actions)
   const toast = useUIStore((s) => s.toast)
@@ -61,8 +64,18 @@ export function MobileLayout() {
     return getActiveProjectNames()
   }, [terminals, processes])
 
-  // Navigation tab state
-  const [activeTab, setActiveTab] = useState<MobileNavTab>("chat")
+  // Navigation tab state — Goal-first default matching Desktop, persisted per device
+  const [activeTab, setActiveTabState] = useState<MobileNavTab>(() => {
+    const saved = typeof window !== "undefined" ? localStorage.getItem("rdc_mobile_tab") : null
+    if (saved === "goals" || saved === "chat" || saved === "terminals" || saved === "services") {
+      return saved
+    }
+    return "goals"
+  })
+  const setActiveTab = (tab: MobileNavTab) => {
+    localStorage.setItem("rdc_mobile_tab", tab)
+    setActiveTabState(tab)
+  }
 
   // Overlays and sheets
   const [workspaceSelectorOpen, setWorkspaceSelectorOpen] = useState(false)
@@ -91,6 +104,12 @@ export function MobileLayout() {
   const channels = useChannelStore((s) => s.channels)
   const activeChannelId = useChannelStore((s) => s.activeChannelId)
   const messages = useChannelStore((s) => s.messages)
+  const orchestratorRun = useChannelStore((s) =>
+    s.activeChannelId ? s.orchestratorStatus[s.activeChannelId] : undefined
+  )
+  const isOrchestratorBusy =
+    orchestratorRun?.status === "sending" || orchestratorRun?.status === "working"
+  const chatMessageCount = messages.filter((m) => !isActivityLogMessage(m)).length
 
   // Voice integration
   const terminalSendRef = useRef<((data: string) => void) | null>(null)
@@ -128,9 +147,11 @@ export function MobileLayout() {
 
     // Poll voice transcription indicator on animation frames
     let raf: number
+    let lastIndicator = ""
     const poll = () => {
-      if (indicatorRef.current !== voiceIndicator) {
-        setVoiceIndicator(indicatorRef.current)
+      if (indicatorRef.current !== lastIndicator) {
+        lastIndicator = indicatorRef.current
+        setVoiceIndicator(lastIndicator)
       }
       raf = requestAnimationFrame(poll)
     }
@@ -150,9 +171,12 @@ export function MobileLayout() {
   )
   const collectionName = collections.find((c) => c.id === currentCollection)?.name
   const currentChannel = channels.find((c) => c.id === activeChannelId)
-  const channelTitle = currentChannel
-    ? currentChannel.name.replace(/^#/, "")
-    : (!currentProject ? "All Workstreams" : currentProject)
+  const isHomebase = !activeChannelId || activeChannelId === "ch-system" || currentChannel?.type === "system"
+  const channelTitle = isHomebase
+    ? "HomeBase"
+    : currentChannel
+      ? currentChannel.name.replace(/^#/, "")
+      : (!currentProject ? "HomeBase" : currentProject)
 
   const handleSpawnTerminal = async (command?: string) => {
     if (!currentProject) {
@@ -276,11 +300,15 @@ export function MobileLayout() {
           </div>
 
           <button
-            className="w-9 h-9 rounded-lg flex items-center justify-center text-gray-400 hover:text-gray-100 hover:bg-gray-800 transition-colors text-lg"
+            className="relative w-9 h-9 rounded-lg flex items-center justify-center text-gray-400 hover:text-gray-100 hover:bg-gray-800 transition-colors text-lg"
             onClick={() => setHamburgerOpen(true)}
             aria-label="Open Settings and Menu"
+            title={versionMismatch ? `Menu (UI v${__APP_VERSION__} · Server v${serverVersion})` : "Menu"}
           >
             ☰
+            {versionMismatch && (
+              <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-amber-400" />
+            )}
           </button>
         </div>
       </header>
@@ -297,11 +325,12 @@ export function MobileLayout() {
 
       {/* ── Active Tab Viewport (100% Flex Height, Ergonomic) ── */}
       <main className="flex-1 flex flex-col min-h-0 overflow-hidden bg-gray-900">
-        {/* Tab 1: 💬 Workstream Chat (Inline, Native, No Modal) */}
+        {/* Tab 1: 💬 Workstream Chat (Inline, Decluttered — bottom nav already handles navigation) */}
         {activeTab === "chat" && (
           <MobileChannelPanel
             inline
             hideHeader
+            hideActions
             onOpenTerminal={async (project) => {
               const proj = project || currentProject
               if (!proj) { toast("Select a project first", "warning"); return }
@@ -333,7 +362,10 @@ export function MobileLayout() {
               />
             )}
 
-            <TerminalsCard onOpenTerminal={(id) => setTerminalOverlayId(id)} />
+            <TerminalsCard
+              onOpenTerminal={(id) => setTerminalOverlayId(id)}
+              onOpenGoals={() => setActiveTab("goals")}
+            />
 
             {/* Quick Starter Presets Bar */}
             <div className="rounded-lg border border-gray-800 bg-gray-850/70 p-3 space-y-2">
@@ -460,7 +492,7 @@ export function MobileLayout() {
         {/* Tab 4: 🎯 Goals & Supervised Sessions */}
         {activeTab === "goals" && (
           <div className="flex-1 flex flex-col min-h-0 bg-gray-900">
-            <WorkstreamGoalsWorkspace />
+            <WorkstreamGoalsWorkspace onOpenTerminal={(id) => setTerminalOverlayId(id)} />
           </div>
         )}
       </main>
@@ -472,6 +504,29 @@ export function MobileLayout() {
         className="flex-shrink-0 border-t border-gray-800 bg-gray-900/98 backdrop-blur px-2 py-1.5 z-40 safe-area-bottom shadow-lg"
       >
         <div className="grid grid-cols-4 gap-1">
+          {/* Goals Tab (Goal-first primary tab matching Desktop) */}
+          <button
+            role="tab"
+            aria-selected={activeTab === "goals"}
+            aria-label="Goals and Supervision Hub"
+            onClick={() => setActiveTab("goals")}
+            className={`flex flex-col items-center justify-center py-1 px-1 rounded-xl transition-all min-h-[50px] ${
+              activeTab === "goals"
+                ? "bg-blue-600/20 text-blue-400 font-bold"
+                : "text-gray-400 hover:text-gray-200 hover:bg-gray-800/50 font-medium"
+            }`}
+          >
+            <span className="text-lg relative leading-none mb-1">
+              🎯
+              {needsAttentionCount > 0 && (
+                <span className="absolute -top-1 -right-2 px-1.5 py-0.2 bg-amber-500 text-black text-[9px] font-extrabold rounded-full animate-pulse">
+                  {needsAttentionCount}
+                </span>
+              )}
+            </span>
+            <span className="text-[11px] tracking-tight">Goals</span>
+          </button>
+
           {/* Chat Tab */}
           <button
             role="tab"
@@ -486,11 +541,13 @@ export function MobileLayout() {
           >
             <span className="text-lg relative leading-none mb-1">
               💬
-              {messages.length > 0 && activeTab !== "chat" && (
+              {isOrchestratorBusy && activeTab !== "chat" ? (
+                <span className="absolute -top-1 -right-2 w-2.5 h-2.5 bg-blue-400 rounded-full animate-ping" />
+              ) : chatMessageCount > 0 && activeTab !== "chat" ? (
                 <span className="absolute -top-1 -right-2 px-1.5 py-0.2 bg-blue-600 text-white text-[9px] font-bold rounded-full">
-                  {messages.length}
+                  {chatMessageCount}
                 </span>
-              )}
+              ) : null}
             </span>
             <span className="text-[11px] tracking-tight">Chat</span>
           </button>
@@ -538,29 +595,6 @@ export function MobileLayout() {
             </span>
             <span className="text-[11px] tracking-tight">Services</span>
           </button>
-
-          {/* Goals Tab */}
-          <button
-            role="tab"
-            aria-selected={activeTab === "goals"}
-            aria-label="Goals and Supervision Hub"
-            onClick={() => setActiveTab("goals")}
-            className={`flex flex-col items-center justify-center py-1 px-1 rounded-xl transition-all min-h-[50px] ${
-              activeTab === "goals"
-                ? "bg-blue-600/20 text-blue-400 font-bold"
-                : "text-gray-400 hover:text-gray-200 hover:bg-gray-800/50 font-medium"
-            }`}
-          >
-            <span className="text-lg relative leading-none mb-1">
-              🎯
-              {needsAttentionCount > 0 && (
-                <span className="absolute -top-1 -right-2 px-1.5 py-0.2 bg-amber-500 text-black text-[9px] font-extrabold rounded-full animate-pulse">
-                  {needsAttentionCount}
-                </span>
-              )}
-            </span>
-            <span className="text-[11px] tracking-tight">Goals</span>
-          </button>
         </div>
       </nav>
 
@@ -590,7 +624,11 @@ export function MobileLayout() {
         <HamburgerSheet
           onClose={() => setHamburgerOpen(false)}
           onAddProject={() => { setHamburgerOpen(false); setAddProjectOpen(true) }}
-          onCreateTask={() => { setHamburgerOpen(false); setActiveTab("goals"); useUIStore.getState().setSessionsHubOpen(true) }}
+          onCreateTask={() => {
+            setHamburgerOpen(false)
+            setActiveTab("goals")
+            useUIStore.getState().setViewingSessionId(null)
+          }}
           onActivity={() => { setHamburgerOpen(false); setActivityOpen(true) }}
           onProjectSettings={() => { setHamburgerOpen(false); setProjectSettingsOpen(true) }}
           onWorkstreamSettings={() => { setHamburgerOpen(false); setWorkstreamSettingsOpen(true) }}

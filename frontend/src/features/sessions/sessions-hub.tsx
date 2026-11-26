@@ -5,7 +5,13 @@ import { SessionsCard } from "./sessions-card"
 import { AgentModeWorkspace } from "./agent-mode-workspace"
 import { SessionViewer } from "./session-viewer"
 
-export function WorkstreamGoalsWorkspace({ onCloseModal }: { onCloseModal?: () => void } = {}) {
+export function WorkstreamGoalsWorkspace({
+  onCloseModal,
+  onOpenTerminal,
+}: {
+  onCloseModal?: () => void
+  onOpenTerminal?: (terminalId: string) => void
+} = {}) {
   const layout = useUIStore((state) => state.layout)
   const operatingMode = useUIStore((state) => state.operatingMode)
   const setOperatingMode = useUIStore((state) => state.setOperatingMode)
@@ -24,11 +30,17 @@ export function WorkstreamGoalsWorkspace({ onCloseModal }: { onCloseModal?: () =
       Boolean(a.preview_url || a.port)
   )
   const isCompactView = layout !== "desktop" || Boolean(onCloseModal)
-  const showHeader = isCompactView || previewActions.length > 0
+  const isMobileEdgeToEdge = layout === "mobile" && !onCloseModal
+  const showCompactModeSwitch = isCompactView && activeChannel?.type !== "system"
+  const showHeader = showCompactModeSwitch || previewActions.length > 0 || Boolean(onCloseModal)
 
   if (viewingSessionId && !onCloseModal) {
     return (
-      <div className="flex-1 flex flex-col min-h-0 bg-gray-900 rounded-lg border border-gray-800 overflow-hidden">
+      <div
+        className={`flex-1 flex flex-col min-h-0 bg-gray-900 overflow-hidden ${
+          isMobileEdgeToEdge ? "" : "rounded-lg border border-gray-800"
+        }`}
+      >
         <SessionViewer
           key={viewingSessionId}
           sessionId={viewingSessionId}
@@ -39,44 +51,48 @@ export function WorkstreamGoalsWorkspace({ onCloseModal }: { onCloseModal?: () =
   }
 
   return (
-    <section className="flex-1 flex flex-col min-h-0 overflow-hidden rounded-lg border border-gray-800 bg-gray-900">
+    <section
+      className={`flex-1 flex flex-col min-h-0 overflow-hidden bg-gray-900 ${
+        isMobileEdgeToEdge ? "" : "rounded-lg border border-gray-800"
+      }`}
+    >
       {showHeader && (
         <header className="flex items-center justify-between gap-2 border-b border-gray-800 px-3 py-1.5 bg-gray-900/95 overflow-x-auto no-scrollbar">
           <div className="min-w-0 flex items-center gap-2 flex-shrink-0">
-            {isCompactView && (
-              activeChannel?.type === "system" ? (
+            {showCompactModeSwitch ? (
+              <div className="flex rounded-md border border-gray-700 bg-gray-950 p-0.5 flex-shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setOperatingMode("sessions")}
+                  className={`rounded px-2.5 py-1 text-xs font-medium whitespace-nowrap transition-colors ${
+                    operatingMode === "sessions"
+                      ? "bg-blue-600 text-white shadow-sm"
+                      : "text-gray-400 hover:text-gray-200"
+                  }`}
+                  title="Goals: 1 bounded outcome per isolated worktree with auto-verify loop and proof artifact"
+                >
+                  🎯 Goals
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setOperatingMode("agents")}
+                  className={`rounded px-2.5 py-1 text-xs font-medium whitespace-nowrap transition-colors ${
+                    operatingMode === "agents"
+                      ? "bg-blue-600 text-white shadow-sm"
+                      : "text-gray-400 hover:text-gray-200"
+                  }`}
+                  title="Agent Mode: Chat with persistent resident agents that create and complete task cards on the board"
+                >
+                  🤖 Agents
+                </button>
+              </div>
+            ) : (
+              Boolean(onCloseModal) && activeChannel?.type === "system" && (
                 <span className="text-sm font-semibold text-gray-100 whitespace-nowrap">HomeBase</span>
-              ) : (
-                <div className="flex rounded-md border border-gray-700 bg-gray-950 p-0.5 flex-shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => setOperatingMode("sessions")}
-                    className={`rounded px-2.5 py-0.5 text-xs font-medium whitespace-nowrap transition-colors ${
-                      operatingMode === "sessions"
-                        ? "bg-blue-600 text-white shadow-sm"
-                        : "text-gray-400 hover:text-gray-200"
-                    }`}
-                    title="Goals: 1 bounded outcome per isolated worktree with auto-verify loop and proof artifact"
-                  >
-                    🎯 Goals
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setOperatingMode("agents")}
-                    className={`rounded px-2.5 py-0.5 text-xs font-medium whitespace-nowrap transition-colors ${
-                      operatingMode === "agents"
-                        ? "bg-blue-600 text-white shadow-sm"
-                        : "text-gray-400 hover:text-gray-200"
-                    }`}
-                    title="Agent Mode: Chat with persistent resident agents that create and complete task cards on the board"
-                  >
-                    🤖 Agents
-                  </button>
-                </div>
               )
             )}
 
-            {isCompactView && activeChannel && (
+            {Boolean(onCloseModal) && activeChannel && activeChannel.type !== "system" && (
               <span className="text-xs px-2 py-0.5 rounded bg-blue-500/10 border border-blue-500/30 text-blue-300 font-mono font-medium truncate max-w-[160px]">
                 #{activeChannel.name.replace(/^#+/, "")}
               </span>
@@ -132,13 +148,15 @@ export function WorkstreamGoalsWorkspace({ onCloseModal }: { onCloseModal?: () =
         className={
           operatingMode === "agents" && activeChannel?.type !== "system"
             ? "flex-1 min-h-0 flex flex-col p-2.5 overflow-hidden gap-2.5"
-            : "flex-1 overflow-y-auto p-4 space-y-4"
+            : isMobileEdgeToEdge
+              ? "flex-1 overflow-y-auto p-3 space-y-3"
+              : "flex-1 overflow-y-auto p-4 space-y-4"
         }
       >
         {operatingMode === "agents" && activeChannel?.type !== "system" ? (
           <AgentModeWorkspace />
         ) : (
-          <SessionsCard />
+          <SessionsCard onOpenTerminal={onOpenTerminal} />
         )}
       </div>
     </section>

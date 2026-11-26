@@ -9,8 +9,10 @@ import { POST } from "@/lib/api"
 
 export function TerminalsCard({
   onOpenTerminal,
+  onOpenGoals,
 }: {
   onOpenTerminal: (id: string) => void
+  onOpenGoals?: () => void
 }) {
   const terminals = useStateStore((s) => s.terminals)
   const currentProject = useProjectStore((s) => s.currentProject)
@@ -19,6 +21,10 @@ export function TerminalsCard({
   const [spawning, setSpawning] = useState<string | null>(null)
   const presets = useTerminalPresetsStore((s) => s.presets)
   const loadPresets = useTerminalPresetsStore((s) => s.load)
+  const openGoals = () => {
+    if (onOpenGoals) onOpenGoals()
+    else useUIStore.getState().setSessionsHubOpen(true)
+  }
 
   useMountEffect(() => {
     loadPresets()
@@ -69,7 +75,7 @@ export function TerminalsCard({
     <div className="bg-gray-800 rounded-lg p-3">
       <div className="flex items-center justify-between mb-2">
         <h3 className="text-xs font-semibold text-gray-400 uppercase tracking-wider">
-          Goals &amp; Terminals
+          {onOpenGoals ? "Active Terminals" : "Goals & Terminals"}
         </h3>
         {filtered.length > 0 && (
           <span className="text-[10px] text-gray-500">{filtered.length}</span>
@@ -81,22 +87,22 @@ export function TerminalsCard({
           <p className="text-xs text-gray-500">
             {!currentProject
               ? "Select a project to start a goal loop or open a shell"
-              : "Start a supervised goal loop, or open a raw shell fallback"}
+              : "No active terminals — open a shell or run a supervised goal."}
           </p>
           {currentProject && (
             <div className="flex flex-wrap gap-2">
               <button
                 className="flex-1 flex items-center justify-center gap-2 px-3 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-xs font-medium text-white"
-                onClick={() => useUIStore.getState().setSessionsHubOpen(true)}
-              >
-                + Start Goal Loop
-              </button>
-              <button
-                className="flex items-center justify-center gap-2 px-3 py-2 rounded-lg bg-gray-700 hover:bg-gray-600 text-xs font-mono text-gray-200 disabled:opacity-50"
                 onClick={() => handleSpawn("")}
                 disabled={spawning !== null}
               >
-                &gt;_ Raw Shell
+                &gt;_ Open Shell
+              </button>
+              <button
+                className="flex items-center justify-center gap-2 px-3 py-2 rounded-lg bg-gray-700 hover:bg-gray-600 text-xs font-medium text-gray-200"
+                onClick={openGoals}
+              >
+                🎯 Goals
               </button>
             </div>
           )}
@@ -137,16 +143,16 @@ export function TerminalsCard({
           <div className="flex gap-2 pt-1">
             <button
               className="flex-1 py-1.5 rounded bg-blue-600/20 border border-blue-500/40 text-blue-300 text-xs font-medium"
-              onClick={() => useUIStore.getState().setSessionsHubOpen(true)}
-            >
-              + New Goal Loop
-            </button>
-            <button
-              className="px-3 py-1.5 rounded border border-dashed border-gray-600 text-gray-400 hover:text-gray-200 text-xs font-mono"
               onClick={() => handleSpawn("")}
               disabled={spawning !== null}
             >
-              + Shell
+              + New Shell
+            </button>
+            <button
+              className="px-3 py-1.5 rounded border border-gray-700 text-gray-300 hover:text-white text-xs font-medium"
+              onClick={openGoals}
+            >
+              🎯 Goals
             </button>
           </div>
         </div>

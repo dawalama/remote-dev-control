@@ -49,6 +49,7 @@ export function HamburgerSheet({
   const setLayout = useUIStore((s) => s.setLayout)
   const serverVersion = useStateStore((s) => s.serverVersion)
   const displayVersion = serverVersion || __APP_VERSION__
+  const versionMismatch = Boolean(serverVersion && serverVersion !== __APP_VERSION__)
 
   const handleRestart = async () => {
     if (!confirm("Restart the server?")) return
@@ -61,8 +62,20 @@ export function HamburgerSheet({
   return (
     <Sheet onClose={onClose} title={`REMOTE CTRL v${displayVersion}`}>
       <div className="space-y-1">
+        {versionMismatch && (
+          <div className="mb-2 flex items-center justify-between gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+            <span>UI v{__APP_VERSION__} · Server v{serverVersion}</span>
+            <button
+              type="button"
+              onClick={handleRestart}
+              className="rounded bg-amber-600 px-2 py-1 text-[11px] font-semibold text-white hover:bg-amber-500"
+            >
+              Restart
+            </button>
+          </div>
+        )}
         <MenuItem onClick={onAddProject}>Add Project</MenuItem>
-        <MenuItem onClick={onCreateTask}>Create Task</MenuItem>
+        <MenuItem onClick={onCreateTask}>New Goal</MenuItem>
         <MenuItem onClick={() => { window.location.href = "/kb" }}>Knowledge Base</MenuItem>
         <MenuItem onClick={onActivity}>Activity Log</MenuItem>
         <MenuItem onClick={onPairedDevices}>Paired Devices</MenuItem>

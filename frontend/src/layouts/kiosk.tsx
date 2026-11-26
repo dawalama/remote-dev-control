@@ -8,7 +8,6 @@ import { ContextsCard } from "@/features/mobile/contexts-card"
 import { BrowserCard } from "@/features/mobile/browser-card"
 import { TerminalOverlay } from "@/features/mobile/terminal-overlay"
 import { HamburgerSheet } from "@/features/mobile/hamburger-sheet"
-import { CreateTaskSheet } from "@/features/mobile/create-task-sheet"
 import { ActivitySheet } from "@/features/mobile/activity-sheet"
 import { UnifiedBrowserFullscreen } from "@/features/browser/unified-browser-panel"
 import { AddProjectSheet } from "@/features/mobile/add-project-sheet"
@@ -21,6 +20,7 @@ import { EmbeddedTerminal } from "@/features/terminal/embedded-terminal"
 import { FloatingAgentPanel } from "@/features/browser/floating-agent-panel"
 import { useChannelStore } from "@/stores/channel-store"
 import { MobileChannelPanel } from "@/features/channels/mobile-channel-panel"
+import { isActivityLogMessage } from "@/features/channels/message-filter"
 import { WorkspaceSelectorSheet } from "@/features/channels/mobile-workspace-selector"
 import { ProjectCard } from "@/features/mobile/project-card"
 import { useLogsStore } from "@/stores/logs-store"
@@ -28,7 +28,6 @@ import { Sheet } from "@/features/mobile/sheet"
 import { POST } from "@/lib/api"
 import { useTerminalStore } from "@/stores/terminal-store"
 import { useTerminalPresetsStore } from "@/stores/terminal-presets-store"
-import { getClientId, getClientName } from "@/lib/client-id"
 import { GlobalTextInput } from "@/components/global-text-input"
 import { useBrowserStore } from "@/stores/browser-store"
 import { useWorkstreamVoice } from "@/hooks/use-workstream-voice"
@@ -36,8 +35,8 @@ import { useMountEffect } from "@/hooks/use-mount-effect"
 import { WorkstreamGoalsWorkspace } from "@/features/sessions/sessions-hub"
 import type { BrowserSession, Action } from "@/types"
 
-export type KioskViewMode = "split" | "terminal" | "chat" | "preview" | "services" | "goals"
-export type KioskSideTab = "chat" | "services" | "preview" | "goals" | "project" | "attachments"
+export type KioskViewMode = "goals" | "chat" | "terminal" | "services" | "split"
+export type KioskSideTab = "chat" | "goals" | "services" | "context"
 
 export function KioskLayout() {
   const loadProjects = useProjectStore((s) => s.loadProjects)
@@ -49,6 +48,9 @@ export function KioskLayout() {
   const disconnect = useStateStore((s) => s.disconnect)
   const connected = useStateStore((s) => s.connected)
   const serverState = useStateStore((s) => s.serverState)
+  const serverVersion = useStateStore((s) => s.serverVersion)
+  const displayVersion = serverVersion || __APP_VERSION__
+  const versionMismatch = Boolean(serverVersion && serverVersion !== __APP_VERSION__)
   const terminals = useStateStore((s) => s.terminals)
   const processes = useStateStore((s) => s.actions)
   const toast = useUIStore((s) => s.toast)
@@ -57,10 +59,14 @@ export function KioskLayout() {
   const setWorkstreamSettingsOpen = useUIStore((s) => s.setWorkstreamSettingsOpen)
   const openProcessLog = useLogsStore((s) => s.openProcessLog)
 
-  // Primary view mode: default to terminal (clean, focused, full-width canvas) or user's saved preference
+  // Primary view mode: Goal-first default matching Desktop, preserving saved preference
   const [viewMode, setViewModeState] = useState<KioskViewMode>(() => {
     const saved = typeof window !== "undefined" ? localStorage.getItem("rdc_kiosk_view") : null
-    return (saved as KioskViewMode) || "terminal"
+    if (saved === "preview") return "services"
+    if (saved === "goals" || saved === "chat" || saved === "terminal" || saved === "services" || saved === "split") {
+      return saved
+    }
+    return "goals"
   })
 
   const setViewMode = (mode: KioskViewMode) => {
@@ -86,7 +92,6 @@ export function KioskLayout() {
 
   const [projectSheetOpen, setProjectSheetOpen] = useState(false)
   const [hamburgerOpen, setHamburgerOpen] = useState(false)
-  const [createTaskOpen, setCreateTaskOpen] = useState(false)
   const [activityOpen, setActivityOpen] = useState(false)
   const [terminalOverlayId, setTerminalOverlayId] = useState<string | null>(null)
   const [browserFullscreen, setBrowserFullscreen] = useState(false)
@@ -114,7 +119,10 @@ export function KioskLayout() {
       if (session) { toast("Terminal started", "success") }
       else { toast("Failed to create terminal", "error") }
     },
-    onCreateTask: () => setCreateTaskOpen(true),
+    onCreateTask: () => {
+      setViewMode("goals")
+      useUIStore.getState().setViewingSessionId(null)
+    },
     onOpenBrowser: () => setBrowserUrlOpen(true),
     onOpenActivity: () => setActivityOpen(true),
     onOpenMenu: () => setHamburgerOpen(true),
@@ -134,9 +142,11 @@ export function KioskLayout() {
 
     // Poll voice transcription indicator on animation frames
     let raf: number
+    let lastIndicator = ""
     const poll = () => {
-      if (indicatorRef.current !== voiceIndicator) {
-        setVoiceIndicator(indicatorRef.current)
+      if (indicatorRef.current !== lastIndicator) {
+        lastIndicator = indicatorRef.current
+        setVoiceIndicator(lastIndicator)
       }
       raf = requestAnimationFrame(poll)
     }
@@ -150,10 +160,22 @@ export function KioskLayout() {
   })
 
   const attentionTerminals = terminals.filter((t) => t.waiting_for_input)
-  const activeChannel = useChannelStore((s) => {
-    const ch = s.channels.find((c) => c.id === s.activeChannelId)
-    return ch ?? null
-  })
+  const activeChannelId = useChannelStore((s) => s.activeChannelId)
+  const channels = useChannelStore((s) => s.channels)
+  const messages = useChannelStore((s) => s.messages)
+  const orchestratorRun = useChannelStore((s) =>
+    s.activeChannelId ? s.orchestratorStatus[s.activeChannelId] : undefined
+  )
+  const isOrchestratorBusy =
+    orchestratorRun?.status === "sending" || orchestratorRun?.status === "working"
+  const chatMessageCount = messages.filter((m) => !isActivityLogMessage(m)).length
+  const activeChannel = channels.find((c) => c.id === activeChannelId) ?? null
+  const isHomebase = !activeChannelId || activeChannelId === "ch-system" || activeChannel?.type === "system"
+  const channelTitle = isHomebase
+    ? "HomeBase"
+    : activeChannel
+      ? activeChannel.name.replace(/^#/, "")
+      : (!currentProject ? "HomeBase" : currentProject)
   const workstreamProjects = activeChannel?.project_names && activeChannel.project_names.length > 0
     ? activeChannel.project_names
     : (currentProject ? [currentProject] : [])
@@ -201,31 +223,26 @@ export function KioskLayout() {
 
   return (
     <div className="h-app flex flex-col bg-gray-900 text-gray-100 overflow-hidden max-w-7xl mx-auto font-sans select-none">
-      {/* ── Top Touch Header (Accessible, Large Tap Targets) ── */}
-      <header className="flex items-center justify-between px-4 py-2 border-b border-gray-800 flex-shrink-0 bg-gray-900/98 z-30 min-h-[54px]">
+      {/* ── Single Clean Top Touch Header (Uncluttered, Large Tap Targets) ── */}
+      <header className="flex items-center justify-between gap-2 px-4 py-2 border-b border-gray-800 flex-shrink-0 bg-gray-900/98 z-30 min-h-[54px]">
         {/* Left: Workstream Selector */}
         <button
           className="flex items-center gap-2 py-1.5 px-3 rounded-xl bg-gray-800/80 border border-gray-700/60 hover:bg-gray-750 transition-colors min-w-0 max-w-[240px] min-h-[44px]"
           onClick={() => setProjectSheetOpen(true)}
-          aria-label="Select Workstream"
+          aria-label={`Select Workstream. Currently ${channelTitle}`}
         >
-          {collectionName && (
+          {collectionName && !isHomebase && (
             <span className="text-xs uppercase font-bold tracking-wider text-blue-400 truncate max-w-[70px]">
               {collectionName}
             </span>
           )}
           <span className="text-sm font-bold text-gray-100 truncate">
-            {(() => {
-              const ch = useChannelStore.getState().channels.find(
-                (c: { id: string }) => c.id === useChannelStore.getState().activeChannelId
-              )
-              return ch ? (ch as { name: string }).name.replace(/^#/, "") : (!currentProject ? "All" : currentProject)
-            })()}
+            {channelTitle}
           </span>
           <ChevronDown className="w-4 h-4 text-gray-400 flex-shrink-0" />
         </button>
 
-        {/* Center: View Mode Segmented Controls */}
+        {/* Center: Primary View Mode Switcher */}
         <div
           role="tablist"
           aria-label="Kiosk View Mode Switcher"
@@ -241,8 +258,31 @@ export function KioskLayout() {
                 : "text-gray-400 hover:text-gray-200 hover:bg-gray-700/50"
             }`}
           >
-            <span>🤖</span>
+            <span>🎯</span>
             <span className="hidden sm:inline">Workspace</span>
+            {needsAttentionCount > 0 && (
+              <span className="px-1.5 py-0.2 bg-amber-500 text-black text-[10px] font-extrabold rounded-full">
+                {needsAttentionCount}
+              </span>
+            )}
+          </button>
+          <button
+            role="tab"
+            aria-selected={viewMode === "chat"}
+            onClick={() => setViewMode("chat")}
+            className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all min-h-[38px] flex items-center gap-1.5 ${
+              viewMode === "chat"
+                ? "bg-blue-600 text-white shadow-sm"
+                : "text-gray-400 hover:text-gray-200 hover:bg-gray-700/50"
+            }`}
+          >
+            <span>💬</span>
+            <span className="hidden sm:inline">Chat</span>
+            {isOrchestratorBusy && viewMode !== "chat" ? (
+              <span className="w-2 h-2 rounded-full bg-blue-400 animate-ping" />
+            ) : chatMessageCount > 0 && viewMode !== "chat" ? (
+              <span className="text-[10px] font-mono opacity-80">{chatMessageCount}</span>
+            ) : null}
           </button>
           <button
             role="tab"
@@ -256,19 +296,9 @@ export function KioskLayout() {
           >
             <span>📟</span>
             <span className="hidden sm:inline">Shell</span>
-          </button>
-          <button
-            role="tab"
-            aria-selected={viewMode === "split"}
-            onClick={() => setViewMode("split")}
-            className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all min-h-[38px] flex items-center gap-1.5 ${
-              viewMode === "split"
-                ? "bg-blue-600 text-white shadow-sm"
-                : "text-gray-400 hover:text-gray-200 hover:bg-gray-700/50"
-            }`}
-          >
-            <span>◫</span>
-            <span className="hidden sm:inline">Split</span>
+            {attentionTerminals.length > 0 && (
+              <span className="w-2 h-2 rounded-full bg-amber-400 animate-ping" />
+            )}
           </button>
           <button
             role="tab"
@@ -282,10 +312,29 @@ export function KioskLayout() {
           >
             <span>⚡</span>
             <span className="hidden sm:inline">Services</span>
+            {processesWithPorts.length > 0 && (
+              <span className="px-1.5 py-0.2 bg-emerald-500/25 text-emerald-200 text-[10px] font-bold rounded-full">
+                {processesWithPorts.length}
+              </span>
+            )}
+          </button>
+          <button
+            role="tab"
+            aria-selected={viewMode === "split"}
+            onClick={() => setViewMode("split")}
+            className={`hidden lg:flex px-3 py-1.5 rounded-lg text-xs font-semibold transition-all min-h-[38px] items-center gap-1.5 ${
+              viewMode === "split"
+                ? "bg-blue-600 text-white shadow-sm"
+                : "text-gray-400 hover:text-gray-200 hover:bg-gray-700/50"
+            }`}
+            title="Side-by-side terminal and companion panel"
+          >
+            <span>◫</span>
+            <span>Split</span>
           </button>
         </div>
 
-        {/* Right: Status, Voice & Menu */}
+        {/* Right: Single Voice, Connection/Version & Menu */}
         <div className="flex items-center gap-2">
           <button
             onClick={voice.toggle}
@@ -301,24 +350,35 @@ export function KioskLayout() {
           </button>
 
           <div
-            className="flex items-center gap-1.5 px-2 py-1 rounded-lg bg-gray-850 border border-gray-800"
-            title={connected ? `Connected to HomeBase (${serverState})` : "Disconnected from HomeBase"}
+            className={`hidden md:flex items-center gap-1.5 px-2 py-1 rounded-lg border text-[11px] font-mono ${
+              versionMismatch
+                ? "border-amber-500/40 bg-amber-500/10 text-amber-300"
+                : "border-gray-800 bg-gray-850 text-gray-400"
+            }`}
+            title={
+              versionMismatch
+                ? `UI v${__APP_VERSION__} · Server v${serverVersion} (restart server to sync)`
+                : connected
+                  ? `Connected to HomeBase (${serverState}) · v${displayVersion}`
+                  : "Disconnected from HomeBase"
+            }
           >
             <span
-              className={`w-2.5 h-2.5 rounded-full ${connected ? "bg-emerald-500" : "bg-red-500"}`}
+              className={`w-2 h-2 rounded-full ${connected ? "bg-emerald-500" : "bg-red-500"}`}
             />
-            <span className="text-xs text-gray-400 font-mono hidden md:inline">
-              {getClientName() || getClientId().slice(0, 10)} ({serverState})
-            </span>
+            <span>v{displayVersion}</span>
           </div>
 
           <button
-            className="w-10 h-10 rounded-xl flex items-center justify-center text-gray-300 hover:text-white hover:bg-gray-800 transition-colors"
+            className="relative w-10 h-10 rounded-xl flex items-center justify-center text-gray-300 hover:text-white hover:bg-gray-800 transition-colors"
             onClick={() => setHamburgerOpen(true)}
-            title="Menu"
+            title={versionMismatch ? `Menu (UI v${__APP_VERSION__} · Server v${serverVersion})` : "Menu"}
             aria-label="Menu"
           >
             <Menu className="w-5 h-5" />
+            {versionMismatch && (
+              <span className="absolute top-2 right-2 w-2 h-2 rounded-full bg-amber-400" />
+            )}
           </button>
         </div>
       </header>
@@ -398,11 +458,15 @@ export function KioskLayout() {
                   }}
                   onPlayRecording={(id) => setPlayingRecording(id)}
                   onEditProject={() => setProjectSettingsOpen(true)}
-                  onCreateTask={() => setCreateTaskOpen(true)}
+                  onCreateTask={() => {
+                    setViewMode("goals")
+                    useUIStore.getState().setViewingSessionId(null)
+                  }}
                   onSpawnTerminal={handleSpawnTerminal}
                   onOpenBrowserUrl={() => setBrowserUrlOpen(true)}
                   onOpenActivity={() => setActivityOpen(true)}
                   onOpenMenu={() => setHamburgerOpen(true)}
+                  onOpenTerminal={(id) => setTerminalOverlayId(id)}
                 />
               </div>
             )}
@@ -416,19 +480,23 @@ export function KioskLayout() {
           </div>
         )}
 
-        {/* Focused Chat View (100% full width) */}
+        {/* Focused Chat View (100% full width, decluttered) */}
         {viewMode === "chat" && (
           <div className="h-full flex flex-col min-h-0 bg-gray-900 rounded-xl border border-gray-800 overflow-hidden">
             <MobileChannelPanel
               inline
               hideHeader
+              hideActions
               onOpenTerminal={async (project) => {
                 const proj = project || currentProject
                 if (!proj) return
                 await spawnTerminal(proj)
                 setViewMode("terminal")
               }}
-              onCreateTask={() => setCreateTaskOpen(true)}
+              onCreateTask={() => {
+                setViewMode("goals")
+                useUIStore.getState().setViewingSessionId(null)
+              }}
               onOpenBrowser={() => setBrowserUrlOpen(true)}
               onOpenActivity={() => setActivityOpen(true)}
               onOpenMenu={() => setHamburgerOpen(true)}
@@ -438,40 +506,79 @@ export function KioskLayout() {
           </div>
         )}
 
-        {/* Focused Live Preview View (100% full width) */}
-        {viewMode === "preview" && (
-          <div className="h-full flex flex-col min-h-0 bg-gray-900 rounded-xl border border-gray-800 overflow-hidden p-4">
-            <div className="flex items-center justify-between pb-3 border-b border-gray-800 flex-shrink-0">
-              <span className="text-sm font-bold text-gray-200">Shared Browser &amp; Live App Previews</span>
-              <button
-                onClick={() => setBrowserUrlOpen(true)}
-                className="px-3 py-1.5 rounded-lg bg-purple-600 hover:bg-purple-500 text-white text-xs font-semibold"
-              >
-                + Launch New URL
-              </button>
-            </div>
-            <div className="flex-1 overflow-y-auto pt-3">
-              <BrowserCard
-                onOpenSession={(session) => {
-                  useBrowserStore.getState().setActiveSession({
-                    id: session.session_id,
-                    target_url: "",
-                    status: "running",
-                    viewer_url: session.viewer_url,
-                  } as BrowserSession)
-                  setBrowserFullscreen(true)
-                }}
-                onPlayRecording={(id) => setPlayingRecording(id)}
-              />
-            </div>
-          </div>
-        )}
-
-        {/* Focused Services View (100% full width) */}
+        {/* Unified Services & Live Previews View */}
         {viewMode === "services" && (
-          <div className="h-full flex flex-col min-h-0 bg-gray-900 rounded-xl border border-gray-800 overflow-hidden p-4">
-            <div className="flex-1 overflow-y-auto">
-              <ProcessesCard onLogs={(id, name) => openProcessLog(id, name)} />
+          <div className="h-full grid grid-cols-1 lg:grid-cols-12 gap-3 min-h-0">
+            <div className="lg:col-span-7 flex flex-col min-h-0 bg-gray-900 rounded-xl border border-gray-800 overflow-hidden p-4">
+              <div className="flex-1 overflow-y-auto space-y-3">
+                {processesWithPorts.length > 0 && (
+                  <div className="rounded-lg border border-purple-500/40 bg-purple-950/20 p-3 space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-semibold text-purple-300">
+                        Running Web Services ({processesWithPorts.length})
+                      </span>
+                      <button
+                        onClick={() => setBrowserUrlOpen(true)}
+                        className="text-xs text-purple-300 hover:text-white font-medium underline"
+                      >
+                        + Open URL
+                      </button>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      {processesWithPorts.map((p) => (
+                        <button
+                          key={p.id}
+                          onClick={async () => {
+                            try {
+                              const params = new URLSearchParams({ target_url: `http://localhost:${p.port}` })
+                              const session = await POST<BrowserSession>(`/browser/start?${params}`)
+                              if (session) {
+                                useBrowserStore.getState().setActiveSession(session)
+                                setBrowserFullscreen(true)
+                              }
+                            } catch {
+                              toast("Failed to launch preview", "error")
+                            }
+                          }}
+                          className="px-3 py-1.5 rounded-lg bg-gray-800 hover:bg-gray-750 text-xs font-medium text-purple-200 border border-purple-500/30 flex items-center gap-2 min-h-[38px]"
+                        >
+                          <span className="w-2 h-2 rounded-full bg-emerald-400" />
+                          <span>{p.name || p.id}</span>
+                          <span className="text-purple-400 font-mono">:{p.port}</span>
+                          <span className="text-purple-300">→</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+                <ProcessesCard onLogs={(id, name) => openProcessLog(id, name)} />
+              </div>
+            </div>
+
+            <div className="lg:col-span-5 flex flex-col min-h-0 bg-gray-900 rounded-xl border border-gray-800 overflow-hidden p-4">
+              <div className="flex items-center justify-between pb-3 border-b border-gray-800 flex-shrink-0">
+                <span className="text-xs font-semibold text-gray-300 uppercase tracking-wider">Shared Browser &amp; Previews</span>
+                <button
+                  onClick={() => setBrowserUrlOpen(true)}
+                  className="px-3 py-1.5 rounded-lg bg-purple-600 hover:bg-purple-500 text-white text-xs font-semibold min-h-[34px]"
+                >
+                  + Open URL
+                </button>
+              </div>
+              <div className="flex-1 overflow-y-auto pt-3">
+                <BrowserCard
+                  onOpenSession={(session) => {
+                    useBrowserStore.getState().setActiveSession({
+                      id: session.session_id,
+                      target_url: "",
+                      status: "running",
+                      viewer_url: session.viewer_url,
+                    } as BrowserSession)
+                    setBrowserFullscreen(true)
+                  }}
+                  onPlayRecording={(id) => setPlayingRecording(id)}
+                />
+              </div>
             </div>
           </div>
         )}
@@ -479,7 +586,7 @@ export function KioskLayout() {
         {/* Focused Goals View (100% full width) */}
         {viewMode === "goals" && (
           <div className="h-full flex flex-col min-h-0 bg-gray-900 rounded-xl border border-gray-800 overflow-hidden">
-            <WorkstreamGoalsWorkspace />
+            <WorkstreamGoalsWorkspace onOpenTerminal={(id) => setTerminalOverlayId(id)} />
           </div>
         )}
       </main>
@@ -487,7 +594,7 @@ export function KioskLayout() {
       {/* Floating resume-preview pill */}
       {browserActiveSession && !browserFullscreen && (
         <button
-          className="fixed bottom-20 right-6 z-[100] flex items-center gap-2 px-4 py-2 rounded-full bg-purple-600 text-white text-sm shadow-xl font-medium"
+          className="fixed bottom-5 right-6 z-[100] flex items-center gap-2 px-4 py-2 rounded-full bg-purple-600 text-white text-sm shadow-xl font-medium"
           onClick={() => setBrowserFullscreen(true)}
         >
           <span className="w-2.5 h-2.5 rounded-full bg-green-400 animate-pulse" />
@@ -505,18 +612,6 @@ export function KioskLayout() {
         </div>
       )}
 
-      {/* ── Kiosk Touch Action Bar (Bottom) ── */}
-      <KioskActionBar
-        onCreateTask={() => setViewMode("goals")}
-        onSpawnTerminal={() => {
-          if (!currentProject) { toast("Select a project first", "warning"); return }
-          void handleSpawnTerminal("")
-        }}
-        onOpenActivity={() => setActivityOpen(true)}
-        onOpenMenu={() => setHamburgerOpen(true)}
-        voice={voice}
-      />
-
       {/* ── Modals & Overlays ── */}
       {terminalOverlayId && (
         <TerminalOverlay
@@ -531,11 +626,11 @@ export function KioskLayout() {
           position="top"
           onClose={() => setProjectSheetOpen(false)}
           onSelect={(channelId) => {
-            const { channels, selectChannel } = useChannelStore.getState()
+            const { channels: allChannels, selectChannel } = useChannelStore.getState()
             selectChannel(channelId)
-            const ch = channels.find((c: { id: string; project_names?: string[] }) => c.id === channelId)
-            if (ch && (ch as { project_names?: string[] }).project_names?.[0]) {
-              useProjectStore.getState().selectProject((ch as { project_names: string[] }).project_names[0])
+            const ch = allChannels.find((c) => c.id === channelId)
+            if (ch?.project_names?.[0]) {
+              useProjectStore.getState().selectProject(ch.project_names[0])
             }
           }}
         />
@@ -545,7 +640,11 @@ export function KioskLayout() {
         <HamburgerSheet
           onClose={() => setHamburgerOpen(false)}
           onAddProject={() => { setHamburgerOpen(false); setAddProjectOpen(true) }}
-          onCreateTask={() => { setHamburgerOpen(false); setCreateTaskOpen(true) }}
+          onCreateTask={() => {
+            setHamburgerOpen(false)
+            setViewMode("goals")
+            useUIStore.getState().setViewingSessionId(null)
+          }}
           onActivity={() => { setHamburgerOpen(false); setActivityOpen(true) }}
           onProjectSettings={() => { setHamburgerOpen(false); setProjectSettingsOpen(true) }}
           onWorkstreamSettings={() => { setHamburgerOpen(false); setWorkstreamSettingsOpen(true) }}
@@ -554,7 +653,6 @@ export function KioskLayout() {
         />
       )}
 
-      {createTaskOpen && <CreateTaskSheet onClose={() => setCreateTaskOpen(false)} />}
       {activityOpen && <ActivitySheet onClose={() => setActivityOpen(false)} />}
       {addProjectOpen && <AddProjectSheet onClose={() => setAddProjectOpen(false)} />}
       {pairedDevicesOpen && <PairedDevicesSheet onClose={() => setPairedDevicesOpen(false)} />}
@@ -644,6 +742,7 @@ function KioskSideTouchPanel({
   onOpenBrowserUrl,
   onOpenActivity,
   onOpenMenu,
+  onOpenTerminal,
   onClose,
 }: {
   activeTab: KioskSideTab
@@ -659,15 +758,14 @@ function KioskSideTouchPanel({
   onOpenBrowserUrl: () => void
   onOpenActivity: () => void
   onOpenMenu: () => void
+  onOpenTerminal?: (terminalId: string) => void
   onClose?: () => void
 }) {
   const tabs: { id: KioskSideTab; label: string; icon: string }[] = [
     { id: "chat", label: "Chat", icon: "💬" },
-    { id: "services", label: "Services", icon: "⚡" },
-    { id: "preview", label: "Preview", icon: "🌐" },
     { id: "goals", label: "Goals", icon: "🎯" },
-    { id: "project", label: "Project", icon: "📁" },
-    { id: "attachments", label: "Context", icon: "📎" },
+    { id: "services", label: "Services", icon: "⚡" },
+    { id: "context", label: "Context", icon: "📎" },
   ]
 
   return (
@@ -710,11 +808,12 @@ function KioskSideTouchPanel({
       </div>
 
       {/* Side Tab Body Viewport */}
-      <div className="flex-1 min-h-0 overflow-y-auto p-3">
+      <div className={`flex-1 min-h-0 ${activeTab === "chat" || activeTab === "goals" ? "flex flex-col overflow-hidden" : "overflow-y-auto p-3"}`}>
         {activeTab === "chat" && (
           <MobileChannelPanel
             inline
             hideHeader
+            hideActions
             onOpenTerminal={async (project) => {
               const proj = project || currentProject
               if (!proj) return
@@ -728,16 +827,14 @@ function KioskSideTouchPanel({
           />
         )}
 
-        {activeTab === "services" && (
-          <div className="space-y-3">
-            <ProcessesCard onLogs={onLogs} />
-          </div>
+        {activeTab === "goals" && (
+          <WorkstreamGoalsWorkspace onOpenTerminal={onOpenTerminal} />
         )}
 
-        {activeTab === "preview" && (
+        {activeTab === "services" && (
           <div className="space-y-3">
             <div className="flex items-center justify-between pb-2 border-b border-gray-800">
-              <span className="text-xs font-bold text-gray-300">Live Browser Sessions</span>
+              <span className="text-xs font-bold text-gray-300">Services &amp; Previews</span>
               <button
                 onClick={onOpenBrowserUrl}
                 className="px-2.5 py-1 rounded bg-purple-600 hover:bg-purple-500 text-white text-xs font-medium"
@@ -771,6 +868,7 @@ function KioskSideTouchPanel({
                 </div>
               </div>
             )}
+            <ProcessesCard onLogs={onLogs} />
             <BrowserCard
               onOpenSession={onOpenSession}
               onPlayRecording={onPlayRecording}
@@ -778,84 +876,12 @@ function KioskSideTouchPanel({
           </div>
         )}
 
-        {activeTab === "goals" && (
-          <div className="h-full">
-            <WorkstreamGoalsWorkspace />
+        {activeTab === "context" && (
+          <div className="space-y-3">
+            <ProjectCard onEdit={onEditProject} />
+            <ContextsCard defaultExpanded />
           </div>
         )}
-
-        {activeTab === "project" && (
-          <ProjectCard onEdit={onEditProject} />
-        )}
-
-        {activeTab === "attachments" && (
-          <ContextsCard defaultExpanded />
-        )}
-      </div>
-    </div>
-  )
-}
-
-function KioskActionBar({
-  onCreateTask,
-  onSpawnTerminal,
-  onOpenActivity,
-  onOpenMenu,
-  voice,
-}: {
-  onCreateTask: () => void
-  onSpawnTerminal: () => void
-  onOpenActivity: () => void
-  onOpenMenu: () => void
-  voice: { listening: boolean; toggle: () => void }
-}) {
-  return (
-    <div className="flex-shrink-0 border-t border-gray-800 bg-gray-900/98 z-30">
-      <div className="max-w-7xl mx-auto px-4 py-2">
-        <div className="flex gap-2.5">
-          <button
-            className="flex-1 py-2.5 text-sm rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-bold shadow-sm transition-colors min-h-[46px]"
-            onClick={onCreateTask}
-          >
-            + New Goal
-          </button>
-          <button
-            className="flex-1 py-2.5 text-sm rounded-xl bg-gray-800 hover:bg-gray-750 text-gray-200 font-mono font-medium border border-gray-700/60 transition-colors min-h-[46px]"
-            onClick={onSpawnTerminal}
-          >
-            &gt;_ New Shell
-          </button>
-          <button
-            className="flex-1 py-2.5 text-sm rounded-xl bg-gray-800 hover:bg-gray-750 text-gray-200 font-semibold border border-gray-700/60 transition-colors min-h-[46px]"
-            onClick={onOpenActivity}
-          >
-            📜 Activity Timeline
-          </button>
-
-          {/* Voice Dictation Button */}
-          <button
-            className={`w-12 py-2 rounded-xl flex items-center justify-center text-lg flex-shrink-0 transition-all min-h-[46px] ${
-              voice.listening
-                ? "bg-red-600 text-white animate-pulse shadow-md"
-                : "bg-gray-800 text-gray-300 hover:text-white hover:bg-gray-750 border border-gray-700/60"
-            }`}
-            onClick={voice.toggle}
-            title={voice.listening ? "Stop voice dictation" : "Start voice dictation"}
-            aria-label="Voice Dictation"
-          >
-            🎤
-          </button>
-
-          {/* Menu Button */}
-          <button
-            className="w-12 py-2 rounded-xl flex items-center justify-center text-gray-300 hover:text-white bg-gray-800 hover:bg-gray-750 border border-gray-700/60 flex-shrink-0 transition-colors min-h-[46px]"
-            onClick={onOpenMenu}
-            title="Menu"
-            aria-label="Menu"
-          >
-            ☰
-          </button>
-        </div>
       </div>
     </div>
   )
