@@ -1,4 +1,5 @@
 import { useState, useMemo, useRef } from "react"
+import { ChevronDown, Menu, MessageSquare, Mic, Server, Target, Terminal } from "lucide-react"
 import { useStateStore } from "@/stores/state-store"
 import { useProjectStore, getActiveProjectNames } from "@/stores/project-store"
 import { useUIStore } from "@/stores/ui-store"
@@ -226,12 +227,12 @@ export function MobileLayout() {
   return (
     <div className={`h-app flex flex-col bg-gray-900 text-gray-100 overflow-hidden ${maxW} mx-auto font-sans select-none`}>
       {/* ── Top Bar (Minimal, High-Contrast & Accessible) ── */}
-      <header className="flex items-center justify-between px-3.5 py-2 border-b border-gray-800 flex-shrink-0 bg-gray-900/95 backdrop-blur z-30 min-h-[50px]">
+      <header className="flex items-center justify-between px-3 py-1.5 border-b border-gray-800 flex-shrink-0 bg-gray-900/95 backdrop-blur z-30 min-h-[46px]">
         {/* Workstream Switcher */}
         <div className="flex items-center gap-1 min-w-0">
           {activeNames.length >= 2 && (
             <button
-              className="text-gray-400 hover:text-gray-100 text-base px-1.5 py-1 min-h-[40px] flex items-center"
+              className="text-gray-400 hover:text-gray-100 text-base px-1 py-1 min-h-[36px] flex items-center"
               onClick={(e) => { e.stopPropagation(); cycleActiveProject(-1) }}
               aria-label="Previous active project"
             >
@@ -239,7 +240,7 @@ export function MobileLayout() {
             </button>
           )}
           <button
-            className="flex items-center gap-1.5 py-1 px-2.5 rounded-lg bg-gray-800/80 border border-gray-700/60 hover:bg-gray-750 transition-colors min-w-0 max-w-[210px] min-h-[38px]"
+            className="flex items-center gap-1.5 py-1 px-2.5 rounded-lg bg-gray-800/80 border border-gray-700/60 hover:bg-gray-750 transition-colors min-w-0 max-w-[210px] min-h-[34px]"
             onClick={() => setWorkspaceSelectorOpen(true)}
             aria-label={`Select Workstream. Currently ${channelTitle}`}
           >
@@ -251,11 +252,11 @@ export function MobileLayout() {
             <span className="text-sm font-semibold text-gray-100 truncate">
               {channelTitle}
             </span>
-            <span className="text-gray-400 text-xs flex-shrink-0">▼</span>
+            <ChevronDown className="w-3.5 h-3.5 text-gray-400 flex-shrink-0" />
           </button>
           {activeNames.length >= 2 && (
             <button
-              className="text-gray-400 hover:text-gray-100 text-base px-1.5 py-1 min-h-[40px] flex items-center"
+              className="text-gray-400 hover:text-gray-100 text-base px-1 py-1 min-h-[36px] flex items-center"
               onClick={(e) => { e.stopPropagation(); cycleActiveProject(1) }}
               aria-label="Next active project"
             >
@@ -268,7 +269,7 @@ export function MobileLayout() {
         <div className="flex items-center gap-1.5">
           {browserActiveSession && !browserFullscreen && (
             <button
-              className="flex items-center gap-1 px-2.5 py-1 rounded-full bg-purple-600 text-white text-xs font-medium shadow-sm animate-pulse min-h-[34px]"
+              className="flex items-center gap-1 px-2.5 py-1 rounded-full bg-purple-600 text-white text-xs font-medium shadow-sm animate-pulse min-h-[32px]"
               onClick={() => setBrowserFullscreen(true)}
               aria-label="Resume Live Preview"
             >
@@ -279,7 +280,7 @@ export function MobileLayout() {
 
           <button
             onClick={voice.toggle}
-            className={`w-9 h-9 rounded-full flex items-center justify-center text-sm transition-all ${
+            className={`w-8 h-8 rounded-full flex items-center justify-center transition-all ${
               voice.listening
                 ? "bg-red-600 text-white animate-pulse shadow-md"
                 : "bg-gray-800 text-gray-300 hover:text-white hover:bg-gray-700"
@@ -287,27 +288,27 @@ export function MobileLayout() {
             title={voice.listening ? "Stop voice dictation" : "Start voice dictation"}
             aria-label="Voice Dictation"
           >
-            🎤
+            <Mic className="w-4 h-4" />
           </button>
 
           <div
-            className="flex items-center gap-1 px-1 py-1"
+            className="flex items-center px-0.5 py-1"
             title={connected ? `Connected (${serverState})` : "Disconnected from HomeBase"}
           >
             <span
-              className={`w-2.5 h-2.5 rounded-full ${connected ? "bg-emerald-500" : "bg-red-500"}`}
+              className={`w-2 h-2 rounded-full ${connected ? "bg-emerald-500" : "bg-red-500"}`}
             />
           </div>
 
           <button
-            className="relative w-9 h-9 rounded-lg flex items-center justify-center text-gray-400 hover:text-gray-100 hover:bg-gray-800 transition-colors text-lg"
+            className="relative w-8 h-8 rounded-lg flex items-center justify-center text-gray-400 hover:text-gray-100 hover:bg-gray-800 transition-colors"
             onClick={() => setHamburgerOpen(true)}
             aria-label="Open Settings and Menu"
             title={versionMismatch ? `Menu (UI v${__APP_VERSION__} · Server v${serverVersion})` : "Menu"}
           >
-            ☰
+            <Menu className="w-4 h-4" />
             {versionMismatch && (
-              <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-amber-400" />
+              <span className="absolute top-1 right-1 w-2 h-2 rounded-full bg-amber-400" />
             )}
           </button>
         </div>
@@ -497,34 +498,37 @@ export function MobileLayout() {
         )}
       </main>
 
-      {/* ── Ergonomic Bottom Navigation Bar (WCAG 2.5.5 ≥ 48px touch targets) ── */}
+      {/* ── Slim Native-Style Bottom Navigation Bar (44px targets + iOS safe-area) ── */}
       <nav
         role="tablist"
         aria-label="Mobile View Navigation"
-        className="flex-shrink-0 border-t border-gray-800 bg-gray-900/98 backdrop-blur px-2 py-1.5 z-40 safe-area-bottom shadow-lg"
+        className="flex-shrink-0 border-t border-gray-800/90 bg-gray-950/95 backdrop-blur px-1 pt-0.5 z-40 safe-area-bottom"
       >
-        <div className="grid grid-cols-4 gap-1">
-          {/* Goals Tab (Goal-first primary tab matching Desktop) */}
+        <div className="grid grid-cols-4">
+          {/* Goals Tab */}
           <button
             role="tab"
             aria-selected={activeTab === "goals"}
             aria-label="Goals and Supervision Hub"
             onClick={() => setActiveTab("goals")}
-            className={`flex flex-col items-center justify-center py-1 px-1 rounded-xl transition-all min-h-[50px] ${
+            className={`relative flex flex-col items-center justify-center gap-0.5 py-1 min-h-[44px] transition-colors ${
               activeTab === "goals"
-                ? "bg-blue-600/20 text-blue-400 font-bold"
-                : "text-gray-400 hover:text-gray-200 hover:bg-gray-800/50 font-medium"
+                ? "text-blue-400 font-semibold"
+                : "text-gray-400 hover:text-gray-200 font-medium"
             }`}
           >
-            <span className="text-lg relative leading-none mb-1">
-              🎯
+            {activeTab === "goals" && (
+              <span className="absolute top-0 left-1/2 -translate-x-1/2 h-0.5 w-8 rounded-full bg-blue-500" />
+            )}
+            <span className="relative flex items-center justify-center">
+              <Target className="w-[18px] h-[18px]" strokeWidth={activeTab === "goals" ? 2.25 : 1.75} />
               {needsAttentionCount > 0 && (
-                <span className="absolute -top-1 -right-2 px-1.5 py-0.2 bg-amber-500 text-black text-[9px] font-extrabold rounded-full animate-pulse">
+                <span className="absolute -top-1.5 -right-2.5 min-w-[15px] px-1 py-px bg-amber-500 text-black text-[9px] leading-tight font-extrabold rounded-full text-center">
                   {needsAttentionCount}
                 </span>
               )}
             </span>
-            <span className="text-[11px] tracking-tight">Goals</span>
+            <span className="text-[10px] leading-none tracking-tight">Goals</span>
           </button>
 
           {/* Chat Tab */}
@@ -533,23 +537,26 @@ export function MobileLayout() {
             aria-selected={activeTab === "chat"}
             aria-label="Agent Chat"
             onClick={() => setActiveTab("chat")}
-            className={`flex flex-col items-center justify-center py-1 px-1 rounded-xl transition-all min-h-[50px] ${
+            className={`relative flex flex-col items-center justify-center gap-0.5 py-1 min-h-[44px] transition-colors ${
               activeTab === "chat"
-                ? "bg-blue-600/20 text-blue-400 font-bold"
-                : "text-gray-400 hover:text-gray-200 hover:bg-gray-800/50 font-medium"
+                ? "text-blue-400 font-semibold"
+                : "text-gray-400 hover:text-gray-200 font-medium"
             }`}
           >
-            <span className="text-lg relative leading-none mb-1">
-              💬
+            {activeTab === "chat" && (
+              <span className="absolute top-0 left-1/2 -translate-x-1/2 h-0.5 w-8 rounded-full bg-blue-500" />
+            )}
+            <span className="relative flex items-center justify-center">
+              <MessageSquare className="w-[18px] h-[18px]" strokeWidth={activeTab === "chat" ? 2.25 : 1.75} />
               {isOrchestratorBusy && activeTab !== "chat" ? (
-                <span className="absolute -top-1 -right-2 w-2.5 h-2.5 bg-blue-400 rounded-full animate-ping" />
+                <span className="absolute -top-1 -right-1.5 w-2 h-2 bg-blue-400 rounded-full animate-ping" />
               ) : chatMessageCount > 0 && activeTab !== "chat" ? (
-                <span className="absolute -top-1 -right-2 px-1.5 py-0.2 bg-blue-600 text-white text-[9px] font-bold rounded-full">
+                <span className="absolute -top-1.5 -right-2.5 min-w-[15px] px-1 py-px bg-blue-600 text-white text-[9px] leading-tight font-bold rounded-full text-center">
                   {chatMessageCount}
                 </span>
               ) : null}
             </span>
-            <span className="text-[11px] tracking-tight">Chat</span>
+            <span className="text-[10px] leading-none tracking-tight">Chat</span>
           </button>
 
           {/* Terminals Tab */}
@@ -558,19 +565,22 @@ export function MobileLayout() {
             aria-selected={activeTab === "terminals"}
             aria-label="Terminals and Commands"
             onClick={() => setActiveTab("terminals")}
-            className={`flex flex-col items-center justify-center py-1 px-1 rounded-xl transition-all min-h-[50px] ${
+            className={`relative flex flex-col items-center justify-center gap-0.5 py-1 min-h-[44px] transition-colors ${
               activeTab === "terminals"
-                ? "bg-blue-600/20 text-blue-400 font-bold"
-                : "text-gray-400 hover:text-gray-200 hover:bg-gray-800/50 font-medium"
+                ? "text-blue-400 font-semibold"
+                : "text-gray-400 hover:text-gray-200 font-medium"
             }`}
           >
-            <span className="text-lg relative leading-none mb-1">
-              💻
+            {activeTab === "terminals" && (
+              <span className="absolute top-0 left-1/2 -translate-x-1/2 h-0.5 w-8 rounded-full bg-blue-500" />
+            )}
+            <span className="relative flex items-center justify-center">
+              <Terminal className="w-[18px] h-[18px]" strokeWidth={activeTab === "terminals" ? 2.25 : 1.75} />
               {attentionTerminals.length > 0 && (
-                <span className="absolute -top-1 -right-2 w-2.5 h-2.5 bg-amber-400 rounded-full animate-ping" />
+                <span className="absolute -top-1 -right-1.5 w-2 h-2 bg-amber-400 rounded-full animate-ping" />
               )}
             </span>
-            <span className="text-[11px] tracking-tight">Terminals</span>
+            <span className="text-[10px] leading-none tracking-tight">Shell</span>
           </button>
 
           {/* Services Tab */}
@@ -579,21 +589,24 @@ export function MobileLayout() {
             aria-selected={activeTab === "services"}
             aria-label="Services and Actions"
             onClick={() => setActiveTab("services")}
-            className={`flex flex-col items-center justify-center py-1 px-1 rounded-xl transition-all min-h-[50px] ${
+            className={`relative flex flex-col items-center justify-center gap-0.5 py-1 min-h-[44px] transition-colors ${
               activeTab === "services"
-                ? "bg-blue-600/20 text-blue-400 font-bold"
-                : "text-gray-400 hover:text-gray-200 hover:bg-gray-800/50 font-medium"
+                ? "text-emerald-400 font-semibold"
+                : "text-gray-400 hover:text-gray-200 font-medium"
             }`}
           >
-            <span className="text-lg relative leading-none mb-1">
-              ⚡
+            {activeTab === "services" && (
+              <span className="absolute top-0 left-1/2 -translate-x-1/2 h-0.5 w-8 rounded-full bg-emerald-500" />
+            )}
+            <span className="relative flex items-center justify-center">
+              <Server className="w-[18px] h-[18px]" strokeWidth={activeTab === "services" ? 2.25 : 1.75} />
               {processesWithPorts.length > 0 && (
-                <span className="absolute -top-1 -right-2 px-1 py-0.2 bg-emerald-600 text-white text-[9px] font-bold rounded-full">
+                <span className="absolute -top-1.5 -right-2.5 min-w-[15px] px-1 py-px bg-emerald-600 text-white text-[9px] leading-tight font-bold rounded-full text-center">
                   {processesWithPorts.length}
                 </span>
               )}
             </span>
-            <span className="text-[11px] tracking-tight">Services</span>
+            <span className="text-[10px] leading-none tracking-tight">Services</span>
           </button>
         </div>
       </nav>

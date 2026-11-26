@@ -1,5 +1,5 @@
 import { useState, useRef } from "react"
-import { ChevronDown, Menu } from "lucide-react"
+import { ChevronDown, Columns2, Menu, MessageSquare, Mic, Paperclip, Server, Target, Terminal } from "lucide-react"
 import { useStateStore } from "@/stores/state-store"
 import { useProjectStore } from "@/stores/project-store"
 import { useUIStore } from "@/stores/ui-store"
@@ -258,10 +258,10 @@ export function KioskLayout() {
                 : "text-gray-400 hover:text-gray-200 hover:bg-gray-700/50"
             }`}
           >
-            <span>🎯</span>
+            <Target className="w-4 h-4" />
             <span className="hidden sm:inline">Workspace</span>
             {needsAttentionCount > 0 && (
-              <span className="px-1.5 py-0.2 bg-amber-500 text-black text-[10px] font-extrabold rounded-full">
+              <span className="px-1.5 py-px bg-amber-500 text-black text-[10px] font-extrabold rounded-full">
                 {needsAttentionCount}
               </span>
             )}
@@ -276,7 +276,7 @@ export function KioskLayout() {
                 : "text-gray-400 hover:text-gray-200 hover:bg-gray-700/50"
             }`}
           >
-            <span>💬</span>
+            <MessageSquare className="w-4 h-4" />
             <span className="hidden sm:inline">Chat</span>
             {isOrchestratorBusy && viewMode !== "chat" ? (
               <span className="w-2 h-2 rounded-full bg-blue-400 animate-ping" />
@@ -294,7 +294,7 @@ export function KioskLayout() {
                 : "text-gray-400 hover:text-gray-200 hover:bg-gray-700/50"
             }`}
           >
-            <span>📟</span>
+            <Terminal className="w-4 h-4" />
             <span className="hidden sm:inline">Shell</span>
             {attentionTerminals.length > 0 && (
               <span className="w-2 h-2 rounded-full bg-amber-400 animate-ping" />
@@ -310,10 +310,10 @@ export function KioskLayout() {
                 : "text-gray-400 hover:text-gray-200 hover:bg-gray-700/50"
             }`}
           >
-            <span>⚡</span>
+            <Server className="w-4 h-4" />
             <span className="hidden sm:inline">Services</span>
             {processesWithPorts.length > 0 && (
-              <span className="px-1.5 py-0.2 bg-emerald-500/25 text-emerald-200 text-[10px] font-bold rounded-full">
+              <span className="px-1.5 py-px bg-emerald-500/25 text-emerald-200 text-[10px] font-bold rounded-full">
                 {processesWithPorts.length}
               </span>
             )}
@@ -329,7 +329,7 @@ export function KioskLayout() {
             }`}
             title="Side-by-side terminal and companion panel"
           >
-            <span>◫</span>
+            <Columns2 className="w-4 h-4" />
             <span>Split</span>
           </button>
         </div>
@@ -338,7 +338,7 @@ export function KioskLayout() {
         <div className="flex items-center gap-2">
           <button
             onClick={voice.toggle}
-            className={`w-10 h-10 rounded-full flex items-center justify-center text-base transition-all ${
+            className={`w-10 h-10 rounded-full flex items-center justify-center transition-all ${
               voice.listening
                 ? "bg-red-600 text-white animate-pulse shadow-md"
                 : "bg-gray-800 text-gray-300 hover:text-white hover:bg-gray-700"
@@ -346,7 +346,7 @@ export function KioskLayout() {
             title={voice.listening ? "Stop voice dictation" : "Start voice dictation"}
             aria-label="Voice Dictation"
           >
-            🎤
+            <Mic className="w-4 h-4" />
           </button>
 
           <div
@@ -761,35 +761,35 @@ function KioskSideTouchPanel({
   onOpenTerminal?: (terminalId: string) => void
   onClose?: () => void
 }) {
-  const tabs: { id: KioskSideTab; label: string; icon: string }[] = [
-    { id: "chat", label: "Chat", icon: "💬" },
-    { id: "goals", label: "Goals", icon: "🎯" },
-    { id: "services", label: "Services", icon: "⚡" },
-    { id: "context", label: "Context", icon: "📎" },
+  const tabs: { id: KioskSideTab; label: string; Icon: typeof MessageSquare }[] = [
+    { id: "chat", label: "Chat", Icon: MessageSquare },
+    { id: "goals", label: "Goals", Icon: Target },
+    { id: "services", label: "Services", Icon: Server },
+    { id: "context", label: "Context", Icon: Paperclip },
   ]
 
   return (
     <div className="flex flex-col h-full min-h-0 bg-gray-850 overflow-hidden">
-      {/* Horizontal, Touch-Friendly Tab Bar (Minimum 44px Height) */}
+      {/* Horizontal, Touch-Friendly Tab Bar */}
       <div
         role="tablist"
         aria-label="Kiosk Side Panel Navigation"
-        className="flex items-center gap-1.5 px-3 py-2 bg-gray-900 border-b border-gray-800 overflow-x-auto flex-shrink-0 scrollbar-none min-h-[50px]"
+        className="flex items-center gap-1.5 px-3 py-2 bg-gray-900 border-b border-gray-800 overflow-x-auto flex-shrink-0 scrollbar-none min-h-[48px]"
       >
-        {tabs.map((t) => (
+        {tabs.map(({ id, label, Icon }) => (
           <button
-            key={t.id}
+            key={id}
             role="tab"
-            aria-selected={activeTab === t.id}
-            onClick={() => onSelectTab(t.id)}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-all min-h-[38px] ${
-              activeTab === t.id
+            aria-selected={activeTab === id}
+            onClick={() => onSelectTab(id)}
+            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-all min-h-[36px] ${
+              activeTab === id
                 ? "bg-blue-600 text-white shadow-sm"
                 : "text-gray-400 hover:text-gray-200 hover:bg-gray-800"
             }`}
           >
-            <span>{t.icon}</span>
-            <span>{t.label}</span>
+            <Icon className="w-3.5 h-3.5" />
+            <span>{label}</span>
           </button>
         ))}
 

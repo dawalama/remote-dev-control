@@ -146,7 +146,7 @@ export function MobileChannelPanel({
                   className="rounded-full border border-gray-700 bg-gray-800/90 px-2.5 py-0.5 text-[11px] text-gray-300 hover:border-blue-500/50 hover:text-blue-300 whitespace-nowrap transition-colors min-h-[28px]"
                   title="Get an instant status brief"
                 >
-                  ⚡ Brief
+                  📋 Brief
                 </button>
               )}
             </div>
@@ -170,7 +170,7 @@ export function MobileChannelPanel({
                   onClick={() => { void sendToChannel("Brief me") }}
                   className="rounded-full border border-blue-500/40 bg-blue-500/10 px-3 py-1.5 text-xs font-medium text-blue-200 hover:bg-blue-500/20 disabled:opacity-50 min-h-[34px]"
                 >
-                  ⚡ Brief me
+                  📋 Brief me
                 </button>
                 <button
                   type="button"

@@ -60,6 +60,10 @@
   height: 100dvh;
 }
 
+@utility safe-area-bottom {
+  padding-bottom: max(0.25rem, env(safe-area-inset-bottom));
+}
+
 @layer base {
   * {
     @apply border-border;

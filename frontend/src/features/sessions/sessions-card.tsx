@@ -304,6 +304,9 @@ export function SessionsCard({
   const openSessionFromHub = useUIStore((s) => s.openSessionFromHub)
   const toast = useUIStore((s) => s.toast)
   const setNeedsAttentionCount = useUIStore((s) => s.setNeedsAttentionCount)
+  const layout = useUIStore((s) => s.layout)
+  const isMobileLayout = layout === "mobile"
+  const [mobileComposerExpanded, setMobileComposerExpanded] = useState(false)
 
   // System vs Focused Workstream Mode
   const activeChannel = channels.find((channel) => channel.id === activeChannelId)
@@ -699,83 +702,113 @@ export function SessionsCard({
   const activeRoutingMeta =
     ROUTING_PROFILES.find((p) => p.id === draft.routingProfile) ?? ROUTING_PROFILES[0]
   const autoGuess = effectiveRecipeId === "auto" && draft.goal.trim() ? guessRecipeLabel(draft.goal, projectKind) : null
+  const showComposerControls =
+    !isMobileLayout || mobileComposerExpanded || showOptions || Boolean(draft.goal.trim()) || chosenFiles.length > 0
 
   return (
-    <div className="space-y-3">
-      {/* ── MODE A: Always-Ready Inline Quick Goal Composer ── */}
+    <div className="space-y-2.5 sm:space-y-3">
+      {/* ── MODE A: Always-Ready Inline Quick Goal Composer (1-line collapsed on mobile) ── */}
       {!isSystemWorkstream && activeChannel && (
         <form
           onSubmit={(e) => {
             e.preventDefault()
             void handleCreate(false)
           }}
-          className="rounded-lg border border-gray-800 bg-gray-900/95 p-2 shadow-sm transition-colors focus-within:border-blue-500/50"
+          className="rounded-lg border border-gray-800 bg-gray-900/95 p-1.5 sm:p-2 shadow-sm transition-colors focus-within:border-blue-500/50"
         >
           <div className="flex flex-wrap sm:flex-nowrap items-center gap-1.5">
             <input
               type="text"
               value={draft.goal}
+              onFocus={() => { if (isMobileLayout) setMobileComposerExpanded(true) }}
               onChange={(e) => setDraft({ ...draft, goal: e.target.value })}
-              placeholder={`New goal for ${selectedProject || activeChannel.name.replace(/^#+/, "")}… (Enter to run)`}
-              className="min-w-[180px] flex-1 rounded border border-gray-800 bg-gray-950 px-3 py-1.5 text-xs sm:text-sm text-gray-100 placeholder:text-gray-500 focus:border-blue-500/60 focus:outline-none"
+              placeholder={
+                isMobileLayout
+                  ? `New goal for ${selectedProject || activeChannel.name.replace(/^#+/, "")}…`
+                  : `New goal for ${selectedProject || activeChannel.name.replace(/^#+/, "")}… (Enter to run)`
+              }
+              className="min-w-0 flex-1 rounded border border-gray-800 bg-gray-950 px-2.5 sm:px-3 py-1.5 text-xs sm:text-sm text-gray-100 placeholder:text-gray-500 focus:border-blue-500/60 focus:outline-none"
             />
 
-            <div className="flex w-full sm:w-auto items-center justify-between sm:justify-end gap-1.5 flex-shrink-0 sm:ml-auto">
+            {!showComposerControls ? (
               <button
                 type="button"
-                onClick={cycleMaxRounds}
-                className={`rounded border px-2 py-1.5 sm:py-1 text-[11px] font-mono whitespace-nowrap transition-colors ${
-                  draft.maxRounds > 1
-                    ? "border-emerald-500/40 bg-emerald-950/30 text-emerald-300 hover:bg-emerald-950/50"
-                    : "border-gray-700 bg-gray-800 text-gray-400 hover:text-gray-200"
-                }`}
-                title="Autonomous verify-and-retry loop: runs project verification after each agent pass and retries automatically unless stalled (click to cycle 3x → 5x → 1x)"
+                onClick={() => setMobileComposerExpanded(true)}
+                className="rounded border border-gray-700 bg-gray-800 px-2.5 py-1.5 text-xs font-medium text-gray-300 hover:text-white whitespace-nowrap flex-shrink-0"
+                title="Expand goal options and recipes"
               >
-                {draft.maxRounds > 1 ? `↻ Loop ${draft.maxRounds}x` : "1x Pass"}
+                ⚙
               </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setShowOptions((v) => {
-                    const next = !v
-                    if (next && selectedProject) void fetchGitBranches(selectedProject)
-                    return next
-                  })
-                }}
-                className={`rounded border px-2 py-1.5 sm:py-1 text-[11px] whitespace-nowrap transition-colors ${
-                  showOptions || chosenFiles.length > 0 || draft.criteria.trim()
-                    ? "border-blue-500/50 bg-blue-950/40 text-blue-300"
-                    : "border-gray-700 bg-gray-800 text-gray-400 hover:text-gray-200"
-                }`}
-                title="Configure worktree branch, verification command, acceptance criteria, or attach files"
-              >
-                ⚙ Options{chosenFiles.length > 0 ? ` (${chosenFiles.length})` : ""}
-              </button>
-
-              <div className="flex items-center gap-1.5 ml-auto sm:ml-0">
+            ) : (
+              <div className="flex w-full sm:w-auto items-center justify-between sm:justify-end gap-1.5 flex-shrink-0 sm:ml-auto">
                 <button
                   type="button"
-                  disabled={creating || !draft.goal.trim() || !selectedProject}
-                  onClick={() => void handleCreate(true)}
-                  className="rounded border border-purple-500/40 bg-purple-950/30 px-2.5 py-1.5 sm:py-1 text-xs font-medium text-purple-300 hover:bg-purple-900/40 disabled:opacity-40 whitespace-nowrap"
-                  title="Stage goal on board without starting an agent immediately"
+                  onClick={cycleMaxRounds}
+                  className={`rounded border px-2 py-1 text-[11px] font-mono whitespace-nowrap transition-colors ${
+                    draft.maxRounds > 1
+                      ? "border-emerald-500/40 bg-emerald-950/30 text-emerald-300 hover:bg-emerald-950/50"
+                      : "border-gray-700 bg-gray-800 text-gray-400 hover:text-gray-200"
+                  }`}
+                  title="Autonomous verify-and-retry loop: runs project verification after each agent pass and retries automatically unless stalled (click to cycle 3x → 5x → 1x)"
                 >
-                  Stage
+                  {draft.maxRounds > 1 ? `↻ Loop ${draft.maxRounds}x` : "1x Pass"}
                 </button>
 
                 <button
-                  type="submit"
-                  disabled={creating || !draft.goal.trim() || !selectedProject}
-                  className="rounded bg-blue-600 px-3 py-1.5 sm:py-1 text-xs font-semibold text-white hover:bg-blue-500 disabled:opacity-40 whitespace-nowrap"
+                  type="button"
+                  onClick={() => {
+                    setShowOptions((v) => {
+                      const next = !v
+                      if (next && selectedProject) void fetchGitBranches(selectedProject)
+                      return next
+                    })
+                  }}
+                  className={`rounded border px-2 py-1 text-[11px] whitespace-nowrap transition-colors ${
+                    showOptions || chosenFiles.length > 0 || draft.criteria.trim()
+                      ? "border-blue-500/50 bg-blue-950/40 text-blue-300"
+                      : "border-gray-700 bg-gray-800 text-gray-400 hover:text-gray-200"
+                  }`}
+                  title="Configure worktree branch, verification command, acceptance criteria, or attach files"
                 >
-                  {creating ? "Starting…" : "⚡ Run"}
+                  ⚙ Options{chosenFiles.length > 0 ? ` (${chosenFiles.length})` : ""}
                 </button>
+
+                <div className="flex items-center gap-1.5 ml-auto sm:ml-0">
+                  {isMobileLayout && !draft.goal.trim() && !showOptions && chosenFiles.length === 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setMobileComposerExpanded(false)}
+                      className="rounded border border-gray-800 px-1.5 py-1 text-[11px] text-gray-500 hover:text-gray-300"
+                      title="Collapse composer"
+                      aria-label="Collapse composer"
+                    >
+                      ▴
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={creating || !draft.goal.trim() || !selectedProject}
+                    onClick={() => void handleCreate(true)}
+                    className="rounded border border-purple-500/40 bg-purple-950/30 px-2.5 py-1 text-xs font-medium text-purple-300 hover:bg-purple-900/40 disabled:opacity-40 whitespace-nowrap"
+                    title="Stage goal on board without starting an agent immediately"
+                  >
+                    Stage
+                  </button>
+
+                  <button
+                    type="submit"
+                    disabled={creating || !draft.goal.trim() || !selectedProject}
+                    className="rounded bg-blue-600 px-3 py-1 text-xs font-semibold text-white hover:bg-blue-500 disabled:opacity-40 whitespace-nowrap"
+                  >
+                    {creating ? "Starting…" : "⚡ Run"}
+                  </button>
+                </div>
               </div>
-            </div>
+            )}
           </div>
 
           {/* Compact Recipe + Multi-Model Routing Strip (adapts to project kind) */}
+          {showComposerControls && (
           <div className="mt-1.5 flex items-center gap-1 overflow-x-auto no-scrollbar sm:flex-wrap border-t border-gray-800/70 pt-1.5">
             {recipePills.map((r) => {
               const selected = effectiveRecipeId === r.id
@@ -812,6 +845,7 @@ export function SessionsCard({
               {activeRoutingMeta.label}
             </button>
           </div>
+          )}
 
           {showOptions && (
             <div className="mt-2.5 space-y-2.5 border-t border-gray-800 pt-2.5">

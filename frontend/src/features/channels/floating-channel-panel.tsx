@@ -90,7 +90,7 @@ export function FloatingChannelPanel({
         </div>
         <p className="text-center text-xs text-gray-500">
           Select a workstream on the left, or type below / click{" "}
-          <span className="text-gray-300">⚡ Brief me</span>.
+          <span className="text-gray-300">📋 Brief me</span>.
         </p>
       </div>
     )

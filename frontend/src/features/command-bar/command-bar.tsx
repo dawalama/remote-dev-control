@@ -190,7 +190,7 @@ export function CommandBar() {
               className="ml-1.5 rounded-full border border-gray-700 bg-gray-800 px-2 py-0.5 text-[10px] text-gray-300 hover:border-blue-500/50 hover:text-blue-300 flex-shrink-0"
               title="Get an instant status brief"
             >
-              ⚡ Brief me
+              📋 Brief me
             </button>
           )}
 

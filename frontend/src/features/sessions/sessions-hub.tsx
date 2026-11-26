@@ -57,14 +57,14 @@ export function WorkstreamGoalsWorkspace({
       }`}
     >
       {showHeader && (
-        <header className="flex items-center justify-between gap-2 border-b border-gray-800 px-3 py-1.5 bg-gray-900/95 overflow-x-auto no-scrollbar">
+        <header className="flex items-center justify-between gap-2 border-b border-gray-800/80 px-2.5 py-1 bg-gray-900/95 overflow-x-auto no-scrollbar">
           <div className="min-w-0 flex items-center gap-2 flex-shrink-0">
             {showCompactModeSwitch ? (
-              <div className="flex rounded-md border border-gray-700 bg-gray-950 p-0.5 flex-shrink-0">
+              <div className="flex rounded-md border border-gray-700/80 bg-gray-950 p-0.5 flex-shrink-0">
                 <button
                   type="button"
                   onClick={() => setOperatingMode("sessions")}
-                  className={`rounded px-2.5 py-1 text-xs font-medium whitespace-nowrap transition-colors ${
+                  className={`rounded px-2 py-0.5 text-[11px] font-medium whitespace-nowrap transition-colors ${
                     operatingMode === "sessions"
                       ? "bg-blue-600 text-white shadow-sm"
                       : "text-gray-400 hover:text-gray-200"
@@ -76,7 +76,7 @@ export function WorkstreamGoalsWorkspace({
                 <button
                   type="button"
                   onClick={() => setOperatingMode("agents")}
-                  className={`rounded px-2.5 py-1 text-xs font-medium whitespace-nowrap transition-colors ${
+                  className={`rounded px-2 py-0.5 text-[11px] font-medium whitespace-nowrap transition-colors ${
                     operatingMode === "agents"
                       ? "bg-blue-600 text-white shadow-sm"
                       : "text-gray-400 hover:text-gray-200"
