@@ -487,19 +487,29 @@ class AgentStreamParser:
         # Terminal / result events from agy
         if ev_name in ("result", "turn_complete", "completed", "done", "final"):
             emitted.extend(self._flush_agy_text_step())
-            result_text = obj.get("result") or obj.get("text") or obj.get("response")
+            raw_result = obj.get("result")
+            res_dict = raw_result if isinstance(raw_result, dict) else {}
+            result_text = (
+                raw_result
+                if isinstance(raw_result, str)
+                else (res_dict.get("response") or res_dict.get("text") or res_dict.get("output") or obj.get("text") or obj.get("response"))
+            )
             if isinstance(result_text, str) and result_text.strip():
                 self.last_final_result = result_text.strip()
+            status_val = str(res_dict.get("status") or obj.get("status") or "").upper()
             metrics: dict[str, Any] = {
                 "provider": "agy",
-                "is_error": bool(obj.get("is_error") or obj.get("error")),
+                "is_error": bool(obj.get("is_error") or obj.get("error") or res_dict.get("error") or status_val in _AGY_ERROR_STATES),
             }
-            if obj.get("duration_ms") is not None:
-                metrics["duration_ms"] = obj.get("duration_ms")
-            if obj.get("cost_usd") is not None:
-                metrics["cost_usd"] = obj.get("cost_usd")
-            if isinstance(obj.get("usage"), dict):
-                metrics["usage"] = obj["usage"]
+            dur_ms = obj.get("duration_ms") if obj.get("duration_ms") is not None else res_dict.get("duration_ms")
+            if dur_ms is not None:
+                metrics["duration_ms"] = dur_ms
+            cost_usd = obj.get("cost_usd") if obj.get("cost_usd") is not None else res_dict.get("cost_usd")
+            if cost_usd is not None:
+                metrics["cost_usd"] = cost_usd
+            usage = obj.get("usage") if isinstance(obj.get("usage"), dict) else res_dict.get("usage")
+            if isinstance(usage, dict):
+                metrics["usage"] = usage
             emitted.append(NormalizedAgentEvent(event_type="session.turn_metrics", data=metrics))
 
         return emitted
@@ -562,6 +572,19 @@ class AgentStreamParser:
         self._pending = ""
         emitted.extend(self._flush_agy_text_step())
         return emitted
+
+
+def looks_like_ndjson(text: str) -> bool:
+    """Return True when text appears to be raw agent NDJSON stream lines rather than a prose report."""
+    lines = [ln.strip() for ln in (text or "").splitlines() if ln.strip()]
+    if not lines:
+        return False
+    first = lines[0]
+    if first.startswith(('{"event":', '{"type":', '{"conversation_id":')):
+        return True
+    sample = lines[:8]
+    json_like = sum(1 for ln in sample if ln.startswith("{") and ('"event":' in ln or '"type":' in ln or '"step_update":' in ln))
+    return json_like >= max(1, (len(sample) + 1) // 2)
 
 
 def extract_final_from_ndjson(text: str) -> str | None:

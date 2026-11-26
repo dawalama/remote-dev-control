@@ -9,13 +9,16 @@ export interface ProjectProfile {
   test_dir?: string
 }
 
+export type ProjectKind = "code" | "writing" | "video" | "general"
+
 export interface Project {
   name: string
   path: string
   description?: string
   tags?: string[]
+  kind?: ProjectKind
   collection_id?: string
-  config?: { profile?: ProjectProfile; [key: string]: unknown }
+  config?: { profile?: ProjectProfile; kind?: ProjectKind; [key: string]: unknown }
 }
 
 export interface Collection {

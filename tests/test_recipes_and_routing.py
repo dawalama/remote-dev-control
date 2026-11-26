@@ -249,3 +249,54 @@ def test_archive_and_unarchive_goal_sessions():
     assert client.get(f"/sessions/{run1.id}", headers=headers).json()["archived_at"] is None
 
 
+def test_project_kind_yaml_and_non_coding_recipes(tmp_path):
+    from remote_dev_ctrl.server.config import project_config_path, resolve_project_kind
+    from remote_dev_ctrl.server.db.models import Project
+    from remote_dev_ctrl.server.db.repositories import get_project_repo
+
+    # 1. Kind-aware recipe classification
+    assert classify_goal_recipe("Tighten and polish chapter 2", project_kind="writing")["recipe_id"] == "write-edit"
+    assert classify_goal_recipe("Turn this article into a LinkedIn thread", project_kind="writing")["recipe_id"] == "write-repurpose"
+    assert classify_goal_recipe("Write a 1500-word essay on local AI", project_kind="writing")["recipe_id"] == "write-draft"
+    assert classify_goal_recipe("Cut a 60s teaser clip with captions via ffmpeg", project_kind="video")["recipe_id"] == "video-produce"
+    assert classify_goal_recipe("Write opening hook and voiceover script", project_kind="video")["recipe_id"] == "video-script"
+    assert classify_goal_recipe("Compare conference options and summarize", project_kind="general")["recipe_id"] == "write-research"
+
+    # 2. PATCH /projects/{name} persists kind to centralized ~/.rdc/projects/<name>.yaml
+    proj_dir = tmp_path / "newsletter"
+    proj_dir.mkdir()
+    proj_name = f"newsletter-{tmp_path.name}"
+    get_project_repo().create(Project(name=proj_name, path=str(proj_dir)))
+
+    token, _ = get_auth_manager().create_token("kind-api-test", Role.ADMIN)
+    headers = {"Authorization": f"Bearer {token}"}
+    client = TestClient(app)
+
+    patch_resp = client.patch(
+        f"/projects/{proj_name}",
+        headers=headers,
+        json={"kind": "writing"},
+    )
+    assert patch_resp.status_code == 200
+    assert patch_resp.json()["kind"] == "writing"
+
+    yaml_path = project_config_path(proj_name)
+    assert yaml_path.is_file()
+    assert "kind: writing" in yaml_path.read_text()
+    assert resolve_project_kind(proj_name) == "writing"
+
+    # GET /projects/{name} and POST /recipes/classify honor the saved project kind
+    detail = client.get(f"/projects/{proj_name}", headers=headers)
+    assert detail.status_code == 200
+    assert detail.json()["kind"] == "writing"
+
+    classified = client.post(
+        "/recipes/classify",
+        headers=headers,
+        json={"goal": "Draft an essay on agent orchestration", "project": proj_name},
+    )
+    assert classified.status_code == 200
+    assert classified.json()["recipe_id"] == "write-draft"
+
+
+

@@ -263,6 +263,31 @@ def test_agy_step_update_stream_coalescing_and_report_extraction():
     assert extract_agent_report(transcript, "agy") == "Hardcodes `claude` as the only adapter."
 
 
+def test_agy_dict_result_and_corrupted_final_block_never_leaks_ndjson():
+    live_stream = "\n".join([
+        json.dumps({"event": "init", "conversation_id": "conv-2"}),
+        json.dumps({
+            "event": "result",
+            "result": {
+                "conversation_id": "conv-2",
+                "status": "SUCCESS",
+                "response": "Updated mobile and kiosk layouts cleanly.",
+            },
+        }),
+    ])
+    # Simulate PTY overflow corrupting the cat "$rdc_final" replay block
+    corrupted_final = "\n".join([
+        json.dumps({"event": "init", "conversation_id": "conv-2"}),
+        '{"event":"step_update","step_update":{"step_index":20,"state":"DONE","step_tyking_tokens":999}}}',
+    ])
+    transcript = f"{live_stream}\n__RDC_FINAL_BEGIN__\n{corrupted_final}\n__RDC_FINAL_END__\n__RDC_EXIT:0\n"
+    assert extract_agent_report(transcript, "agy") == "Updated mobile and kiosk layouts cleanly."
+
+    # Even if no prose response was emitted anywhere, never dump raw NDJSON as the report
+    only_corrupted = f"\n__RDC_FINAL_BEGIN__\n{corrupted_final}\n__RDC_FINAL_END__\n__RDC_EXIT:0\n"
+    assert extract_agent_report(only_corrupted, "agy") == ""
+
+
 def test_build_agent_command_enables_structured_streaming():
     claude_cmd = build_agent_command("claude", "Check status")
     assert "--output-format stream-json --verbose" in claude_cmd

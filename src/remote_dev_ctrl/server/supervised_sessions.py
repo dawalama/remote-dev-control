@@ -170,13 +170,24 @@ def create_supervised_session(
         if project not in linked_names:
             raise ValueError(f"Project '{project}' is not linked to channel '{channel_id}'")
 
-    # Resolve optional workflow recipe + multi-model routing profile
+    # Resolve project kind (code | writing | video | general) and workflow recipe
     from .agent_registry import resolve_provider_for_tier
+    from .config import resolve_project_kind
     from .recipes import classify_goal_recipe, get_recipe_spec
+
+    proj_rec = get_project_repo().get(project)
+    project_kind = resolve_project_kind(
+        project,
+        config=proj_rec.config if proj_rec else None,
+        project_path=proj_rec.path if proj_rec else None,
+    )
+    # Non-coding projects (writing, video, general) default to direct workspace instead of git worktrees
+    if project_kind != "code" and worktree_mode == "isolated":
+        worktree_mode = "direct"
 
     resolved_recipe_id = (recipe_id or "").strip() or None
     if resolved_recipe_id == "auto":
-        resolved_recipe_id = classify_goal_recipe(goal)["recipe_id"]
+        resolved_recipe_id = classify_goal_recipe(goal, project_kind=project_kind)["recipe_id"]
     recipe_spec = get_recipe_spec(resolved_recipe_id) if resolved_recipe_id else None
 
     provider_policy = _load_agent_provider_policy()

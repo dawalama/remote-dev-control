@@ -64,6 +64,7 @@ class TerminalSession:
     _ctrl_sock: Optional[socket.socket] = field(default=None, repr=False)
     _output_buffer: bytearray = field(default_factory=bytearray, repr=False)
     _buffer_max: int = 256 * 1024  # 256KB — enough for ~5K lines
+    _total_bytes: int = 0
     _last_output_at: float = 0.0
 
 
@@ -302,6 +303,7 @@ class TerminalManager:
         self._readers: dict[str, asyncio.Task] = {}
         self._callbacks: dict[str, list[Callable]] = {}
         self._bg_buffers: dict[str, asyncio.Task] = {}
+        self._loop: Optional[asyncio.AbstractEventLoop] = None
         self._on_session_stopped: Optional[Callable[[str], None]] = None
         # Snapshots: keyed by (session_id, cols, rows) -> serialized screen data
         self._snapshots: dict[tuple[str, int, int], str] = {}
@@ -309,6 +311,23 @@ class TerminalManager:
         self._client_dims: dict[str, dict[str, tuple[int, int]]] = {}
         # Sessions that need SIGWINCH on first client connect (after server restart)
         self._needs_sigwinch: set[str] = set()
+
+    def set_loop(self, loop: asyncio.AbstractEventLoop) -> None:
+        """Bind the server's main asyncio event loop for thread-safe scheduling."""
+        self._loop = loop
+
+    def _cancel_task_threadsafe(self, task: Optional[asyncio.Task]) -> None:
+        if task is None or task.done():
+            return
+        try:
+            running_loop = asyncio.get_running_loop()
+        except RuntimeError:
+            running_loop = None
+        task_loop = task.get_loop()
+        if running_loop is task_loop:
+            task.cancel()
+        elif task_loop.is_running():
+            task_loop.call_soon_threadsafe(task.cancel)
 
     def _notify_session_stopped(self, session_id: str):
         if self._on_session_stopped:
@@ -626,6 +645,7 @@ class TerminalManager:
                     data = os.read(fd, 65536)
                     if data:
                         session._output_buffer.extend(data)
+                        session._total_bytes += len(data)
                         if len(session._output_buffer) > session._buffer_max:
                             session._output_buffer = session._output_buffer[-session._buffer_max:]
                         session._last_output_at = time.monotonic()
@@ -662,13 +682,26 @@ class TerminalManager:
 
                 await asyncio.sleep(0.1)  # Poll 10 times/sec
 
-            self._bg_buffers.pop(session_id, None)
+            if self._bg_buffers.get(session_id) is asyncio.current_task():
+                self._bg_buffers.pop(session_id, None)
+
+        def _spawn(target_loop: asyncio.AbstractEventLoop) -> None:
+            if session_id not in self._sessions or session_id in self._readers:
+                return
+            existing = self._bg_buffers.get(session_id)
+            if existing is not None and not existing.done():
+                existing.cancel()
+            self._bg_buffers[session_id] = target_loop.create_task(_buffer_loop())
 
         try:
-            loop = asyncio.get_event_loop()
-            self._bg_buffers[session_id] = loop.create_task(_buffer_loop())
-        except Exception as e:
-            logger.debug(f"Could not start background buffer for {session_id}: {e}")
+            running_loop = asyncio.get_running_loop()
+            self._loop = running_loop
+            _spawn(running_loop)
+        except RuntimeError:
+            if self._loop is not None and self._loop.is_running():
+                self._loop.call_soon_threadsafe(_spawn, self._loop)
+            else:
+                logger.warning(f"Could not start background buffer for {session_id}: no running event loop")
 
     def start_reader(self, session_id: str):
         """Start async reader for terminal output using loop.add_reader."""
@@ -698,6 +731,7 @@ class TerminalManager:
                     logger.debug(f"Read {len(data)} bytes from {session_id}")
                     # Buffer output for replay on reconnect
                     session._output_buffer.extend(data)
+                    session._total_bytes += len(data)
                     if len(session._output_buffer) > session._buffer_max:
                         session._output_buffer = session._output_buffer[-session._buffer_max:]
                     session._last_output_at = time.monotonic()
@@ -741,7 +775,8 @@ class TerminalManager:
                 self._notify_session_stopped(session_id)
 
         try:
-            loop = asyncio.get_event_loop()
+            loop = asyncio.get_running_loop()
+            self._loop = loop
             loop.add_reader(fd, on_readable)
             self._readers[session_id] = fd
             logger.info(f"Reader added for {session_id}, fd={fd}")
@@ -751,13 +786,18 @@ class TerminalManager:
     def _stop_reader(self, session_id: str):
         """Stop the reader for a session."""
         if session_id in self._readers:
-            fd = self._readers[session_id]
+            fd = self._readers.pop(session_id)
             try:
-                loop = asyncio.get_event_loop()
-                loop.remove_reader(fd)
+                running_loop = asyncio.get_running_loop()
+            except RuntimeError:
+                running_loop = None
+            try:
+                if running_loop is not None:
+                    running_loop.remove_reader(fd)
+                elif self._loop is not None and self._loop.is_running():
+                    self._loop.call_soon_threadsafe(self._loop.remove_reader, fd)
             except Exception:
                 pass
-            del self._readers[session_id]
 
     def _read_fd(self, fd: int) -> Optional[bytes]:
         """Read from file descriptor with select."""
@@ -1100,8 +1140,7 @@ class TerminalManager:
 
         # Cancel background buffer
         bg = self._bg_buffers.pop(session_id, None)
-        if bg:
-            bg.cancel()
+        self._cancel_task_threadsafe(bg)
 
         # Stop reader
         self._stop_reader(session_id)
@@ -1130,8 +1169,7 @@ class TerminalManager:
 
         # Cancel background buffer
         bg = self._bg_buffers.pop(session_id, None)
-        if bg:
-            bg.cancel()
+        self._cancel_task_threadsafe(bg)
 
         # Stop reader
         self._stop_reader(session_id)

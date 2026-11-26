@@ -479,3 +479,125 @@ def test_human_instruction_resets_loop_and_manual_verify_clears_block(loop_env):
     assert after_verify.metadata["loop"]["exit_reason"] == "success"
     assert after_verify.blocker is None
     assert loop_acceptance_block(after_verify) is None
+
+
+def test_round2_monitor_starts_from_worker_thread_and_survives_rollover(loop_env, monkeypatch):
+    """Round 2+ runs instruct_session inside asyncio.to_thread and reuses terminal_id.
+
+    Verify that:
+    1. _start_terminal_monitor schedules the Round 2 monitor onto the main loop
+       even when called from a worker thread (no running loop on that thread).
+    2. Round 1's monitor cleanup does NOT clobber Round 2's monitor entry when
+       both rounds reuse the same terminal_id.
+    3. _monitor_terminal still detects __RDC_EXIT:0 after ring-buffer rollover
+       (_output_buffer stays capped at _buffer_max while _total_bytes grows).
+    """
+    from remote_dev_ctrl.server.terminal import TerminalSession, TerminalStatus, get_terminal_manager
+
+    s_mgr = loop_env["s_mgr"]
+    proj = loop_env["proj"]
+    ch = loop_env["ch"]
+    wt_dir = loop_env["wt_dir"]
+    tm = get_terminal_manager()
+
+    sess = s_mgr.create_session(
+        channel_id=ch.id,
+        project=proj.name,
+        description="Verify multi-round monitor scheduling",
+        agent_provider="diagnostic",
+        worktree_mode="isolated",
+        worktree_path=str(wt_dir),
+        status=SessionStatus.RUNNING,
+        metadata={"supervised": True},
+    )
+
+    real_sleep = asyncio.sleep
+    monkeypatch.setattr(
+        "remote_dev_ctrl.server.session_manager.asyncio.sleep",
+        lambda _delay: real_sleep(0.01),
+    )
+
+    term_id = "term-reused-round"
+    finished_rounds: list[int] = []
+
+    async def _run():
+        loop = asyncio.get_running_loop()
+        s_mgr.set_loop(loop)
+        tm.set_loop(loop)
+
+        # Round 1 terminal with rolled-over buffer (_buffer_max = 64 bytes)
+        term1 = TerminalSession(
+            id=term_id,
+            project=proj.name,
+            command="echo round1",
+            cwd=str(wt_dir),
+            status=TerminalStatus.RUNNING,
+            _buffer_max=64,
+        )
+        tm._sessions[term_id] = term1
+
+        round2_term = TerminalSession(
+            id=term_id,
+            project=proj.name,
+            command="echo round2",
+            cwd=str(wt_dir),
+            status=TerminalStatus.RUNNING,
+            _buffer_max=64,
+        )
+
+        async def _fake_finish_or_loop(session, cm, *, exit_code, default_content, stream_report=None):
+            round_num = len(finished_rounds) + 1
+            finished_rounds.append(round_num)
+            if round_num == 1:
+                # Simulate session_loop.py launching Round 2 inside asyncio.to_thread
+                def _worker_launch_round2():
+                    tm._sessions[term_id] = round2_term
+                    s_mgr.link_terminal(session.id, term_id)
+
+                await asyncio.to_thread(_worker_launch_round2)
+                # Give call_soon_threadsafe a turn to schedule Round 2's monitor
+                await real_sleep(0.02)
+            else:
+                s_mgr.update_status(session.id, SessionStatus.VERIFYING, output_summary="Round 2 done")
+
+        monkeypatch.setattr(s_mgr, "_finish_or_loop_turn", _fake_finish_or_loop)
+
+        # Start Round 1 monitor on main loop
+        s_mgr.link_terminal(sess.id, term_id)
+        await real_sleep(0.03)
+
+        # Fill Round 1 buffer past _buffer_max so it rolls over, then emit __RDC_EXIT:0
+        chunk1 = b"x" * 64
+        term1._output_buffer.extend(chunk1)
+        term1._total_bytes += len(chunk1)
+        await real_sleep(0.03)
+
+        chunk2 = b"y" * 40 + b"\n__RDC_EXIT:0\n"
+        term1._output_buffer.extend(chunk2)
+        term1._total_bytes += len(chunk2)
+        term1._output_buffer = term1._output_buffer[-term1._buffer_max:]
+
+        # Wait for Round 1 to finish and schedule Round 2 monitor
+        for _ in range(50):
+            if len(finished_rounds) >= 1 and f"{sess.id}:{term_id}" in s_mgr._monitors:
+                break
+            await real_sleep(0.02)
+
+        assert finished_rounds == [1]
+        assert f"{sess.id}:{term_id}" in s_mgr._monitors
+
+        # Emit Round 2 exit signal — Round 2 monitor must observe it and finish!
+        r2_out = b"round 2 fixed\n__RDC_EXIT:0\n"
+        round2_term._output_buffer.extend(r2_out)
+        round2_term._total_bytes += len(r2_out)
+
+        for _ in range(50):
+            if len(finished_rounds) >= 2:
+                break
+            await real_sleep(0.02)
+
+        assert finished_rounds == [1, 2]
+        assert s_mgr.get(sess.id).status == SessionStatus.VERIFYING
+        tm._sessions.pop(term_id, None)
+
+    asyncio.run(_run())

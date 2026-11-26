@@ -211,14 +211,25 @@ async def lifespan(app: FastAPI):
             set_caddy_manager(None)
 
     # Initialize orchestrator
+    main_loop = asyncio.get_running_loop()
     orchestrator = Orchestrator(
         config=config,
         agent_manager=agent_manager,
         task_repo=task_repo,
         event_repo=event_repo,
     )
-    orchestrator.set_loop(asyncio.get_running_loop())
+    orchestrator.set_loop(main_loop)
     set_orchestrator(orchestrator)
+    try:
+        from .terminal import get_terminal_manager
+        get_terminal_manager().set_loop(main_loop)
+    except Exception:
+        pass
+    try:
+        from .session_manager import get_session_manager
+        get_session_manager().set_loop(main_loop)
+    except Exception:
+        pass
     
     # Create initial admin token if none exist
     if not auth_manager.has_any_tokens():
@@ -2237,14 +2248,25 @@ async def get_recipes():
 
 class ClassifyRecipeRequest(BaseModel):
     goal: str = ""
+    project: str | None = None
+    project_kind: str | None = None
 
 
 @app.post("/recipes/classify")
 async def classify_recipe(body: ClassifyRecipeRequest):
-    """Classify a raw goal into the best-fit coding, planning, or review recipe."""
+    """Classify a raw goal into the best-fit recipe for the project's kind."""
+    from .config import resolve_project_kind
     from .recipes import classify_goal_recipe
 
-    return classify_goal_recipe(body.goal)
+    kind = body.project_kind
+    if not kind and body.project:
+        proj = project_repo.get(body.project)
+        kind = resolve_project_kind(
+            body.project,
+            config=proj.config if proj else None,
+            project_path=proj.path if proj else None,
+        )
+    return classify_goal_recipe(body.goal, project_kind=kind or "code")
 
 
 @app.post("/recipes")
@@ -7983,6 +8005,7 @@ def _ensure_project_in_db(name: str) -> str:
 @app.get("/projects")
 async def list_projects():
     """List registered projects."""
+    from .config import resolve_project_kind
     from .db.repositories import ProjectRepository, get_collection_repo
 
     repo = ProjectRepository()
@@ -7998,6 +8021,7 @@ async def list_projects():
             "path": p.path,
             "description": p.description,
             "tags": p.tags,
+            "kind": resolve_project_kind(p.name, config=p.config, project_path=p.path),
             "config": p.config or {},
             "collection_id": p.collection_id or "general",
             "collection": collections.get(p.collection_id, "Unclassified"),
@@ -8469,6 +8493,8 @@ async def delete_project(name: str):
 
 @app.get("/projects/{name}")
 async def get_project(name: str):
+    from .config import resolve_project_kind
+
     db_proj = project_repo.get(name)
     if not db_proj:
         raise HTTPException(status_code=404, detail=f"Project not found: {name}")
@@ -8478,6 +8504,7 @@ async def get_project(name: str):
         "path": db_proj.path,
         "description": db_proj.description,
         "tags": db_proj.tags,
+        "kind": resolve_project_kind(db_proj.name, config=db_proj.config, project_path=db_proj.path),
         "config": db_proj.config or {},
         "collection_id": db_proj.collection_id or "general",
     }
@@ -9155,11 +9182,14 @@ class UpdateProjectRequest(BaseModel):
     name: str | None = None
     description: str | None = None
     path: str | None = None
+    kind: str | None = None
 
 
 @app.patch("/projects/{name}")
 async def update_project_metadata(name: str, req: UpdateProjectRequest):
-    """Update project metadata (name, description, path)."""
+    """Update project metadata (name, description, path, kind)."""
+    from .config import normalize_project_kind, resolve_project_kind, write_project_kind_to_yaml
+
     db_proj = project_repo.get(name)
     if not db_proj:
         raise HTTPException(status_code=404, detail=f"Project not found: {name}")
@@ -9172,15 +9202,21 @@ async def update_project_metadata(name: str, req: UpdateProjectRequest):
         db_proj.description = req.description
     if req.path is not None:
         db_proj.path = str(Path(req.path).expanduser().resolve())
+    if req.kind is not None:
+        norm_kind = normalize_project_kind(req.kind)
+        cfg = dict(db_proj.config or {})
+        cfg["kind"] = norm_kind
+        db_proj.config = cfg
+        write_project_kind_to_yaml(db_proj.name, norm_kind)
     project_repo.update(db_proj)
 
-    event_repo.log("project.updated", project=db_proj.name, message=f"Project metadata updated")
-
+    event_repo.log("project.updated", project=db_proj.name, message="Project metadata updated")
 
     return {
         "name": db_proj.name,
         "path": db_proj.path,
         "description": db_proj.description,
+        "kind": resolve_project_kind(db_proj.name, config=db_proj.config, project_path=db_proj.path),
     }
 
 
@@ -9543,15 +9579,108 @@ async def get_server_status():
     }
 
 
+def _is_reloader_active() -> bool:
+    """Return True when this uvicorn process is supervised by a --reload watcher."""
+    if os.environ.get("RDC_RELOAD_ENABLED") == "1":
+        return True
+    if "--reload" in sys.argv:
+        return True
+    try:
+        import psutil
+        parent = psutil.Process(os.getppid())
+        parent_cmd = " ".join(parent.cmdline())
+        if "--reload" in parent_cmd or "reload-trigger" in parent_cmd:
+            return True
+    except Exception:
+        pass
+    return False
+
+
+def _spawn_detached_self_restart() -> None:
+    """Gracefully terminate this non-reloading uvicorn process and relaunch with --reload."""
+    import subprocess
+
+    rdc_home = get_rdc_home()
+    trigger_dir = rdc_home / "reload-trigger"
+    trigger_dir.mkdir(parents=True, exist_ok=True)
+    log_path = rdc_home / "logs" / "server.log"
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    pid_path = rdc_home / "server.pid"
+
+    def _argv_opt(flag: str, default: str | None = None) -> str | None:
+        if flag in sys.argv:
+            idx = sys.argv.index(flag)
+            if idx + 1 < len(sys.argv):
+                return sys.argv[idx + 1]
+        return default
+
+    cfg = Config.load()
+    host = _argv_opt("--host", cfg.server.host or "0.0.0.0") or "0.0.0.0"
+    port = _argv_opt("--port", str(cfg.server.port or 8420)) or "8420"
+    ssl_cert = _argv_opt("--ssl-certfile")
+    ssl_key = _argv_opt("--ssl-keyfile")
+
+    new_cmd = [
+        sys.executable, "-m", "uvicorn",
+        "remote_dev_ctrl.server.app:app",
+        "--host", host,
+        "--port", str(port),
+        "--reload",
+        "--reload-dir", str(trigger_dir),
+    ]
+    if ssl_cert and ssl_key:
+        new_cmd.extend(["--ssl-certfile", ssl_cert, "--ssl-keyfile", ssl_key])
+
+    helper = (
+        "import json, os, signal, subprocess, sys, time; "
+        "old_pid, log_path, pid_path, cmd_json = int(sys.argv[1]), sys.argv[2], sys.argv[3], sys.argv[4]; "
+        "cmd = json.loads(cmd_json); "
+        "time.sleep(0.35); "
+        "try:\n"
+        "  os.kill(old_pid, signal.SIGTERM)\n"
+        "except ProcessLookupError:\n"
+        "  pass\n"
+        "for _ in range(50):\n"
+        "  try:\n"
+        "    os.kill(old_pid, 0)\n"
+        "    time.sleep(0.1)\n"
+        "  except ProcessLookupError:\n"
+        "    break\n"
+        "else:\n"
+        "  try:\n"
+        "    os.kill(old_pid, signal.SIGKILL)\n"
+        "    time.sleep(0.3)\n"
+        "  except ProcessLookupError:\n"
+        "    pass\n"
+        "env = os.environ.copy(); env['RDC_RELOAD_ENABLED'] = '1'; "
+        "f = open(log_path, 'a'); "
+        "p = subprocess.Popen(cmd, stdout=f, stderr=subprocess.STDOUT, start_new_session=True, env=env); "
+        "open(pid_path, 'w').write(str(p.pid))"
+    )
+    subprocess.Popen(
+        [sys.executable, "-c", helper, str(os.getpid()), str(log_path), str(pid_path), json.dumps(new_cmd)],
+        start_new_session=True,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+
+
+def trigger_server_restart() -> str:
+    """Trigger a real server restart whether running under --reload or standalone."""
+    _shutdown_event.set()
+    trigger_dir = get_rdc_home() / "reload-trigger"
+    trigger_dir.mkdir(parents=True, exist_ok=True)
+    if _is_reloader_active():
+        # File must end in .py — uvicorn's watchfiles filter only watches *.py
+        (trigger_dir / "restart.py").write_text(f"# {datetime.now().isoformat()}")
+        return "reload"
+    _spawn_detached_self_restart()
+    return "respawn"
+
+
 @app.post("/admin/restart")
 async def restart_server():
-    """Trigger a graceful server reload.
-
-    Rebuilds the React frontend (if sources exist), sets the shutdown event
-    so WebSocket handlers exit their loops promptly, then touches a file in
-    ~/.rdc/reload-trigger/ which uvicorn's file-watcher picks up to restart
-    the worker.
-    """
+    """Trigger a graceful server reload (or full respawn if not running with --reload)."""
     event_repo.log("server.restart", message="Server reload triggered via dashboard")
 
     # Rebuild frontend if the source directory exists
@@ -9568,15 +9697,8 @@ async def restart_server():
         except Exception:
             pass  # non-fatal — server still restarts with stale assets
 
-    # Signal all WS handlers to exit their loops
-    _shutdown_event.set()
-
-    trigger_dir = get_rdc_home() / "reload-trigger"
-    trigger_dir.mkdir(parents=True, exist_ok=True)
-    # File must end in .py — uvicorn's watchfiles filter only watches *.py
-    (trigger_dir / "restart.py").write_text(f"# {datetime.now().isoformat()}")
-
-    return {"success": True, "message": "Server reloading..."}
+    mode = trigger_server_restart()
+    return {"success": True, "mode": mode, "message": "Server restarting..."}
 
 
 # =============================================================================

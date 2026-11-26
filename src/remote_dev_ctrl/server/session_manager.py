@@ -165,7 +165,7 @@ _EXIT_SIGNAL_RE = re.compile(r"__RDC_EXIT:(\d+)")
 
 def extract_agent_report(transcript: str, provider: str | None) -> str:
     """Extract the provider's final human-readable answer from a terminal transcript."""
-    from .agent_stream import extract_final_from_ndjson
+    from .agent_stream import extract_final_from_ndjson, looks_like_ndjson
 
     cleaned = strip_ansi(transcript).replace("\r\n", "\n")
     final_matches = re.findall(r"\n__RDC_FINAL_BEGIN__\n(.*?)\n__RDC_FINAL_END__", cleaned, re.DOTALL)
@@ -173,7 +173,13 @@ def extract_agent_report(transcript: str, provider: str | None) -> str:
         final_text = raw_block.strip()
         if final_text:
             ndjson_final = extract_final_from_ndjson(final_text)
-            return ndjson_final if ndjson_final else final_text
+            if ndjson_final:
+                return ndjson_final
+            # Never leak raw NDJSON stream lines into output_summary when a PTY burst
+            # truncated/corrupted the cat "$rdc_final" replay — fall through to full transcript.
+            if looks_like_ndjson(final_text):
+                continue
+            return final_text
     ndjson_fallback = extract_final_from_ndjson(cleaned)
     if ndjson_fallback:
         return ndjson_fallback
@@ -234,6 +240,11 @@ class SessionManager:
         self._sessions: dict[str, Session] = {}
         self._monitors: dict[str, asyncio.Task] = {}
         self._last_output_pos: dict[str, int] = {}  # terminal_id → last read position
+        self._loop: Optional[asyncio.AbstractEventLoop] = None
+
+    def set_loop(self, loop: asyncio.AbstractEventLoop) -> None:
+        """Bind the server's main asyncio event loop for thread-safe monitor scheduling."""
+        self._loop = loop
 
     def _db(self):
         return get_rdc_db()
@@ -627,8 +638,6 @@ class SessionManager:
 
     def _start_terminal_monitor(self, session: Session, terminal_id: str):
         monitor_key = f"{session.id}:{terminal_id}"
-        if monitor_key in self._monitors:
-            return
 
         async def _monitor():
             try:
@@ -638,12 +647,21 @@ class SessionManager:
             except Exception:
                 logger.exception("Terminal monitor failed: %s/%s", session.id, terminal_id)
 
+        def _spawn(target_loop: asyncio.AbstractEventLoop) -> None:
+            existing = self._monitors.get(monitor_key)
+            if existing is not None and not existing.done():
+                return
+            self._monitors[monitor_key] = target_loop.create_task(_monitor())
+
         try:
-            loop = asyncio.get_running_loop()
+            running_loop = asyncio.get_running_loop()
+            self._loop = running_loop
+            _spawn(running_loop)
         except RuntimeError:
-            logger.debug("No running event loop for terminal monitor %s", monitor_key)
-            return
-        self._monitors[monitor_key] = loop.create_task(_monitor())
+            if self._loop is not None and self._loop.is_running():
+                self._loop.call_soon_threadsafe(_spawn, self._loop)
+            else:
+                logger.warning("No running event loop for terminal monitor %s", monitor_key)
 
     def _emit_stream_events(self, session: Session, stream_events: list) -> None:
         """Persist normalized NDJSON agent events and update live current_step."""
@@ -670,133 +688,158 @@ class SessionManager:
 
         tm = get_terminal_manager()
         cm = get_channel_manager()
+        running_loop = asyncio.get_running_loop()
+        self._loop = running_loop
+        if hasattr(tm, "set_loop") and getattr(tm, "_loop", None) is None:
+            tm.set_loop(running_loop)
+        current_task = asyncio.current_task()
+        monitor_key = f"{session.id}:{terminal_id}"
         pos_key = terminal_id
+        last_total = 0
         self._last_output_pos[pos_key] = 0
         idle_count = 0
         output_seen = False  # Don't check completion until agent has produced output
         last_event_type: Optional[str] = None
         stream_parser = AgentStreamParser()
 
-        while session.status in (SessionStatus.RUNNING, SessionStatus.WAITING):
-            await asyncio.sleep(1.5)
+        try:
+            while session.status in (SessionStatus.RUNNING, SessionStatus.WAITING):
+                await asyncio.sleep(1.5)
 
-            # Refresh session from memory (might have been updated by another monitor)
-            session = self.get(session.id) or session
+                # Refresh session from memory (might have been updated by another monitor)
+                session = self.get(session.id) or session
 
-            term = tm.get(terminal_id)
-            if not term:
-                # Terminal gone
-                self.log_event(session, "session.terminal_closed", {"terminal_id": terminal_id})
-                active_terms = [tid for tid in session.terminal_ids if tm.get(tid)]
-                if not active_terms and session.status in (SessionStatus.RUNNING, SessionStatus.WAITING):
-                    self._monitors.pop(f"{session.id}:{terminal_id}", None)
-                    code = 0 if session.status == SessionStatus.RUNNING else 1
-                    await self._finish_or_loop_turn(
-                        session,
-                        cm,
-                        exit_code=code,
-                        default_content="Session completed." if code == 0 else "Session ended — terminal closed.",
-                    )
-                break
-
-            # Check terminal status
-            term_status = term.status.value if hasattr(term.status, "value") else str(term.status)
-            if term_status in ("stopped", "error"):
-                self.log_event(session, "session.terminal_stopped", {"terminal_id": terminal_id, "status": term_status})
-                active_terms = [tid for tid in session.terminal_ids if tm.get(tid) and tid != terminal_id]
-                if not active_terms and session.status in (SessionStatus.RUNNING, SessionStatus.WAITING):
-                    terminal_text = strip_ansi(bytes(term._output_buffer).decode("utf-8", errors="replace"))
-                    exit_match = _EXIT_SIGNAL_RE.search(terminal_text)
-                    exit_code = int(exit_match.group(1)) if exit_match else None
-                    self._monitors.pop(f"{session.id}:{terminal_id}", None)
-                    await self._finish_or_loop_turn(
-                        session,
-                        cm,
-                        exit_code=exit_code if exit_code is not None else 1,
-                        default_content=f"Session ended — terminal {term_status}.",
-                    )
-                break
-
-            # Read new output
-            try:
-                buf = bytes(term._output_buffer)
-                last_pos = self._last_output_pos.get(pos_key, 0)
-
-                if len(buf) <= last_pos:
-                    idle_count += 1
-
-                    # Agent exited — shell prompt returned after idle (only after we've seen output)
-                    if idle_count >= 5 and output_seen and last_event_type != "waiting":
-                        tail = strip_ansi(buf[-200:].decode("utf-8", errors="replace")).rstrip()
-                        if tail and _SHELL_PROMPT_RE.search(tail):
-                            self.log_event(session, "session.agent_exited", {"terminal_id": terminal_id})
-                            active_terms = [tid for tid in session.terminal_ids if tid != terminal_id and tm.get(tid)]
-                            if not active_terms:
-                                self._monitors.pop(f"{session.id}:{terminal_id}", None)
-                                await self._finish_or_loop_turn(
-                                    session,
-                                    cm,
-                                    exit_code=0,
-                                    default_content="Session completed.",
-                                )
-                            break
-
-                    # Input waiting
-                    if idle_count >= 3 and tm.is_waiting_for_input(terminal_id):
-                        if last_event_type != "waiting":
-                            last_event_type = "waiting"
-                            self._note_waiting_for_input(session, terminal_id, cm)
-                    continue
-
-                idle_count = 0
-                output_seen = True
-                self._last_output_pos[pos_key] = len(buf)
-                text = strip_ansi(buf[last_pos:].decode("utf-8", errors="replace"))
-
-                # Parse structured NDJSON events (Claude stream-json / Codex --json / agy)
-                parsed_events = stream_parser.feed(text)
-                self._emit_stream_events(session, parsed_events)
-                if not parsed_events and stream_parser.live_step_label and stream_parser.live_step_label != session.current_step:
-                    session.current_step = stream_parser.live_step_label
-                    self._persist(session)
-
-                # Check for exit signal (instant completion)
-                exit_match = _EXIT_SIGNAL_RE.search(text)
-                if exit_match:
-                    self._emit_stream_events(session, stream_parser.flush())
-                    exit_code = int(exit_match.group(1))
-                    self.log_event(session, "session.agent_exited", {"terminal_id": terminal_id, "exit_code": exit_code})
-                    self._save_terminal_log(session)
-                    self._monitors.pop(f"{session.id}:{terminal_id}", None)
-                    await self._finish_or_loop_turn(
-                        session,
-                        cm,
-                        exit_code=exit_code,
-                        default_content=f"Session {'completed' if exit_code == 0 else 'failed'} (exit {exit_code}).",
-                    )
+                term = tm.get(terminal_id)
+                if not term:
+                    # Terminal gone
+                    self.log_event(session, "session.terminal_closed", {"terminal_id": terminal_id})
+                    active_terms = [tid for tid in session.terminal_ids if tm.get(tid)]
+                    if not active_terms and session.status in (SessionStatus.RUNNING, SessionStatus.WAITING):
+                        if self._monitors.get(monitor_key) is current_task:
+                            self._monitors.pop(monitor_key, None)
+                        code = 0 if session.status == SessionStatus.RUNNING else 1
+                        await self._finish_or_loop_turn(
+                            session,
+                            cm,
+                            exit_code=code,
+                            default_content="Session completed." if code == 0 else "Session ended — terminal closed.",
+                        )
                     break
 
-                # Check for input prompts in new output
-                for pattern in _INPUT_PATTERNS:
-                    if pattern.search(text[-500:]):
-                        if last_event_type != "waiting":
-                            last_event_type = "waiting"
-                            self._note_waiting_for_input(session, terminal_id, cm)
+                # Check terminal status
+                term_status = term.status.value if hasattr(term.status, "value") else str(term.status)
+                if term_status in ("stopped", "error"):
+                    self.log_event(session, "session.terminal_stopped", {"terminal_id": terminal_id, "status": term_status})
+                    active_terms = [tid for tid in session.terminal_ids if tm.get(tid) and tid != terminal_id]
+                    if not active_terms and session.status in (SessionStatus.RUNNING, SessionStatus.WAITING):
+                        buf = bytes(term._output_buffer)
+                        total = max(getattr(term, "_total_bytes", len(buf)), len(buf))
+                        unread = total - last_total
+                        if unread > 0 and buf:
+                            tail_chunk = strip_ansi(buf[-min(unread, len(buf)):].decode("utf-8", errors="replace"))
+                            self._emit_stream_events(session, stream_parser.feed(tail_chunk))
+                            self._emit_stream_events(session, stream_parser.flush())
+                        terminal_text = strip_ansi(buf.decode("utf-8", errors="replace"))
+                        exit_match = _EXIT_SIGNAL_RE.search(terminal_text)
+                        exit_code = int(exit_match.group(1)) if exit_match else None
+                        if self._monitors.get(monitor_key) is current_task:
+                            self._monitors.pop(monitor_key, None)
+                        await self._finish_or_loop_turn(
+                            session,
+                            cm,
+                            exit_code=exit_code if exit_code is not None else 1,
+                            default_content=f"Session ended — terminal {term_status}.",
+                            stream_report=stream_parser.last_final_result,
+                        )
+                    break
+
+                # Read new output
+                try:
+                    buf = bytes(term._output_buffer)
+                    total = max(getattr(term, "_total_bytes", len(buf)), len(buf))
+                    new_bytes = total - last_total
+
+                    if new_bytes <= 0:
+                        idle_count += 1
+
+                        # Agent exited — shell prompt returned after idle (only after we've seen output)
+                        if idle_count >= 5 and output_seen and last_event_type != "waiting":
+                            tail = strip_ansi(buf[-200:].decode("utf-8", errors="replace")).rstrip()
+                            if tail and _SHELL_PROMPT_RE.search(tail):
+                                self.log_event(session, "session.agent_exited", {"terminal_id": terminal_id})
+                                active_terms = [tid for tid in session.terminal_ids if tid != terminal_id and tm.get(tid)]
+                                if not active_terms:
+                                    if self._monitors.get(monitor_key) is current_task:
+                                        self._monitors.pop(monitor_key, None)
+                                    await self._finish_or_loop_turn(
+                                        session,
+                                        cm,
+                                        exit_code=0,
+                                        default_content="Session completed.",
+                                        stream_report=stream_parser.last_final_result,
+                                    )
+                                break
+
+                        # Input waiting
+                        if idle_count >= 3 and tm.is_waiting_for_input(terminal_id):
+                            if last_event_type != "waiting":
+                                last_event_type = "waiting"
+                                self._note_waiting_for_input(session, terminal_id, cm)
+                        continue
+
+                    idle_count = 0
+                    output_seen = True
+                    chunk_bytes = buf[-min(new_bytes, len(buf)):]
+                    last_total = total
+                    self._last_output_pos[pos_key] = total
+                    text = strip_ansi(chunk_bytes.decode("utf-8", errors="replace"))
+
+                    # Parse structured NDJSON events (Claude stream-json / Codex --json / agy)
+                    parsed_events = stream_parser.feed(text)
+                    self._emit_stream_events(session, parsed_events)
+                    if not parsed_events and stream_parser.live_step_label and stream_parser.live_step_label != session.current_step:
+                        session.current_step = stream_parser.live_step_label
+                        self._persist(session)
+
+                    # Check for exit signal (instant completion)
+                    exit_match = _EXIT_SIGNAL_RE.search(text)
+                    if exit_match:
+                        self._emit_stream_events(session, stream_parser.flush())
+                        exit_code = int(exit_match.group(1))
+                        self.log_event(session, "session.agent_exited", {"terminal_id": terminal_id, "exit_code": exit_code})
+                        self._save_terminal_log(session)
+                        if self._monitors.get(monitor_key) is current_task:
+                            self._monitors.pop(monitor_key, None)
+                        await self._finish_or_loop_turn(
+                            session,
+                            cm,
+                            exit_code=exit_code,
+                            default_content=f"Session {'completed' if exit_code == 0 else 'failed'} (exit {exit_code}).",
+                            stream_report=stream_parser.last_final_result,
+                        )
                         break
 
-                # Resume from waiting
-                if session.status == SessionStatus.WAITING and last_event_type != "waiting":
-                    session.blocker = None
-                    self._persist(session)
-                    self.update_status(session.id, SessionStatus.RUNNING)
+                    # Check for input prompts in new output
+                    for pattern in _INPUT_PATTERNS:
+                        if pattern.search(text[-500:]):
+                            if last_event_type != "waiting":
+                                last_event_type = "waiting"
+                                self._note_waiting_for_input(session, terminal_id, cm)
+                            break
 
-            except Exception:
-                logger.debug("Monitor read error for %s/%s", session.id, terminal_id, exc_info=True)
+                    # Resume from waiting
+                    if session.status == SessionStatus.WAITING and last_event_type != "waiting":
+                        session.blocker = None
+                        self._persist(session)
+                        self.update_status(session.id, SessionStatus.RUNNING)
 
-        # Cleanup
-        monitor_key = f"{session.id}:{terminal_id}"
-        self._monitors.pop(monitor_key, None)
-        self._last_output_pos.pop(pos_key, None)
+                except Exception:
+                    logger.debug("Monitor read error for %s/%s", session.id, terminal_id, exc_info=True)
+        finally:
+            # Only clean up if a newer round's monitor did not replace us under the same key.
+            if self._monitors.get(monitor_key) is current_task:
+                self._monitors.pop(monitor_key, None)
+                self._last_output_pos.pop(pos_key, None)
 
     async def _finish_or_loop_turn(
         self,
@@ -805,9 +848,10 @@ class SessionManager:
         *,
         exit_code: int | None,
         default_content: str,
+        stream_report: str | None = None,
     ) -> None:
         """Handle an agent turn finishing: run the autonomous verify loop or transition to review/failed."""
-        summary = await self._generate_summary(session)
+        summary = await self._generate_summary(session, stream_report=stream_report)
         try:
             from .session_loop import handle_agent_turn_completed
 
@@ -891,12 +935,13 @@ class SessionManager:
         except Exception:
             logger.debug("Failed to save terminal log", exc_info=True)
 
-    async def _generate_summary(self, session: Session) -> str:
+    async def _generate_summary(self, session: Session, stream_report: str | None = None) -> str:
         """Generate an outcome from the agent report and any working-tree changes."""
         self._save_terminal_log(session)
         try:
             log_file = get_rdc_home() / "sessions" / f"{session.id}.log"
-            report = extract_agent_report(log_file.read_text(errors="replace"), session.agent_provider) if log_file.exists() else ""
+            extracted = extract_agent_report(log_file.read_text(errors="replace"), session.agent_provider) if log_file.exists() else ""
+            report = extracted or (stream_report.strip() if isinstance(stream_report, str) and stream_report.strip() else "")
             target_dir = None
             if getattr(session, "worktree_path", None) and Path(session.worktree_path).is_dir():
                 target_dir = Path(session.worktree_path)
@@ -927,12 +972,20 @@ class SessionManager:
             return ""
 
     def stop_monitor(self, session_id: str):
-        """Stop all monitors for a session."""
+        """Stop all monitors for a session (thread-safe)."""
         to_remove = [k for k in self._monitors if k.startswith(f"{session_id}:")]
+        try:
+            running_loop = asyncio.get_running_loop()
+        except RuntimeError:
+            running_loop = None
         for k in to_remove:
             task = self._monitors.pop(k, None)
-            if task:
-                task.cancel()
+            if task and not task.done():
+                task_loop = task.get_loop()
+                if running_loop is task_loop:
+                    task.cancel()
+                elif task_loop.is_running():
+                    task_loop.call_soon_threadsafe(task.cancel)
 
     # ── Startup Recovery ──
 

@@ -3087,15 +3087,12 @@ class ActionExecutor:
                     return {"action": "set_theme", "theme": theme, "type": "client"}
 
                 case "restart_server":
-                    import httpx
                     try:
-                        from .config import get_rdc_home
+                        from .app import trigger_server_restart
                         from .db.repositories import get_event_repo
                         event_repo = get_event_repo()
                         event_repo.log("server.restart", message="Server reload triggered via voice/chat")
-                        trigger_dir = get_rdc_home() / "reload-trigger"
-                        trigger_dir.mkdir(exist_ok=True)
-                        (trigger_dir / "restart.py").write_text(f"# {datetime.now().isoformat()}")
+                        trigger_server_restart()
                         return {"action": "restart_server", "success": True, "type": "server"}
                     except Exception as e:
                         return {"action": "restart_server", "error": str(e), "success": False, "type": "server"}

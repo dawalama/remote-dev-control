@@ -1087,15 +1087,30 @@ def resolve_provider_for_tier(
     # 2. Tier-specific heuristics over installed wrappers
     candidates = [w for w in installed if not _is_excluded(w)] or installed
 
+    def _pick_by_driver(driver_order: tuple[str, ...]) -> str | None:
+        for preferred_driver in driver_order:
+            matching = [w for w in candidates if w.driver == preferred_driver]
+            if not matching:
+                continue
+            # Prefer canonical base wrapper (e.g. "claude", "codex") over arbitrary
+            # auto-discovered shell aliases unless explicitly configured via tier_routing.
+            for w in matching:
+                if w.id == preferred_driver:
+                    return w.id
+            for w in matching:
+                if w.source != "alias":
+                    return w.id
+            return matching[0].id
+        return None
+
     if effective_tier in ("reasoning", "reviewer"):
         # Prefer explicit reasoning-tier wrappers, then Claude / agy / Codex
         for w in candidates:
             if w.model_tier == "reasoning":
                 return w.id
-        for preferred_driver in ("claude", "agy", "codex", "cursor", "opencode"):
-            for w in candidates:
-                if w.driver == preferred_driver:
-                    return w.id
+        picked = _pick_by_driver(("claude", "agy", "codex", "cursor", "opencode"))
+        if picked:
+            return picked
         return candidates[0].id
 
     if effective_tier == "fast":
@@ -1103,19 +1118,17 @@ def resolve_provider_for_tier(
         for w in candidates:
             if w.model_tier == "fast" or w.hosting in ("local", "self_hosted"):
                 return w.id
-        for preferred_driver in ("codex", "agy", "opencode", "aider", "claude"):
-            for w in candidates:
-                if w.driver == preferred_driver:
-                    return w.id
+        picked = _pick_by_driver(("codex", "agy", "opencode", "aider", "claude"))
+        if picked:
+            return picked
         return candidates[0].id
 
     # Default "coding" tier: respect preferred_fallback if installed and not excluded
     if fallback in installed_by_id and not _is_excluded(installed_by_id[fallback]):
         return fallback
-    for preferred_driver in ("codex", "claude", "agy", "cursor", "opencode"):
-        for w in candidates:
-            if w.driver == preferred_driver:
-                return w.id
+    picked = _pick_by_driver(("codex", "claude", "agy", "cursor", "opencode"))
+    if picked:
+        return picked
     return candidates[0].id
 
 

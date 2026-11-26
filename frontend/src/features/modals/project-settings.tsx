@@ -6,15 +6,23 @@ import { useUIStore } from "@/stores/ui-store"
 import { useTerminalPresetsStore } from "@/stores/terminal-presets-store"
 import { CollectionPicker } from "@/components/collection-picker"
 import { CollectionsManagerModal } from "./collections-manager"
-import type { Collection, ProjectProfile } from "@/types"
+import type { Collection, ProjectKind, ProjectProfile } from "@/types"
 
 interface ProjectDetail {
   name: string
   path: string
   description?: string
+  kind?: ProjectKind
   collection_id?: string
   config?: ProjectConfig
 }
+
+const PROJECT_KIND_OPTIONS: Array<{ id: ProjectKind; label: string; hint: string }> = [
+  { id: "code", label: "💻 Code", hint: "Software repo — coding recipes & git worktrees" },
+  { id: "writing", label: "✍️ Writing", hint: "Articles & docs — Draft, Edit, Research, Repurpose" },
+  { id: "video", label: "🎬 Video", hint: "Video production — Script, Produce, Review (direct workspace)" },
+  { id: "general", label: "📁 General", hint: "Non-coding workspace — Task, Plan, Research" },
+]
 
 interface ProjectConfig {
   terminal_command?: string
@@ -208,6 +216,7 @@ function GeneralSection({
   const [name, setName] = useState(project.name)
   const [description, setDescription] = useState(project.description || "")
   const [path, setPath] = useState(project.path)
+  const [kind, setKind] = useState<ProjectKind>(project.kind || "code")
   const [collectionId, setCollectionId] = useState(project.collection_id || "general")
   const [saving, setSaving] = useState(false)
   const [showCollectionsModal, setShowCollectionsModal] = useState(false)
@@ -286,9 +295,10 @@ function GeneralSection({
       }
       const result = await PATCH<ProjectDetail>(
         `/projects/${encodeURIComponent(currentName)}`,
-        { name: name.trim(), description, path: path.trim() }
+        { name: name.trim(), description, path: path.trim(), kind }
       )
       result.collection_id = collectionId
+      result.kind = result.kind || kind
       onUpdate(result)
       toast("General settings saved", "success")
     } catch {
@@ -316,6 +326,29 @@ function GeneralSection({
       <div>
         <Label>Path</Label>
         <input className="input-cls font-mono text-xs" value={path} onChange={(e) => setPath(e.target.value)} />
+      </div>
+      <div>
+        <Label>Project Kind</Label>
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+          {PROJECT_KIND_OPTIONS.map((opt) => (
+            <button
+              key={opt.id}
+              type="button"
+              onClick={() => setKind(opt.id)}
+              title={opt.hint}
+              className={`rounded border px-2 py-1.5 text-xs font-medium transition-colors ${
+                kind === opt.id
+                  ? "border-blue-500 bg-blue-600/20 text-blue-200"
+                  : "border-gray-700 bg-gray-900 text-gray-400 hover:border-gray-600 hover:text-gray-200"
+              }`}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
+        <p className="mt-1 text-[10px] text-gray-500">
+          {PROJECT_KIND_OPTIONS.find((o) => o.id === kind)?.hint} · Saved to <code>~/.rdc/projects/{name || currentName}.yaml</code>
+        </p>
       </div>
       <div>
         <div className="flex items-center justify-between mb-1">

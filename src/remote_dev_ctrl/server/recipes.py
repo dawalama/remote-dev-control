@@ -38,6 +38,7 @@ class Recipe:
     phases: list[str] = field(default_factory=lambda: ["implement", "verify"])
     default_max_rounds: int = 3
     default_criteria: list[str] = field(default_factory=list)
+    project_kinds: list[str] = field(default_factory=lambda: ["code"])
 
 
 BUGFIX_PROMPT = """\
@@ -217,6 +218,7 @@ DESIGN_PLAN_RECIPE = Recipe(
     phases=["plan"],
     default_max_rounds=1,
     default_criteria=["Concrete options and tradeoffs compared", "File-level execution plan ready"],
+    project_kinds=["code", "general"],
 )
 
 CODE_REVIEW_RECIPE = Recipe(
@@ -255,6 +257,215 @@ CODE_AUDIT_RECIPE = Recipe(
     default_criteria=["All 5 audit categories scanned with severity table"],
 )
 
+WRITE_DRAFT_PROMPT = """\
+You are a sharp editorial writer working in **{project_name}**.
+
+**Goal:**
+{goal}
+
+**Approach:**
+1. Inspect existing drafts, notes, or style references in the workspace first to match tone and format.
+2. Outline the thesis, key points, and concrete examples before writing.
+3. Produce a clear, tight draft—cut filler, lead with substance, and save to the appropriate file in the workspace.
+4. Report the file path, word count, and any open questions or facts worth double-checking.
+"""
+
+WRITE_EDIT_PROMPT = """\
+You are a ruthless senior editor refining writing in **{project_name}**.
+
+**Goal:**
+{goal}
+
+**Approach:**
+1. Read the full target piece first and preserve the author's voice.
+2. Tighten structure, cut fluff/repetition, sharpen transitions, and verify clarity and concrete claims.
+3. Apply edits directly (or write the revised version) and summarize the highest-impact improvements made.
+"""
+
+WRITE_RESEARCH_PROMPT = """\
+You are a thorough research analyst preparing structured material for **{project_name}**.
+
+**Goal:**
+{goal}
+
+**Approach:**
+1. Inspect existing workspace notes/files and synthesize key facts, arguments, counter-arguments, and sources.
+2. Separate verified facts from open assumptions clearly.
+3. Deliver a concise, decision-ready brief or structured outline with concrete next steps.
+"""
+
+WRITE_REPURPOSE_PROMPT = """\
+You are a content strategist adapting existing material in **{project_name}**.
+
+**Goal:**
+{goal}
+
+**Approach:**
+1. Read the source piece thoroughly and extract the 3–5 sharpest takeaways.
+2. Adapt natively for the target format(s) (newsletter, thread, post, summary) without sounding robotic or copy-pasted.
+3. Save the outputs cleanly in the workspace and summarize each variant.
+"""
+
+VIDEO_SCRIPT_PROMPT = """\
+You are a video director and scriptwriter working in **{project_name}**.
+
+**Goal:**
+{goal}
+
+**Approach:**
+1. Inspect existing scripts, notes, or assets in the workspace.
+2. Write a tight script with a strong opening hook, clear beat-by-beat pacing, spoken lines, and visual/B-roll cues.
+3. Include estimated runtime and save the script cleanly in the workspace.
+"""
+
+VIDEO_PRODUCE_PROMPT = """\
+You are a video production engineer working in **{project_name}**.
+
+**Goal:**
+{goal}
+
+**Approach:**
+1. Inspect existing raw assets, scripts, or project files in the workspace.
+2. Execute the requested assembly/editing/captioning/rendering steps cleanly (e.g., ffmpeg, Remotion, subtitles, thumbnails), writing outputs to a clear output path without overwriting raw footage.
+3. Verify output duration/resolution/audio if applicable and summarize the resulting files (you may embed a preview in the HTML artifact).
+"""
+
+VIDEO_REVIEW_PROMPT = """\
+You are a creative director reviewing video assets and scripts in **{project_name}**.
+
+**Goal:**
+{goal}
+
+**Approach:**
+1. Inspect the script, storyboard, captions, or rendered media metadata.
+2. Critique the hook (first 5–10s), pacing, clarity, audio/visual issues, and title/thumbnail angle.
+3. Deliver ranked, actionable edits ordered by viewer-retention impact.
+"""
+
+GENERAL_TASK_PROMPT = """\
+You are an executive operator completing a bounded task in **{project_name}**.
+
+**Goal:**
+{goal}
+
+**Approach:**
+1. Inspect existing workspace files and context first.
+2. Execute cleanly with minimal clutter and clear file naming.
+3. Summarize what was produced, file locations, and any recommended next steps.
+"""
+
+WRITE_DRAFT_RECIPE = Recipe(
+    id="write-draft",
+    name="Draft",
+    description="Outline and write a clear, structured article or document",
+    prompt_template=WRITE_DRAFT_PROMPT,
+    tags=["writing", "draft"],
+    category="writing",
+    icon="✍️",
+    review_mode="advisory",
+    default_tier="reasoning",
+    default_max_rounds=1,
+    project_kinds=["writing"],
+)
+
+WRITE_EDIT_RECIPE = Recipe(
+    id="write-edit",
+    name="Edit",
+    description="Tighten structure, clarity, and flow while preserving voice",
+    prompt_template=WRITE_EDIT_PROMPT,
+    tags=["writing", "edit"],
+    category="writing",
+    icon="✂️",
+    review_mode="advisory",
+    default_tier="reasoning",
+    default_max_rounds=1,
+    project_kinds=["writing"],
+)
+
+WRITE_RESEARCH_RECIPE = Recipe(
+    id="write-research",
+    name="Research",
+    description="Synthesize notes, facts, counter-arguments, and structured outlines",
+    prompt_template=WRITE_RESEARCH_PROMPT,
+    tags=["writing", "research"],
+    category="planning",
+    icon="📚",
+    review_mode="advisory",
+    default_tier="reasoning",
+    default_max_rounds=1,
+    project_kinds=["writing", "general"],
+)
+
+WRITE_REPURPOSE_RECIPE = Recipe(
+    id="write-repurpose",
+    name="Repurpose",
+    description="Adapt an existing piece into newsletter, thread, or social variants",
+    prompt_template=WRITE_REPURPOSE_PROMPT,
+    tags=["writing", "repurpose"],
+    category="writing",
+    icon="🔁",
+    review_mode="advisory",
+    default_tier="coding",
+    default_max_rounds=1,
+    project_kinds=["writing"],
+)
+
+VIDEO_SCRIPT_RECIPE = Recipe(
+    id="video-script",
+    name="Script",
+    description="Write a hook-first script with spoken lines, pacing, and visual cues",
+    prompt_template=VIDEO_SCRIPT_PROMPT,
+    tags=["video", "script"],
+    category="video",
+    icon="🎬",
+    review_mode="advisory",
+    default_tier="reasoning",
+    default_max_rounds=1,
+    project_kinds=["video"],
+)
+
+VIDEO_PRODUCE_RECIPE = Recipe(
+    id="video-produce",
+    name="Produce",
+    description="Assemble cuts, captions, audio, or rendered outputs without touching raw footage",
+    prompt_template=VIDEO_PRODUCE_PROMPT,
+    tags=["video", "produce"],
+    category="video",
+    icon="🎞️",
+    review_mode="advisory",
+    default_tier="coding",
+    default_max_rounds=2,
+    project_kinds=["video"],
+)
+
+VIDEO_REVIEW_RECIPE = Recipe(
+    id="video-review",
+    name="Review",
+    description="Critique hook, pacing, captions, and title/thumbnail angle",
+    prompt_template=VIDEO_REVIEW_PROMPT,
+    tags=["video", "review"],
+    category="review",
+    icon="👁️",
+    review_mode="advisory",
+    default_tier="reasoning",
+    default_max_rounds=1,
+    project_kinds=["video"],
+)
+
+GENERAL_TASK_RECIPE = Recipe(
+    id="general-task",
+    name="Task",
+    description="Execute a focused non-coding workspace task and summarize deliverables",
+    prompt_template=GENERAL_TASK_PROMPT,
+    tags=["general"],
+    category="general",
+    icon="⚡",
+    review_mode="advisory",
+    default_tier="coding",
+    default_max_rounds=1,
+    project_kinds=["general"],
+)
+
 BUILTIN_RECIPES: dict[str, Recipe] = {
     "bugfix": BUGFIX_RECIPE,
     "feature": FEATURE_RECIPE,
@@ -262,6 +473,14 @@ BUILTIN_RECIPES: dict[str, Recipe] = {
     "design-plan": DESIGN_PLAN_RECIPE,
     "code-review": CODE_REVIEW_RECIPE,
     "code-audit": CODE_AUDIT_RECIPE,
+    "write-draft": WRITE_DRAFT_RECIPE,
+    "write-edit": WRITE_EDIT_RECIPE,
+    "write-research": WRITE_RESEARCH_RECIPE,
+    "write-repurpose": WRITE_REPURPOSE_RECIPE,
+    "video-script": VIDEO_SCRIPT_RECIPE,
+    "video-produce": VIDEO_PRODUCE_RECIPE,
+    "video-review": VIDEO_REVIEW_RECIPE,
+    "general-task": GENERAL_TASK_RECIPE,
 }
 
 
@@ -303,22 +522,51 @@ _CLASSIFY_PATTERNS: list[tuple[str, re.Pattern[str], str]] = [
 ]
 
 
-def classify_goal_recipe(goal: str) -> dict[str, Any]:
-    """Classify a raw user goal into the best-fit issue-type recipe.
+_CLASSIFY_PATTERNS_BY_KIND: dict[str, list[tuple[str, re.Pattern[str], str]]] = {
+    "code": _CLASSIFY_PATTERNS,
+    "writing": [
+        ("write-repurpose", re.compile(r"\b(repurpose|thread|linkedin|twitter|newsletter|adapt|social|summary)\b", re.I), "Repurpose intent detected"),
+        ("write-edit", re.compile(r"\b(edit|proofread|tighten|polish|rewrite|cut|revise|tone|copyedit)\b", re.I), "Editorial pass detected"),
+        ("write-research", re.compile(r"\b(research|outline|fact[- ]?check|sources|notes|brief|synthesize)\b", re.I), "Research/outline intent detected"),
+    ],
+    "video": [
+        ("video-review", re.compile(r"\b(review|critique|feedback|thumbnail|title|pacing)\b", re.I), "Video review intent detected"),
+        ("video-produce", re.compile(r"\b(cut|render|ffmpeg|caption|subtitle|srt|audio|trim|export|clip|remotion|assemble)\b", re.I), "Production/render intent detected"),
+        ("video-script", re.compile(r"\b(script|storyboard|outline|narration|voiceover|intro|hook)\b", re.I), "Scripting intent detected"),
+    ],
+    "general": [
+        ("write-research", re.compile(r"\b(research|analyze|compare|summarize|notes|brief)\b", re.I), "Research intent detected"),
+        ("design-plan", re.compile(r"\b(plan|roadmap|strategy|options|tradeoff|approach)\b", re.I), "Planning intent detected"),
+    ],
+}
+
+_DEFAULT_RECIPE_BY_KIND = {
+    "code": "feature",
+    "writing": "write-draft",
+    "video": "video-script",
+    "general": "general-task",
+}
+
+
+def classify_goal_recipe(goal: str, project_kind: str = "code") -> dict[str, Any]:
+    """Classify a raw user goal into the best-fit recipe for the project's kind.
 
     Fast, deterministic zero-latency classifier (with clear reason and confidence)
-    so the UI can suggest the right problem-solving approach as the user types.
+    so the UI can suggest the right approach as the user types.
     """
+    kind = project_kind if project_kind in _DEFAULT_RECIPE_BY_KIND else "code"
+    default_id = _DEFAULT_RECIPE_BY_KIND[kind]
+    default_recipe = BUILTIN_RECIPES[default_id]
     text = (goal or "").strip()
     if not text:
         return {
-            "recipe_id": "feature",
+            "recipe_id": default_id,
             "confidence": 0.5,
-            "reason": "Default implementation recipe",
-            "recipe": _serialize_recipe(FEATURE_RECIPE),
+            "reason": f"Default {kind} recipe",
+            "recipe": _serialize_recipe(default_recipe),
         }
 
-    for recipe_id, pattern, reason in _CLASSIFY_PATTERNS:
+    for recipe_id, pattern, reason in _CLASSIFY_PATTERNS_BY_KIND.get(kind, _CLASSIFY_PATTERNS):
         if pattern.search(text):
             recipe = BUILTIN_RECIPES[recipe_id]
             return {
@@ -329,10 +577,10 @@ def classify_goal_recipe(goal: str) -> dict[str, Any]:
             }
 
     return {
-        "recipe_id": "feature",
+        "recipe_id": default_id,
         "confidence": 0.65,
-        "reason": "Feature/implementation goal",
-        "recipe": _serialize_recipe(FEATURE_RECIPE),
+        "reason": f"Default {kind} goal",
+        "recipe": _serialize_recipe(default_recipe),
     }
 
 
@@ -438,6 +686,7 @@ def _serialize_recipe(r: Recipe, *, builtin: bool = True) -> dict[str, Any]:
         "phases": r.phases,
         "default_max_rounds": r.default_max_rounds,
         "default_criteria": r.default_criteria,
+        "project_kinds": r.project_kinds,
     }
 
 

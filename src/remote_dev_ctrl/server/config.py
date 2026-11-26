@@ -52,6 +52,70 @@ def project_config_path(project_name: str) -> Path:
     return get_project_configs_dir() / f"{safe}.yaml"
 
 
+VALID_PROJECT_KINDS = ("code", "writing", "video", "general")
+
+
+def normalize_project_kind(value: str | None) -> str:
+    clean = (value or "").strip().lower()
+    return clean if clean in VALID_PROJECT_KINDS else "code"
+
+
+def read_project_kind_from_yaml(project_name: str, project_path: str | None = None) -> str | None:
+    """Read optional `kind:` from ~/.rdc/projects/<name>.yaml (or repo-local rdc.yaml)."""
+    candidates: list[Path] = []
+    if project_name:
+        candidates.append(project_config_path(project_name))
+    if project_path:
+        base = Path(project_path)
+        for name in ("rdc.yaml", "rdc.yml", ".rdc.yaml", ".rdc.yml"):
+            candidates.append(base / name)
+    for cfg_path in candidates:
+        if not cfg_path.is_file():
+            continue
+        try:
+            data = yaml.safe_load(cfg_path.read_text(errors="replace")) or {}
+            if isinstance(data, dict) and isinstance(data.get("kind"), str):
+                raw = data["kind"].strip().lower()
+                if raw in VALID_PROJECT_KINDS:
+                    return raw
+        except Exception:
+            continue
+    return None
+
+
+def write_project_kind_to_yaml(project_name: str, kind: str) -> Path:
+    """Persist `kind:` in centralized ~/.rdc/projects/<name>.yaml without clobbering other fields."""
+    norm = normalize_project_kind(kind)
+    cfg_path = project_config_path(project_name)
+    cfg_path.parent.mkdir(parents=True, exist_ok=True)
+    data: dict = {}
+    if cfg_path.is_file():
+        try:
+            loaded = yaml.safe_load(cfg_path.read_text(errors="replace"))
+            if isinstance(loaded, dict):
+                data = loaded
+        except Exception:
+            data = {}
+    data["kind"] = norm
+    cfg_path.write_text(yaml.safe_dump(data, sort_keys=False))
+    return cfg_path
+
+
+def resolve_project_kind(
+    project_name: str,
+    *,
+    config: dict | None = None,
+    project_path: str | None = None,
+) -> str:
+    """Resolve effective project kind: centralized YAML > DB config > 'code'."""
+    yaml_kind = read_project_kind_from_yaml(project_name, project_path=project_path)
+    if yaml_kind:
+        return yaml_kind
+    if isinstance(config, dict) and isinstance(config.get("kind"), str):
+        return normalize_project_kind(config.get("kind"))
+    return "code"
+
+
 def ensure_rdc_home() -> Path:
     """Ensure RDC home directory exists with proper structure."""
     home = get_rdc_home()

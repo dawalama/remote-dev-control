@@ -845,6 +845,16 @@ async def handle_agent_turn_completed(
     sm._persist(session)
 
     from .session_controls import instruct_session
+    from .terminal import get_terminal_manager
+
+    # Ensure both managers know the running event loop before instruct_session
+    # spawns the next round's terminal + monitor from a worker thread.
+    try:
+        running_loop = asyncio.get_running_loop()
+        sm.set_loop(running_loop)
+        get_terminal_manager().set_loop(running_loop)
+    except RuntimeError:
+        pass
 
     try:
         await asyncio.to_thread(instruct_session, session.id, feedback_instruction)

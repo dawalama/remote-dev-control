@@ -469,14 +469,27 @@ def server_start(
             raise typer.Exit(1)
     
     if daemon:
-        # Run in background
+        # Run in background with uvicorn's reloader watching only ~/.rdc/reload-trigger/
+        # so the dashboard's Restart Server button performs a real graceful reload.
         import subprocess
         import sys
         
         log_path = get_rdc_home() / "logs" / "server.log"
         log_path.parent.mkdir(parents=True, exist_ok=True)
+        reload_trigger_dir = get_rdc_home() / "reload-trigger"
+        reload_trigger_dir.mkdir(parents=True, exist_ok=True)
         
-        cmd = [sys.executable, "-m", "uvicorn"] + uvicorn_args
+        daemon_args = list(uvicorn_args) + [
+            "--reload",
+            "--reload-dir", str(reload_trigger_dir),
+        ]
+        if reload:
+            import remote_dev_ctrl
+            daemon_args.extend(["--reload-dir", str(Path(remote_dev_ctrl.__file__).parent)])
+        
+        cmd = [sys.executable, "-m", "uvicorn"] + daemon_args
+        env = os.environ.copy()
+        env["RDC_RELOAD_ENABLED"] = "1"
         
         with open(log_path, "a") as log_file:
             process = subprocess.Popen(
@@ -484,6 +497,7 @@ def server_start(
                 stdout=log_file,
                 stderr=subprocess.STDOUT,
                 start_new_session=True,
+                env=env,
             )
         
         # Save PID
@@ -564,6 +578,7 @@ def server_start(
         run_kwargs["ssl_certfile"] = ssl_cert
         run_kwargs["ssl_keyfile"] = ssl_key
 
+    os.environ["RDC_RELOAD_ENABLED"] = "1"
     uvicorn.run("remote_dev_ctrl.server.app:app", **run_kwargs)
 
 
@@ -681,12 +696,18 @@ def server_restart(
     if daemon:
         log_path = get_rdc_home() / "logs" / "server.log"
         log_path.parent.mkdir(parents=True, exist_ok=True)
+        reload_trigger_dir = get_rdc_home() / "reload-trigger"
+        reload_trigger_dir.mkdir(parents=True, exist_ok=True)
         cmd = [
             sys.executable, "-m", "uvicorn",
             "remote_dev_ctrl.server.app:app",
             "--host", "0.0.0.0",
             "--port", str(port),
+            "--reload",
+            "--reload-dir", str(reload_trigger_dir),
         ]
+        env = os.environ.copy()
+        env["RDC_RELOAD_ENABLED"] = "1"
         
         with open(log_path, "a") as log_file:
             proc = sp.Popen(
@@ -694,6 +715,7 @@ def server_restart(
                 stdout=log_file,
                 stderr=sp.STDOUT,
                 start_new_session=True,
+                env=env,
             )
         
         pid_path.write_text(str(proc.pid))
