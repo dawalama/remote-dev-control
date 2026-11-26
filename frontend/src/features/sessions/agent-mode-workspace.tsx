@@ -57,7 +57,11 @@ function statusMeta(worker: AgentWorkerItem, hasActiveTask: boolean) {
   return { dot: "bg-gray-500", label: "No PTY", textCls: "text-gray-400" }
 }
 
-export function AgentModeWorkspace() {
+export function AgentModeWorkspace({
+  onOpenTerminal,
+}: {
+  onOpenTerminal?: (terminalId: string) => void
+} = {}) {
   const activeChannelId = useChannelStore((s) => s.activeChannelId)
   const channels = useChannelStore((s) => s.channels)
   const projects = useProjectStore((s) => s.projects)
@@ -585,6 +589,16 @@ export function AgentModeWorkspace() {
                 title="Promote the active task into an isolated Goal with verify loop"
               >
                 🎯 Promote to Goal
+              </button>
+            )}
+            {!isSecondary && onOpenTerminal && worker.terminal_id && (
+              <button
+                type="button"
+                onClick={() => onOpenTerminal(worker.terminal_id!)}
+                className="rounded border border-blue-500/40 bg-blue-950/50 px-2 py-0.5 text-[11px] font-medium text-blue-200 hover:bg-blue-900/50"
+                title="Open fullscreen terminal with virtual keys & context picker"
+              >
+                ⤢ Keys
               </button>
             )}
             {!isSecondary && (

@@ -29,9 +29,9 @@ export function WorkstreamGoalsWorkspace({
       workstreamProjects.includes(a.project) &&
       Boolean(a.preview_url || a.port)
   )
-  const isCompactView = layout !== "desktop" || Boolean(onCloseModal)
   const isMobileEdgeToEdge = layout === "mobile" && !onCloseModal
-  const showCompactModeSwitch = isCompactView && activeChannel?.type !== "system"
+  // Desktop and Mobile both place Goals | Agents in their top header; only Kiosk/modal needs the inline switch.
+  const showCompactModeSwitch = (layout === "kiosk" || Boolean(onCloseModal)) && activeChannel?.type !== "system"
   const showHeader = showCompactModeSwitch || previewActions.length > 0 || Boolean(onCloseModal)
 
   if (viewingSessionId && !onCloseModal) {
@@ -154,7 +154,7 @@ export function WorkstreamGoalsWorkspace({
         }
       >
         {operatingMode === "agents" && activeChannel?.type !== "system" ? (
-          <AgentModeWorkspace />
+          <AgentModeWorkspace onOpenTerminal={onOpenTerminal} />
         ) : (
           <SessionsCard onOpenTerminal={onOpenTerminal} />
         )}

@@ -1,7 +1,7 @@
-import { useState, useMemo, useRef } from "react"
-import { ChevronDown, Menu, MessageSquare, Mic, Server, Target, Terminal } from "lucide-react"
+import { useState, useRef } from "react"
+import { Bot, ChevronDown, Menu, MessageSquare, Mic, Server, Target } from "lucide-react"
 import { useStateStore } from "@/stores/state-store"
-import { useProjectStore, getActiveProjectNames } from "@/stores/project-store"
+import { useProjectStore } from "@/stores/project-store"
 import { useUIStore } from "@/stores/ui-store"
 import { AttentionCard } from "@/features/mobile/attention-card"
 import { TerminalsCard } from "@/features/mobile/terminals-card"
@@ -36,7 +36,7 @@ import { useWorkstreamVoice } from "@/hooks/use-workstream-voice"
 import { useMountEffect } from "@/hooks/use-mount-effect"
 import type { BrowserSession, Action } from "@/types"
 
-export type MobileNavTab = "chat" | "terminals" | "services" | "goals"
+export type MobileNavTab = "chat" | "services" | "goals"
 
 export function MobileLayout() {
   const layout = useUIStore((s) => s.layout)
@@ -44,8 +44,6 @@ export function MobileLayout() {
   const loadProjects = useProjectStore((s) => s.loadProjects)
   const loadCollections = useProjectStore((s) => s.loadCollections)
   const currentProject = useProjectStore((s) => s.currentProject)
-  const currentCollection = useProjectStore((s) => s.currentCollection)
-  const collections = useProjectStore((s) => s.collections)
   const connect = useStateStore((s) => s.connect)
   const disconnect = useStateStore((s) => s.disconnect)
   const connected = useStateStore((s) => s.connected)
@@ -56,19 +54,15 @@ export function MobileLayout() {
   const processes = useStateStore((s) => s.actions)
   const toast = useUIStore((s) => s.toast)
   const needsAttentionCount = useUIStore((s) => s.needsAttentionCount)
+  const operatingMode = useUIStore((s) => s.operatingMode)
+  const setOperatingMode = useUIStore((s) => s.setOperatingMode)
   const workstreamSettingsOpen = useUIStore((s) => s.workstreamSettingsOpen)
   const setWorkstreamSettingsOpen = useUIStore((s) => s.setWorkstreamSettingsOpen)
-  const cycleActiveProject = useProjectStore((s) => s.cycleActiveProject)
-
-  const activeNames = useMemo(() => {
-    void terminals; void processes
-    return getActiveProjectNames()
-  }, [terminals, processes])
 
   // Navigation tab state — Goal-first default matching Desktop, persisted per device
   const [activeTab, setActiveTabState] = useState<MobileNavTab>(() => {
     const saved = typeof window !== "undefined" ? localStorage.getItem("rdc_mobile_tab") : null
-    if (saved === "goals" || saved === "chat" || saved === "terminals" || saved === "services") {
+    if (saved === "goals" || saved === "chat" || saved === "services") {
       return saved
     }
     return "goals"
@@ -94,8 +88,8 @@ export function MobileLayout() {
   const [pairedDevicesOpen, setPairedDevicesOpen] = useState(false)
   const [browserUrlOpen, setBrowserUrlOpen] = useState(false)
   const [playingRecording, setPlayingRecording] = useState<string | null>(null)
-  const [agentPickerOpen, setAgentPickerOpen] = useState(false)
-  const [moreToolsOpen, setMoreToolsOpen] = useState(false)
+  const [terminalsSheetOpen, setTerminalsSheetOpen] = useState(false)
+  const [contextsSheetOpen, setContextsSheetOpen] = useState(false)
 
   // Presets and Channels
   const presets = useTerminalPresetsStore((s) => s.presets)
@@ -170,7 +164,6 @@ export function MobileLayout() {
   const processesWithPorts = processes.filter(
     (p) => p.port && p.status === "running" && (!currentProject || p.project === currentProject)
   )
-  const collectionName = collections.find((c) => c.id === currentCollection)?.name
   const currentChannel = channels.find((c) => c.id === activeChannelId)
   const isHomebase = !activeChannelId || activeChannelId === "ch-system" || currentChannel?.type === "system"
   const channelTitle = isHomebase
@@ -226,50 +219,63 @@ export function MobileLayout() {
 
   return (
     <div className={`h-app flex flex-col bg-gray-900 text-gray-100 overflow-hidden ${maxW} mx-auto font-sans select-none`}>
-      {/* ── Top Bar (Minimal, High-Contrast & Accessible) ── */}
-      <header className="flex items-center justify-between px-3 py-1.5 border-b border-gray-800 flex-shrink-0 bg-gray-900/95 backdrop-blur z-30 min-h-[46px]">
-        {/* Workstream Switcher */}
-        <div className="flex items-center gap-1 min-w-0">
-          {activeNames.length >= 2 && (
-            <button
-              className="text-gray-400 hover:text-gray-100 text-base px-1 py-1 min-h-[36px] flex items-center"
-              onClick={(e) => { e.stopPropagation(); cycleActiveProject(-1) }}
-              aria-label="Previous active project"
-            >
-              ‹
-            </button>
-          )}
-          <button
-            className="flex items-center gap-1.5 py-1 px-2.5 rounded-lg bg-gray-800/80 border border-gray-700/60 hover:bg-gray-750 transition-colors min-w-0 max-w-[210px] min-h-[34px]"
-            onClick={() => setWorkspaceSelectorOpen(true)}
-            aria-label={`Select Workstream. Currently ${channelTitle}`}
-          >
-            {collectionName && (
-              <span className="text-[10px] uppercase font-bold tracking-wider text-blue-400 truncate max-w-[65px]">
-                {collectionName}
-              </span>
-            )}
-            <span className="text-sm font-semibold text-gray-100 truncate">
-              {channelTitle}
-            </span>
-            <ChevronDown className="w-3.5 h-3.5 text-gray-400 flex-shrink-0" />
-          </button>
-          {activeNames.length >= 2 && (
-            <button
-              className="text-gray-400 hover:text-gray-100 text-base px-1 py-1 min-h-[36px] flex items-center"
-              onClick={(e) => { e.stopPropagation(); cycleActiveProject(1) }}
-              aria-label="Next active project"
-            >
-              ›
-            </button>
-          )}
-        </div>
+      {/* ── Ultra-Slim Top Bar (38px, borderless workstream trigger + mode toggle) ── */}
+      <header className="flex items-center justify-between gap-2 px-3 py-1 border-b border-gray-800/80 flex-shrink-0 bg-gray-900/95 backdrop-blur z-30 min-h-[38px]">
+        {/* Left: Compact Borderless Workstream Trigger + Connection Dot */}
+        <button
+          type="button"
+          className="flex items-center gap-1.5 py-1 pr-1.5 -ml-1 pl-1 rounded-md hover:bg-gray-800/70 transition-colors min-w-0 max-w-[190px]"
+          onClick={() => setWorkspaceSelectorOpen(true)}
+          aria-label={`Select Workstream. Currently ${channelTitle}`}
+          title={connected ? `Connected (${serverState}) — tap to switch workstream` : "Disconnected — tap to switch workstream"}
+        >
+          <span
+            className={`w-2 h-2 rounded-full flex-shrink-0 ${connected ? "bg-emerald-500" : "bg-red-500"}`}
+          />
+          <span className="text-xs font-semibold text-gray-100 truncate">
+            {isHomebase ? "HomeBase" : `#${channelTitle}`}
+          </span>
+          <ChevronDown className="w-3.5 h-3.5 text-gray-500 flex-shrink-0" />
+        </button>
 
-        {/* Right Status & Controls */}
-        <div className="flex items-center gap-1.5">
+        {/* Right: Mode Toggle (Goals | Agents) + Voice + Menu */}
+        <div className="flex items-center gap-1 flex-shrink-0">
+          {activeTab === "goals" && !isHomebase && (
+            <div className="flex items-center rounded-md border border-gray-700/80 bg-gray-950 p-0.5 mr-0.5">
+              <button
+                type="button"
+                onClick={() => setOperatingMode("sessions")}
+                className={`flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium transition-colors ${
+                  operatingMode === "sessions"
+                    ? "bg-blue-600 text-white"
+                    : "text-gray-400 hover:text-gray-200"
+                }`}
+                title="Goals mode"
+                aria-label="Goals mode"
+              >
+                <Target className="w-3 h-3" />
+                <span>Goals</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setOperatingMode("agents")}
+                className={`flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium transition-colors ${
+                  operatingMode === "agents"
+                    ? "bg-blue-600 text-white"
+                    : "text-gray-400 hover:text-gray-200"
+                }`}
+                title="Agent mode"
+                aria-label="Agent mode"
+              >
+                <Bot className="w-3 h-3" />
+                <span>Agents</span>
+              </button>
+            </div>
+          )}
+
           {browserActiveSession && !browserFullscreen && (
             <button
-              className="flex items-center gap-1 px-2.5 py-1 rounded-full bg-purple-600 text-white text-xs font-medium shadow-sm animate-pulse min-h-[32px]"
+              className="flex items-center gap-1 px-2 py-0.5 rounded-full bg-purple-600 text-white text-[11px] font-medium shadow-sm animate-pulse min-h-[26px]"
               onClick={() => setBrowserFullscreen(true)}
               aria-label="Resume Live Preview"
             >
@@ -280,35 +286,26 @@ export function MobileLayout() {
 
           <button
             onClick={voice.toggle}
-            className={`w-8 h-8 rounded-full flex items-center justify-center transition-all ${
+            className={`w-7 h-7 rounded-full flex items-center justify-center transition-all ${
               voice.listening
                 ? "bg-red-600 text-white animate-pulse shadow-md"
-                : "bg-gray-800 text-gray-300 hover:text-white hover:bg-gray-700"
+                : "text-gray-400 hover:text-white hover:bg-gray-800"
             }`}
             title={voice.listening ? "Stop voice dictation" : "Start voice dictation"}
             aria-label="Voice Dictation"
           >
-            <Mic className="w-4 h-4" />
+            <Mic className="w-3.5 h-3.5" />
           </button>
 
-          <div
-            className="flex items-center px-0.5 py-1"
-            title={connected ? `Connected (${serverState})` : "Disconnected from HomeBase"}
-          >
-            <span
-              className={`w-2 h-2 rounded-full ${connected ? "bg-emerald-500" : "bg-red-500"}`}
-            />
-          </div>
-
           <button
-            className="relative w-8 h-8 rounded-lg flex items-center justify-center text-gray-400 hover:text-gray-100 hover:bg-gray-800 transition-colors"
+            className="relative w-7 h-7 rounded-md flex items-center justify-center text-gray-400 hover:text-gray-100 hover:bg-gray-800 transition-colors"
             onClick={() => setHamburgerOpen(true)}
             aria-label="Open Settings and Menu"
             title={versionMismatch ? `Menu (UI v${__APP_VERSION__} · Server v${serverVersion})` : "Menu"}
           >
             <Menu className="w-4 h-4" />
             {versionMismatch && (
-              <span className="absolute top-1 right-1 w-2 h-2 rounded-full bg-amber-400" />
+              <span className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-amber-400" />
             )}
           </button>
         </div>
@@ -352,91 +349,7 @@ export function MobileLayout() {
           />
         )}
 
-        {/* Tab 2: 💻 Terminals & Commands */}
-        {activeTab === "terminals" && (
-          <div className="flex-1 overflow-y-auto px-3 py-3 space-y-3">
-            {/* Attention banner if waiting for terminal input */}
-            {attentionTerminals.length > 0 && (
-              <AttentionCard
-                terminals={attentionTerminals}
-                onOpen={(id) => setTerminalOverlayId(id)}
-              />
-            )}
-
-            <TerminalsCard
-              onOpenTerminal={(id) => setTerminalOverlayId(id)}
-              onOpenGoals={() => setActiveTab("goals")}
-            />
-
-            {/* Quick Starter Presets Bar */}
-            <div className="rounded-lg border border-gray-800 bg-gray-850/70 p-3 space-y-2">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-gray-400 uppercase tracking-wider">
-                  Terminal Starters
-                </span>
-                <button
-                  onClick={() => setAgentPickerOpen(true)}
-                  className="text-xs text-blue-400 hover:text-blue-300 font-medium"
-                >
-                  View all presets →
-                </button>
-              </div>
-              <div className="flex flex-wrap gap-2 pt-1">
-                {presets.slice(0, 4).map((preset) => (
-                  <button
-                    key={preset.id}
-                    onClick={() => handleSpawnTerminal(preset.command)}
-                    className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-gray-800 hover:bg-gray-750 text-xs font-medium text-gray-200 border border-gray-700/60 transition-colors"
-                  >
-                    <span>{preset.icon || "💻"}</span>
-                    <span>{preset.label}</span>
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {/* More Tools Accordion (Activity, Browser, Attachments) */}
-            <div className="rounded-lg border border-gray-800 bg-gray-850/50 p-3 space-y-2">
-              <button
-                type="button"
-                onClick={() => setMoreToolsOpen((v) => !v)}
-                className="flex w-full items-center justify-between text-xs font-semibold text-gray-400 uppercase tracking-wider hover:text-gray-200 min-h-[36px]"
-              >
-                <span>Diagnostics &amp; Context</span>
-                <span className="text-xs normal-case text-gray-400 font-medium">
-                  {moreToolsOpen ? "▴ Hide" : "▾ Expand"}
-                </span>
-              </button>
-              {moreToolsOpen && (
-                <div className="mt-2 space-y-3 border-t border-gray-800/80 pt-2.5">
-                  <button
-                    type="button"
-                    onClick={() => setActivityOpen(true)}
-                    className="w-full rounded-lg bg-gray-800 px-3 py-2.5 text-xs font-medium text-gray-200 hover:bg-gray-750 text-left flex items-center justify-between transition-colors min-h-[44px]"
-                  >
-                    <span>📜 View Workstream Activity Timeline</span>
-                    <span className="text-gray-400">→</span>
-                  </button>
-                  <BrowserCard
-                    onOpenSession={(session) => {
-                      useBrowserStore.getState().setActiveSession({
-                        id: session.session_id,
-                        target_url: "",
-                        status: "running",
-                        viewer_url: session.viewer_url,
-                      } as BrowserSession)
-                      setBrowserFullscreen(true)
-                    }}
-                    onPlayRecording={(id) => setPlayingRecording(id)}
-                  />
-                  <ContextsCard />
-                </div>
-              )}
-            </div>
-          </div>
-        )}
-
-        {/* Tab 3: ⚡ Services & Actions */}
+        {/* Tab 2: ⚡ Services, Actions & Browser Previews */}
         {activeTab === "services" && (
           <div className="flex-1 overflow-y-auto px-3 py-3 space-y-3">
             {processesWithPorts.length > 0 && (
@@ -487,12 +400,33 @@ export function MobileLayout() {
             )}
 
             <ProcessesCard onLogs={(id, name) => setProcessLog({ id, name })} />
+
+            <BrowserCard
+              onOpenSession={(session) => {
+                useBrowserStore.getState().setActiveSession({
+                  id: session.session_id,
+                  target_url: "",
+                  status: "running",
+                  viewer_url: session.viewer_url,
+                } as BrowserSession)
+                setBrowserFullscreen(true)
+              }}
+              onPlayRecording={(id) => setPlayingRecording(id)}
+            />
           </div>
         )}
 
-        {/* Tab 4: 🎯 Goals & Supervised Sessions */}
+        {/* Tab 3: 🎯 Goals & Agents */}
         {activeTab === "goals" && (
           <div className="flex-1 flex flex-col min-h-0 bg-gray-900">
+            {attentionTerminals.length > 0 && (
+              <div className="px-3 pt-2 flex-shrink-0">
+                <AttentionCard
+                  terminals={attentionTerminals}
+                  onOpen={(id) => setTerminalOverlayId(id)}
+                />
+              </div>
+            )}
             <WorkstreamGoalsWorkspace onOpenTerminal={(id) => setTerminalOverlayId(id)} />
           </div>
         )}
@@ -504,12 +438,12 @@ export function MobileLayout() {
         aria-label="Mobile View Navigation"
         className="flex-shrink-0 border-t border-gray-800/90 bg-gray-950/95 backdrop-blur px-1 pt-0.5 z-40 safe-area-bottom"
       >
-        <div className="grid grid-cols-4">
+        <div className="grid grid-cols-3">
           {/* Goals Tab */}
           <button
             role="tab"
             aria-selected={activeTab === "goals"}
-            aria-label="Goals and Supervision Hub"
+            aria-label="Goals and Agents"
             onClick={() => setActiveTab("goals")}
             className={`relative flex flex-col items-center justify-center gap-0.5 py-1 min-h-[44px] transition-colors ${
               activeTab === "goals"
@@ -522,9 +456,9 @@ export function MobileLayout() {
             )}
             <span className="relative flex items-center justify-center">
               <Target className="w-[18px] h-[18px]" strokeWidth={activeTab === "goals" ? 2.25 : 1.75} />
-              {needsAttentionCount > 0 && (
+              {(needsAttentionCount + attentionTerminals.length) > 0 && (
                 <span className="absolute -top-1.5 -right-2.5 min-w-[15px] px-1 py-px bg-amber-500 text-black text-[9px] leading-tight font-extrabold rounded-full text-center">
-                  {needsAttentionCount}
+                  {needsAttentionCount + attentionTerminals.length}
                 </span>
               )}
             </span>
@@ -557,30 +491,6 @@ export function MobileLayout() {
               ) : null}
             </span>
             <span className="text-[10px] leading-none tracking-tight">Chat</span>
-          </button>
-
-          {/* Terminals Tab */}
-          <button
-            role="tab"
-            aria-selected={activeTab === "terminals"}
-            aria-label="Terminals and Commands"
-            onClick={() => setActiveTab("terminals")}
-            className={`relative flex flex-col items-center justify-center gap-0.5 py-1 min-h-[44px] transition-colors ${
-              activeTab === "terminals"
-                ? "text-blue-400 font-semibold"
-                : "text-gray-400 hover:text-gray-200 font-medium"
-            }`}
-          >
-            {activeTab === "terminals" && (
-              <span className="absolute top-0 left-1/2 -translate-x-1/2 h-0.5 w-8 rounded-full bg-blue-500" />
-            )}
-            <span className="relative flex items-center justify-center">
-              <Terminal className="w-[18px] h-[18px]" strokeWidth={activeTab === "terminals" ? 2.25 : 1.75} />
-              {attentionTerminals.length > 0 && (
-                <span className="absolute -top-1 -right-1.5 w-2 h-2 bg-amber-400 rounded-full animate-ping" />
-              )}
-            </span>
-            <span className="text-[10px] leading-none tracking-tight">Shell</span>
           </button>
 
           {/* Services Tab */}
@@ -642,6 +552,8 @@ export function MobileLayout() {
             setActiveTab("goals")
             useUIStore.getState().setViewingSessionId(null)
           }}
+          onTerminals={() => { setHamburgerOpen(false); setTerminalsSheetOpen(true) }}
+          onContexts={() => { setHamburgerOpen(false); setContextsSheetOpen(true) }}
           onActivity={() => { setHamburgerOpen(false); setActivityOpen(true) }}
           onProjectSettings={() => { setHamburgerOpen(false); setProjectSettingsOpen(true) }}
           onWorkstreamSettings={() => { setHamburgerOpen(false); setWorkstreamSettingsOpen(true) }}
@@ -668,29 +580,63 @@ export function MobileLayout() {
         />
       )}
 
-      {agentPickerOpen && (
-        <Sheet title="New Terminal" onClose={() => setAgentPickerOpen(false)}>
-          <div className="space-y-2">
-            {presets.map((preset) => (
-              <button
-                key={preset.id}
-                className="w-full flex items-center gap-3 px-4 py-3 rounded-lg bg-gray-800 hover:bg-gray-750 text-left border border-gray-700/60 min-h-[48px] transition-colors"
-                onClick={() => {
-                  setAgentPickerOpen(false)
-                  handleSpawnTerminal(preset.command)
+      {terminalsSheetOpen && (
+        <Sheet title="Raw Terminals" onClose={() => setTerminalsSheetOpen(false)}>
+          <div className="space-y-3">
+            {attentionTerminals.length > 0 && (
+              <AttentionCard
+                terminals={attentionTerminals}
+                onOpen={(id) => {
+                  setTerminalsSheetOpen(false)
+                  setTerminalOverlayId(id)
                 }}
-              >
-                <span className="w-9 h-9 rounded-lg bg-gray-700 flex items-center justify-center text-sm font-mono font-bold text-gray-200">
-                  {preset.icon || "💻"}
-                </span>
-                <div className="flex-1 min-w-0">
-                  <div className="text-sm font-semibold text-gray-200">{preset.label}</div>
-                  <div className="text-xs text-gray-400 truncate">{preset.description}</div>
+              />
+            )}
+
+            <TerminalsCard
+              onOpenTerminal={(id) => {
+                setTerminalsSheetOpen(false)
+                setTerminalOverlayId(id)
+              }}
+              onOpenGoals={() => {
+                setTerminalsSheetOpen(false)
+                setActiveTab("goals")
+              }}
+            />
+
+            {presets.length > 0 && (
+              <div className="space-y-1.5">
+                <div className="text-xs font-semibold text-gray-400 uppercase tracking-wider px-1">
+                  Quick Launch
                 </div>
-                <span className="text-xs text-gray-500 font-mono">{preset.command || "$SHELL"}</span>
-              </button>
-            ))}
+                {presets.map((preset) => (
+                  <button
+                    key={preset.id}
+                    className="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-lg bg-gray-800 hover:bg-gray-750 text-left border border-gray-700/60 min-h-[44px] transition-colors"
+                    onClick={() => {
+                      setTerminalsSheetOpen(false)
+                      handleSpawnTerminal(preset.command)
+                    }}
+                  >
+                    <span className="w-8 h-8 rounded-lg bg-gray-700 flex items-center justify-center text-xs font-mono font-bold text-gray-200">
+                      {preset.icon || "💻"}
+                    </span>
+                    <div className="flex-1 min-w-0">
+                      <div className="text-sm font-semibold text-gray-200">{preset.label}</div>
+                      <div className="text-xs text-gray-400 truncate">{preset.description}</div>
+                    </div>
+                    <span className="text-xs text-gray-500 font-mono">{preset.command || "$SHELL"}</span>
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
+        </Sheet>
+      )}
+
+      {contextsSheetOpen && (
+        <Sheet title="Attachments & Context" onClose={() => setContextsSheetOpen(false)}>
+          <ContextsCard defaultExpanded />
         </Sheet>
       )}
 
