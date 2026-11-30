@@ -365,7 +365,6 @@ export function AgentModeWorkspace({
         recipe_id: "auto",
         routing_profile: "balanced",
         worktree_mode: "isolated",
-        max_rounds: 3,
       })
       if (created?.id) {
         await POST(`/sessions/${created.id}/start`).catch(() => {})

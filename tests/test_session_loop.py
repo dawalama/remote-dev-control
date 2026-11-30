@@ -747,3 +747,53 @@ def test_pty_relay_fast_exit_preserves_socket_and_output(tmp_path):
 
     # Loop stayed alive on tick 1 (waiting for client) and exited cleanly once client connected on tick 2
     assert ticks["n"] == 2
+
+
+def test_advisory_and_no_check_goals_default_to_single_pass(loop_env):
+    """Advisory goals skip repo test_command by default and no-check goals always resolve to 1 pass."""
+    from remote_dev_ctrl.server.session_loop import resolve_max_rounds, resolve_verification_command
+
+    s_mgr = loop_env["s_mgr"]
+    proj = loop_env["proj"]
+    ch = loop_env["ch"]
+    wt_dir = loop_env["wt_dir"]
+
+    # Advisory goal (e.g. Plan / Review / Audit) on a coding project with test_command configured
+    advisory = s_mgr.create_session(
+        channel_id=ch.id,
+        project=proj.name,
+        description="Plan architecture options",
+        agent_provider="diagnostic",
+        worktree_mode="isolated",
+        worktree_path=str(wt_dir),
+        metadata={"supervised": True, "review_mode": "advisory", "recipe_id": "design-plan"},
+    )
+    assert resolve_verification_command(advisory) is None
+    assert resolve_max_rounds(advisory, has_verification_command=False) == 1
+
+    # Explicit session-level verification_command still works even on advisory goals
+    advisory_explicit = s_mgr.create_session(
+        channel_id=ch.id,
+        project=proj.name,
+        description="Audit with explicit check",
+        agent_provider="diagnostic",
+        worktree_mode="isolated",
+        worktree_path=str(wt_dir),
+        metadata={
+            "supervised": True,
+            "review_mode": "advisory",
+            "verification_command": "pytest -q",
+        },
+    )
+    assert resolve_verification_command(advisory_explicit) == "pytest -q"
+
+    # Even if metadata had max_rounds=3, a goal with no verification command never loops
+    no_check = s_mgr.create_session(
+        channel_id=ch.id,
+        project=proj.name,
+        description="Write a blog post",
+        agent_provider="diagnostic",
+        worktree_mode="direct",
+        metadata={"supervised": True, "max_rounds": 3},
+    )
+    assert resolve_max_rounds(no_check, has_verification_command=False) == 1

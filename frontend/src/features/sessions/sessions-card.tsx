@@ -163,6 +163,12 @@ function guessRecipeLabel(goal: string, kind: "code" | "writing" | "video" | "ge
   if (!text) return "Feature"
   if (/\b(security audit|code audit|pentest|vulnerability scan)\b/i.test(text)) return "Audit"
   if (/\b(review|audit diff|check pr|inspect diff)\b/i.test(text)) return "Review"
+  if (
+    /^(explain|summarize|describe|how does|why does|what is|compare|check if|did we|have we)\b/i.test(text) &&
+    !/\b(fix|add|implement|build|apply|update|refactor|create|change|write|migrate)\b/i.test(text)
+  ) {
+    return "Review"
+  }
   if (/\b(plan|design|architect|spike|tradeoff|trade-off|how should we|approach|assumptions)\b/i.test(text)) return "Plan"
   if (/\b(fix|bug|broken|crash|error|exception|failing|regression|flaky|timeout|debug)\b/i.test(text)) return "Bugfix"
   if (/\b(refactor|clean ?up|simplify|extract|deduplicate|rename|decouple|migrate)\b/i.test(text)) return "Refactor"
@@ -338,7 +344,7 @@ export function SessionsCard({
     branchOption: "auto" as "auto" | "existing" | "new",
     selectedBranch: "",
     newBranchName: "",
-    maxRounds: 3 as 1 | 3 | 5,
+    maxRounds: "auto" as "auto" | 1 | 3 | 5,
     verificationCommand: "",
     recipeId: "auto" as string,
     routingProfile: "balanced" as "balanced" | "max_quality" | "fast",
@@ -492,7 +498,7 @@ export function SessionsCard({
                 ? draft.selectedBranch || undefined
                 : undefined)
             : undefined,
-        max_rounds: draft.maxRounds,
+        max_rounds: draft.maxRounds === "auto" ? undefined : draft.maxRounds,
         verification_command: draft.verificationCommand.trim() || undefined,
         recipe_id: effectiveRecipeId || undefined,
         routing_profile: draft.routingProfile,
@@ -550,7 +556,7 @@ export function SessionsCard({
         provider: card.latestSession.agent_provider || undefined,
         worktree_mode: card.latestSession.worktree_mode === "isolated" || card.latestSession.worktree_path ? "reuse" : "direct",
         worktree_branch: card.latestSession.worktree_branch || undefined,
-        max_rounds: card.latestSession.loop?.max_rounds ?? draft.maxRounds,
+        max_rounds: card.latestSession.loop?.max_rounds ?? (draft.maxRounds === "auto" ? undefined : draft.maxRounds),
         verification_command: card.latestSession.loop?.verification_command || undefined,
       })
       if (files.length > 0) {
@@ -696,8 +702,9 @@ export function SessionsCard({
   const gitInfo = projectGitMap[selectedProject]
 
   const cycleMaxRounds = () => {
-    const next = draft.maxRounds === 3 ? 5 : draft.maxRounds === 5 ? 1 : 3
-    setDraft((prev) => ({ ...prev, maxRounds: next }))
+    const order: Array<"auto" | 1 | 3 | 5> = ["auto", 1, 3, 5]
+    const idx = order.indexOf(draft.maxRounds)
+    setDraft((prev) => ({ ...prev, maxRounds: order[(idx + 1) % order.length] }))
   }
 
   const cycleRoutingProfile = () => {
@@ -710,6 +717,32 @@ export function SessionsCard({
   const activeRoutingMeta =
     ROUTING_PROFILES.find((p) => p.id === draft.routingProfile) ?? ROUTING_PROFILES[0]
   const autoGuess = effectiveRecipeId === "auto" && draft.goal.trim() ? guessRecipeLabel(draft.goal, projectKind) : null
+  const selectedRecipePill = recipePills.find((r) => r.id === effectiveRecipeId)
+  const autoResolvedRounds: 1 | 2 | 3 = (() => {
+    if (draft.verificationCommand.trim()) return 3
+    if (selectedRecipePill && selectedRecipePill.id !== "auto") {
+      if (selectedRecipePill.advisory) return 1
+      return selectedRecipePill.id === "video-produce" ? 2 : 3
+    }
+    if (projectKind !== "code") {
+      return projectKind === "video" && autoGuess === "Produce" ? 2 : 1
+    }
+    if (autoGuess && ["Plan", "Review", "Audit"].includes(autoGuess)) return 1
+    return 3
+  })()
+  const effectiveVerifyRounds = draft.maxRounds === "auto" ? autoResolvedRounds : draft.maxRounds
+  const verifyPillLabel =
+    draft.maxRounds === "auto"
+      ? effectiveVerifyRounds > 1
+        ? `✓ Auto-verify ≤${effectiveVerifyRounds}x`
+        : "Single pass"
+      : draft.maxRounds === 1
+        ? "1x Pass"
+        : `✓ Verify ≤${draft.maxRounds}x`
+  const verifyPillTitle =
+    effectiveVerifyRounds > 1
+      ? `Auto-verify (up to ${effectiveVerifyRounds} tries): runs project checks after the agent finishes. Stops after 1 pass if checks pass; retries with failure output only if checks fail. Click to cycle Auto → 1x Pass → Verify ≤3x → Verify ≤5x.`
+      : `Single pass (${draft.maxRounds === "auto" ? "auto-picked for this goal/project" : "manual"}): runs the agent once without automatic test-and-retry rounds. Click to cycle Auto → 1x Pass → Verify ≤3x → Verify ≤5x.`
   const showComposerControls =
     !isMobileLayout || mobileComposerExpanded || showOptions || Boolean(draft.goal.trim()) || chosenFiles.length > 0
 
@@ -753,13 +786,13 @@ export function SessionsCard({
                   type="button"
                   onClick={cycleMaxRounds}
                   className={`rounded border px-2 py-1 text-[11px] font-mono whitespace-nowrap transition-colors ${
-                    draft.maxRounds > 1
+                    effectiveVerifyRounds > 1
                       ? "border-emerald-500/40 bg-emerald-950/30 text-emerald-300 hover:bg-emerald-950/50"
                       : "border-gray-700 bg-gray-800 text-gray-400 hover:text-gray-200"
                   }`}
-                  title="Autonomous verify-and-retry loop: runs project verification after each agent pass and retries automatically unless stalled (click to cycle 3x → 5x → 1x)"
+                  title={verifyPillTitle}
                 >
-                  {draft.maxRounds > 1 ? `↻ Loop ${draft.maxRounds}x` : "1x Pass"}
+                  {verifyPillLabel}
                 </button>
 
                 <button
@@ -828,7 +861,7 @@ export function SessionsCard({
                     setDraft((prev) => ({
                       ...prev,
                       recipeId: r.id,
-                      maxRounds: r.advisory ? 1 : prev.maxRounds === 1 ? 3 : prev.maxRounds,
+                      maxRounds: r.advisory && prev.maxRounds !== "auto" ? "auto" : prev.maxRounds,
                     }))
                   }}
                   title={r.hint}
@@ -905,6 +938,9 @@ export function SessionsCard({
                     placeholder="Auto-detected (e.g. uv run pytest -q)"
                     className="w-full rounded border border-gray-700 bg-gray-950 px-2 py-1.5 text-xs font-mono text-gray-200 placeholder:text-gray-600"
                   />
+                  <p className="mt-1 text-[10px] text-gray-500">
+                    Auto-verify runs checks after the agent finishes — stops in 1 pass if checks pass, and only retries on failure (stopping early if stalled).
+                  </p>
                 </div>
               </div>
 

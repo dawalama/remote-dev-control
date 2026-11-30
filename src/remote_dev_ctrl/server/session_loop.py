@@ -68,6 +68,11 @@ def resolve_verification_command(session: Session, explicit_command: str | None 
         if candidate and str(candidate).strip():
             return str(candidate).strip()
 
+    # Advisory goals (plans, reviews, audits, writing drafts) do not auto-run the
+    # repo's test suite unless the caller explicitly set a verification command.
+    if str(metadata.get("review_mode") or "").strip().lower() == "advisory":
+        return None
+
     record = get_project_repo().get(session.project)
     if record:
         profile_dict = (record.config or {}).get("profile", {}) if isinstance(record.config, dict) else {}
@@ -82,6 +87,9 @@ def resolve_verification_command(session: Session, explicit_command: str | None 
 
 def resolve_max_rounds(session: Session, has_verification_command: bool) -> int:
     """Determine maximum verification rounds for a session."""
+    if not has_verification_command:
+        return 1
+
     metadata = session.metadata or {}
     budget = session.budget or {}
     policy = session.policy or {}
@@ -100,7 +108,7 @@ def resolve_max_rounds(session: Session, has_verification_command: bool) -> int:
             except (TypeError, ValueError):
                 pass
 
-    return DEFAULT_MAX_ROUNDS if has_verification_command else 1
+    return DEFAULT_MAX_ROUNDS
 
 
 _NODE_RUNNERS = {
