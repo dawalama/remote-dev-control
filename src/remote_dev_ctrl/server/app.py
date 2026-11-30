@@ -9663,6 +9663,7 @@ def _spawn_detached_self_restart() -> None:
         "--port", str(port),
         "--reload",
         "--reload-dir", str(trigger_dir),
+        "--timeout-graceful-shutdown", "5",
     ]
     if ssl_cert and ssl_key:
         new_cmd.extend(["--ssl-certfile", ssl_cert, "--ssl-keyfile", ssl_key])

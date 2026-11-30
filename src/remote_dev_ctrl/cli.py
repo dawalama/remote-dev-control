@@ -493,6 +493,7 @@ def server_start(
         daemon_args = list(uvicorn_args) + [
             "--reload",
             "--reload-dir", str(reload_trigger_dir),
+            "--timeout-graceful-shutdown", "5",
         ]
         if reload:
             import remote_dev_ctrl
@@ -585,6 +586,7 @@ def server_start(
         "port": port,
         "reload": True,
         "reload_dirs": reload_dirs,
+        "timeout_graceful_shutdown": 5,
         "log_config": log_config,
     }
 
@@ -745,6 +747,7 @@ def server_restart(
             "--port", str(port),
             "--reload",
             "--reload-dir", str(reload_trigger_dir),
+            "--timeout-graceful-shutdown", "5",
         ]
         env = os.environ.copy()
         env["RDC_RELOAD_ENABLED"] = "1"
