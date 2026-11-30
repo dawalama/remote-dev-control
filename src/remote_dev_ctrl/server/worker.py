@@ -380,6 +380,7 @@ class TaskWorker:
             process = subprocess.Popen(
                 cmd,
                 cwd=project_path,
+                stdin=subprocess.DEVNULL,
                 stdout=log_file,
                 stderr=subprocess.STDOUT,
                 start_new_session=True,

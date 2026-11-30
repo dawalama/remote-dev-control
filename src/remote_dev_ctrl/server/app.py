@@ -9660,12 +9660,13 @@ def _spawn_detached_self_restart() -> None:
         "    pass\n"
         "env = os.environ.copy(); env['RDC_RELOAD_ENABLED'] = '1'; "
         "f = open(log_path, 'a'); "
-        "p = subprocess.Popen(cmd, stdout=f, stderr=subprocess.STDOUT, start_new_session=True, env=env); "
+        "p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=f, stderr=subprocess.STDOUT, start_new_session=True, env=env); "
         "open(pid_path, 'w').write(str(p.pid))"
     )
     subprocess.Popen(
         [sys.executable, "-c", helper, str(os.getpid()), str(log_path), str(pid_path), json.dumps(new_cmd)],
         start_new_session=True,
+        stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     )

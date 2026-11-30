@@ -127,6 +127,7 @@ def _relay_spawn(name: str, cmd: str, cwd: str, cols: int, rows: int) -> bool:
                 "--socket-dir", sock_dir,
             ],
             start_new_session=True,
+            stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             env=env,

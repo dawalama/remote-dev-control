@@ -505,6 +505,7 @@ def server_start(
         with open(log_path, "a") as log_file:
             process = subprocess.Popen(
                 cmd,
+                stdin=subprocess.DEVNULL,
                 stdout=log_file,
                 stderr=subprocess.STDOUT,
                 start_new_session=True,
@@ -751,6 +752,7 @@ def server_restart(
         with open(log_path, "a") as log_file:
             proc = sp.Popen(
                 cmd,
+                stdin=sp.DEVNULL,
                 stdout=log_file,
                 stderr=sp.STDOUT,
                 start_new_session=True,
@@ -820,6 +822,7 @@ def worker_start(
             log_file.write(f"\n=== Worker starting at {datetime.now().isoformat()} ===\n")
             proc = subprocess.Popen(
                 cmd,
+                stdin=subprocess.DEVNULL,
                 stdout=log_file,
                 stderr=subprocess.STDOUT,
                 start_new_session=True,
