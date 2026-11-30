@@ -653,7 +653,10 @@ def server_stop(
     try:
         pid = int(pid_path.read_text().strip())
         sig = signal.SIGKILL if force else signal.SIGTERM
-        os.kill(pid, sig)
+        try:
+            os.killpg(os.getpgid(pid), sig)
+        except OSError:
+            os.kill(pid, sig)
         pid_path.unlink()
         rprint(f"[green]✓[/green] Server stopped (PID {pid})")
     except ValueError:
@@ -686,20 +689,42 @@ def server_restart(
     
     pid_path = get_rdc_home() / "server.pid"
     
-    # Force kill any existing uvicorn/remote_dev_ctrl processes
+    # Stop existing server process group first (so uvicorn --reload child workers exit too)
     rprint("[yellow]Stopping server...[/yellow]")
-    sp.run(["pkill", "-9", "-f", "uvicorn.*remote_dev_ctrl"], capture_output=True)
-    sp.run(["pkill", "-9", "-f", "python.*remote_dev_ctrl.server"], capture_output=True)
-    
-    # Also try PID file if exists
+    sig = signal.SIGTERM if graceful else signal.SIGKILL
     if pid_path.exists():
         try:
             pid = int(pid_path.read_text().strip())
-            sig = signal.SIGTERM if graceful else signal.SIGKILL
-            os.kill(pid, sig)
+            try:
+                os.killpg(os.getpgid(pid), sig)
+            except OSError:
+                os.kill(pid, sig)
         except (ValueError, OSError):
             pass
         pid_path.unlink(missing_ok=True)
+
+    sp.run(["pkill", "-TERM" if graceful else "-9", "-f", "uvicorn.*remote_dev_ctrl"], capture_output=True)
+    sp.run(["pkill", "-TERM" if graceful else "-9", "-f", "python.*remote_dev_ctrl.server"], capture_output=True)
+
+    # Also terminate any orphaned uvicorn reload worker still listening on the target port
+    try:
+        lsof_out = sp.run(
+            ["lsof", "-ti", f"tcp:{port}", "-sTCP:LISTEN"],
+            capture_output=True,
+            text=True,
+            timeout=3,
+        )
+        for line in lsof_out.stdout.splitlines():
+            line = line.strip()
+            if line.isdigit():
+                lpid = int(line)
+                if lpid != os.getpid():
+                    try:
+                        os.kill(lpid, sig)
+                    except OSError:
+                        pass
+    except Exception:
+        pass
     
     time.sleep(2)  # Give processes time to die and release locks
     
