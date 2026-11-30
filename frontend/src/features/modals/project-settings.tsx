@@ -3,6 +3,7 @@ import { GET, POST, PATCH, PUT } from "@/lib/api"
 import { useProjectStore } from "@/stores/project-store"
 import { useChannelStore } from "@/stores/channel-store"
 import { useUIStore } from "@/stores/ui-store"
+import { useProcessStore } from "@/stores/process-store"
 import { useTerminalPresetsStore } from "@/stores/terminal-presets-store"
 import { CollectionPicker } from "@/components/collection-picker"
 import { CollectionsManagerModal } from "./collections-manager"
@@ -600,6 +601,7 @@ function ProcessesSection({
       const updated = await GET<ProcessDef[]>(`/projects/${encodeURIComponent(currentName)}/actions`).catch(() => local)
       setLocal(updated)
       onUpdate(updated)
+      void useProcessStore.getState().loadProcesses()
       toast("Actions saved", "success")
     } catch {
       toast("Failed to save", "error")

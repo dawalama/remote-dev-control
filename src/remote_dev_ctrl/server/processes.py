@@ -245,23 +245,18 @@ class ProcessManager:
                 state.pid = None
                 self._repo.upsert(state)
 
-        # Check if port has been updated in the registry
-        port_manager = get_port_manager()
-        registered_port = port_manager.get_port(state.project, state.name)
-        if registered_port and registered_port != state.port:
-            # Port was changed - update the command
-            old_port = state.port
-            state.port = registered_port
-            state.command = self._update_command_port(state.command, old_port, registered_port)
-            self._repo.upsert(state)
-
         # Ensure log directory exists
         state.log_path().parent.mkdir(parents=True, exist_ok=True)
 
         # Open log file
         log_file = open(state.log_path(), "a")
+        effective_command = (
+            state.command.replace("${PORT}", str(state.port))
+            if state.port and "${PORT}" in state.command
+            else state.command
+        )
         log_file.write(f"\n\n=== Process started at {datetime.now().isoformat()} ===\n")
-        log_file.write(f"Command: {state.command}\n")
+        log_file.write(f"Command: {effective_command}\n")
         log_file.write(f"CWD: {state.cwd}\n")
         log_file.write("=" * 50 + "\n\n")
         log_file.flush()
@@ -274,16 +269,19 @@ class ProcessManager:
             # Add common dev environment variables
             env["FORCE_COLOR"] = "1"
             env["NODE_ENV"] = "development"
+            if state.port:
+                env["PORT"] = str(state.port)
 
             user_shell = os.environ.get("SHELL")
             if not user_shell or not os.path.exists(user_shell) or not os.access(user_shell, os.X_OK):
                 user_shell = shutil.which("zsh") or shutil.which("bash") or "/bin/sh"
 
             process = subprocess.Popen(
-                state.command,
+                effective_command,
                 shell=True,
                 executable=user_shell,
                 cwd=state.cwd,
+                stdin=subprocess.DEVNULL,
                 stdout=log_file,
                 stderr=subprocess.STDOUT,
                 env=env,
@@ -917,20 +915,55 @@ class ProcessManager:
         # Generic fallback: PORT env var
         return f"PORT={port} {cmd}"
 
+    def find_action(self, project: str, service: str) -> Optional[ProcessConfig]:
+        """Look up a registered process by project + service name (case/space tolerant)."""
+        canonical = f"{project}-{service}".lower().replace(" ", "-")
+        if canonical in self._processes:
+            return self._processes[canonical]
+        proj_l = project.lower()
+        svc_l = service.lower()
+        for proc in self._processes.values():
+            if proc.project.lower() == proj_l and proc.name.lower() == svc_l:
+                return proc
+        return None
+
+    def update_port(self, project: str, service: str, new_port: Optional[int]) -> Optional[ProcessConfig]:
+        """Update an action's port and rewrite any embedded port flag in its command."""
+        state = self.find_action(project, service)
+        if not state:
+            return None
+        old_port = state.port
+        state.port = new_port
+        if new_port and old_port != new_port:
+            state.command = self._update_command_port(state.command, old_port, new_port)
+        self._repo.upsert(state)
+        return state
+
     def _update_command_port(self, cmd: str, old_port: Optional[int], new_port: int) -> str:
-        """Update port in an existing command."""
+        """Update port in an existing command (handles --port=N, --port N, -p N, PORT=N, ${PORT})."""
         import re
 
-        if old_port:
-            # Replace old port with new port in the command
-            cmd = re.sub(rf'--port\s*{old_port}\b', f'--port {new_port}', cmd)
-            cmd = re.sub(rf'-p\s*{old_port}\b', f'-p {new_port}', cmd)
-            cmd = re.sub(rf'PORT={old_port}\b', f'PORT={new_port}', cmd)
-            cmd = re.sub(rf'runserver\s*{old_port}\b', f'runserver {new_port}', cmd)
+        if "${PORT}" in cmd:
             return cmd
 
-        # No old port, use adjust method
-        return self._adjust_command_port(cmd, new_port)
+        updated = cmd
+        if old_port:
+            updated = re.sub(rf'--port[=\s]+{old_port}\b', f'--port {new_port}', updated)
+            updated = re.sub(rf'-p[=\s]+{old_port}\b', f'-p {new_port}', updated)
+            updated = re.sub(rf'\bPORT={old_port}\b', f'PORT={new_port}', updated)
+            updated = re.sub(rf'runserver\s+{old_port}\b', f'runserver {new_port}', updated)
+            if updated != cmd:
+                return updated
+
+        # If command embeds another explicit port flag, replace it cleanly
+        if re.search(r'--port[=\s]+\d+\b', updated):
+            return re.sub(r'--port[=\s]+\d+\b', f'--port {new_port}', updated)
+        if re.search(r'(?:^|\s)-p[=\s]+\d+\b', updated):
+            return re.sub(r'((?:^|\s)-p)[=\s]+\d+\b', rf'\1 {new_port}', updated)
+        if re.search(r'\bPORT=\d+\b', updated):
+            return re.sub(r'\bPORT=\d+\b', f'PORT={new_port}', updated)
+
+        return self._adjust_command_port(updated, new_port)
 
     def stop_all(self):
         """Stop all running processes."""

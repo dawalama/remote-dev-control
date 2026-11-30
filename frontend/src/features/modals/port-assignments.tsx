@@ -1,23 +1,25 @@
-import { useState, useEffect } from "react"
+import { useState } from "react"
 import { GET, POST, DELETE as DEL } from "@/lib/api"
 import { useUIStore } from "@/stores/ui-store"
+import { useProcessStore } from "@/stores/process-store"
+import { useMountEffect } from "@/hooks/use-mount-effect"
 
 interface PortAssignment {
   project: string
   service: string
   port: number
+  in_use?: boolean
   active?: boolean
+  process_id?: string | null
 }
 
 export function PortAssignmentsModal({ onClose }: { onClose: () => void }) {
   const toast = useUIStore((s) => s.toast)
+  const loadProcesses = useProcessStore((s) => s.loadProcesses)
   const [ports, setPorts] = useState<PortAssignment[]>([])
   const [edits, setEdits] = useState<Record<string, number>>({}) // key: "project/service" → port
   const [loading, setLoading] = useState(true)
-
-  useEffect(() => {
-    loadPorts()
-  }, [])
+  const [saving, setSaving] = useState(false)
 
   const loadPorts = async () => {
     setLoading(true)
@@ -35,9 +37,14 @@ export function PortAssignmentsModal({ onClose }: { onClose: () => void }) {
     setLoading(false)
   }
 
+  useMountEffect(() => {
+    void loadPorts()
+  })
+
   // Detect conflicts
   const portCounts: Record<number, string[]> = {}
   Object.entries(edits).forEach(([key, port]) => {
+    if (!port) return
     if (!portCounts[port]) portCounts[port] = []
     portCounts[port].push(key)
   })
@@ -53,36 +60,51 @@ export function PortAssignmentsModal({ onClose }: { onClose: () => void }) {
   const handleRemove = async (project: string, service: string) => {
     try {
       await DEL(`/ports/${encodeURIComponent(project)}/${encodeURIComponent(service)}`)
-      toast("Port released", "success")
-      loadPorts()
+      toast("Port cleared", "success")
+      await Promise.all([loadPorts(), loadProcesses()])
     } catch {
-      toast("Failed", "error")
-    }
-  }
-
-  const handleAutoAssign = async () => {
-    try {
-      await POST("/ports/assign")
-      toast("Ports auto-assigned", "success")
-      loadPorts()
-    } catch {
-      toast("Failed", "error")
+      toast("Failed to clear port", "error")
     }
   }
 
   const handleSave = async () => {
+    if (conflicts.length > 0) {
+      toast("Resolve duplicate ports before saving", "warning")
+      return
+    }
+    setSaving(true)
     try {
+      let changed = 0
+      let needsRestart = false
       for (const [key, port] of Object.entries(edits)) {
-        const [project, service] = key.split("/")
+        const sepIdx = key.indexOf("/")
+        const project = key.slice(0, sepIdx)
+        const service = key.slice(sepIdx + 1)
         const orig = ports.find((p) => p.project === project && p.service === service)
-        if (orig && orig.port !== port) {
-          await POST(`/ports/set`, { project, service, port })
+        if (orig && orig.port !== port && port > 0) {
+          const res = await POST<{ needs_restart?: boolean }>(`/ports/set?force=true`, {
+            project,
+            service,
+            port,
+          })
+          changed += 1
+          if (res?.needs_restart) needsRestart = true
         }
       }
-      toast("Ports saved", "success")
-      loadPorts()
-    } catch {
-      toast("Failed to save", "error")
+      await Promise.all([loadPorts(), loadProcesses()])
+      if (changed === 0) {
+        toast("No port changes to save", "info")
+      } else if (needsRestart) {
+        toast("Ports saved & synced to Actions (restart running services to apply)", "success")
+      } else {
+        toast("Ports saved & synced to Actions", "success")
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : ""
+      const detail = msg.match(/"detail"\s*:\s*"([^"]+)"/)?.[1] || "Failed to save ports"
+      toast(detail, "error")
+    } finally {
+      setSaving(false)
     }
   }
 
@@ -151,25 +173,23 @@ export function PortAssignmentsModal({ onClose }: { onClose: () => void }) {
           )}
         </div>
 
-        <div className="flex justify-between px-4 py-3 border-t border-gray-700">
-          <button
-            className="px-3 py-1.5 text-xs rounded bg-blue-600 hover:bg-blue-700 text-white"
-            onClick={handleAutoAssign}
-          >
-            Auto-assign
-          </button>
+        <div className="flex items-center justify-between px-4 py-3 border-t border-gray-700">
+          <span className="text-[10px] text-gray-400">
+            Changes sync directly to project Actions &amp; <code className="font-mono">PORT</code> env
+          </span>
           <div className="flex gap-2">
             <button
               className="px-3 py-1.5 text-xs rounded bg-gray-600 hover:bg-gray-500 text-gray-200"
               onClick={onClose}
             >
-              Cancel
+              Close
             </button>
             <button
-              className="px-3 py-1.5 text-xs rounded bg-green-600 hover:bg-green-700 text-white"
+              disabled={saving}
+              className="px-3 py-1.5 text-xs rounded bg-green-600 hover:bg-green-700 disabled:opacity-50 text-white"
               onClick={handleSave}
             >
-              Save Changes
+              {saving ? "Saving…" : "Save Changes"}
             </button>
           </div>
         </div>

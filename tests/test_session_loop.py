@@ -797,3 +797,76 @@ def test_advisory_and_no_check_goals_default_to_single_pass(loop_env):
         metadata={"supervised": True, "max_rounds": 3},
     )
     assert resolve_max_rounds(no_check, has_verification_command=False) == 1
+
+
+def test_port_set_and_project_actions_stay_in_sync(loop_env):
+    """Saving a port via /ports/set or /projects/{name}/actions updates the live action & command."""
+    from fastapi.testclient import TestClient
+    from remote_dev_ctrl.server.app import app
+    from remote_dev_ctrl.server.auth import Role, get_auth_manager
+    from remote_dev_ctrl.server.processes import get_process_manager
+
+    proj = loop_env["proj"]
+    pm = get_process_manager()
+    token, _ = get_auth_manager().create_token("port-sync-test", Role.ADMIN)
+    headers = {"Authorization": f"Bearer {token}"}
+    client = TestClient(app)
+
+    # 1. Save action via PUT /projects/{name}/actions
+    save_resp = client.put(
+        f"/projects/{proj.name}/actions",
+        headers=headers,
+        json=[
+            {
+                "name": "Web Dev",
+                "command": "npx vite --port=5173",
+                "port": 5173,
+                "kind": "service",
+                "discovered_by": "manual",
+            }
+        ],
+    )
+    assert save_resp.status_code == 200
+    action = pm.find_action(proj.name, "Web Dev")
+    assert action is not None
+    assert action.port == 5173
+
+    # 2. Update port via POST /ports/set -> must sync immediately into ProcessManager + command
+    set_resp = client.post(
+        "/ports/set?force=true",
+        headers=headers,
+        json={"project": proj.name, "service": "Web Dev", "port": 5199},
+    )
+    assert set_resp.status_code == 200
+    assert set_resp.json()["action_updated"] is True
+    updated = pm.find_action(proj.name, "Web Dev")
+    assert updated is not None
+    assert updated.port == 5199
+    assert "--port 5199" in updated.command
+
+    # 3. GET /ports reflects the live action port
+    ports_resp = client.get(f"/ports?project={proj.name}", headers=headers)
+    assert ports_resp.status_code == 200
+    matches = [p for p in ports_resp.json() if p["project"] == proj.name and p["service"] == "Web Dev"]
+    assert len(matches) == 1
+    assert matches[0]["port"] == 5199
+
+    # 4. Updating port in PUT /projects/{name}/actions rewrites embedded port flag too
+    save2 = client.put(
+        f"/projects/{proj.name}/actions",
+        headers=headers,
+        json=[
+            {
+                "name": "Web Dev",
+                "command": updated.command,
+                "port": 5210,
+                "kind": "service",
+                "discovered_by": "manual",
+            }
+        ],
+    )
+    assert save2.status_code == 200
+    updated2 = pm.find_action(proj.name, "Web Dev")
+    assert updated2 is not None
+    assert updated2.port == 5210
+    assert "--port 5210" in updated2.command

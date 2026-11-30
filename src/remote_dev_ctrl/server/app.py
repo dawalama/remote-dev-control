@@ -6598,26 +6598,46 @@ async def get_process_vnc(process_id: str):
 
 @app.get("/ports")
 async def list_ports(project: str | None = None):
-    """List all port assignments."""
-    from .ports import get_port_manager
+    """List port assignments unified with live project actions."""
+    from .ports import get_port_manager, is_port_available
+    from .processes import get_process_manager
     from .db.repositories import _resolve_project_names
 
     pm = get_port_manager()
-    assignments = pm.list_assignments(project=project)
+    proc_mgr = process_manager or get_process_manager()
+    rows_by_key: dict[tuple[str, str], dict] = {}
 
-    # Resolve project_id UUIDs back to names
+    # 1. Authoritative source: live registered actions that declare a port
+    for proc in proc_mgr.list(project=project):
+        if proc.port:
+            key = (proc.project, proc.name)
+            rows_by_key[key] = {
+                "project": proc.project,
+                "service": proc.name,
+                "port": proc.port,
+                "in_use": proc.status.value == "running" or not is_port_available(proc.port),
+                "active": proc.status.value == "running",
+                "process_id": proc.id,
+            }
+
+    # 2. Include any standalone port_assignments not yet backed by a registered action
+    assignments = pm.list_assignments(project=project)
     project_ids = list({a["project_id"] for a in assignments if a.get("project_id")})
     name_map = _resolve_project_names(project_ids) if project_ids else {}
+    for a in assignments:
+        proj_name = name_map.get(a["project_id"], a["project_id"])
+        key = (proj_name, a["service"])
+        if key not in rows_by_key:
+            rows_by_key[key] = {
+                "project": proj_name,
+                "service": a["service"],
+                "port": a["port"],
+                "in_use": a.get("in_use", False),
+                "active": a.get("in_use", False),
+                "process_id": None,
+            }
 
-    return [
-        {
-            "project": name_map.get(a["project_id"], a["project_id"]),
-            "service": a["service"],
-            "port": a["port"],
-            "in_use": a.get("in_use", False),
-        }
-        for a in assignments
-    ]
+    return sorted(rows_by_key.values(), key=lambda r: (r["project"], r["service"]))
 
 
 class PortAssignRequest(BaseModel):
@@ -6629,25 +6649,20 @@ class PortAssignRequest(BaseModel):
 
 @app.post("/ports/assign")
 async def assign_port(req: PortAssignRequest):
-    """Assign a port to a project service."""
+    """Assign a port to a project service and sync its action."""
     from .ports import get_port_manager
-    
+    from .processes import get_process_manager
+
     pm = get_port_manager()
-    
+    proc_mgr = process_manager or get_process_manager()
+
     try:
         port = pm.assign_port(req.project, req.service, preferred=req.port, force_new=req.force_new)
-        
-        # Also update the process command if exists
-        process_id = f"{req.project}-{req.service}"
-        proc_state = process_manager.get(process_id)
-        if proc_state:
-            old_port = proc_state.port
-            if old_port != port:
-                # Update command with new port
-                proc_state.command = process_manager._update_command_port(proc_state.command, old_port, port)
-                proc_state.port = port
-                process_manager._repo.upsert(proc_state)
-        
+        proc_mgr.update_port(req.project, req.service, port)
+        try:
+            get_state_machine()._broadcast_state_sync()
+        except Exception:
+            pass
         return {"success": True, "project": req.project, "service": req.service, "port": port}
     except RuntimeError as e:
         raise HTTPException(status_code=400, detail=str(e))
@@ -6655,49 +6670,64 @@ async def assign_port(req: PortAssignRequest):
 
 @app.post("/ports/set")
 async def set_port(req: PortAssignRequest, force: bool = False):
-    """Explicitly set a port for a service.
-    
-    Args:
-        force: If True, set the port even if it's currently in use (just update registry)
-    """
+    """Explicitly set a port for a service and immediately sync its action & UI state."""
     from .ports import get_port_manager
-    
+    from .processes import get_process_manager
+
     if not req.port:
         raise HTTPException(status_code=400, detail="Port is required")
-    
+
     pm = get_port_manager()
-    
+    proc_mgr = process_manager or get_process_manager()
+
     if force:
-        # Force mode: just update the DB without checking availability
         from .db.repositories import resolve_project_id
         project_id = resolve_project_id(req.project) or ""
         if project_id:
             pm._repo.upsert(project_id, req.service, req.port)
-        return {"success": True, "project": req.project, "service": req.service, "port": req.port, "forced": True}
-    
-    success = pm.set_port(req.project, req.service, req.port)
-    
-    if not success:
-        # Check if port is in use and provide more info
-        info = process_manager.get_port_process_info(req.port)
-        if info:
-            raise HTTPException(
-                status_code=400, 
-                detail=f"Port {req.port} is in use by PID {info.get('pid')} ({info.get('command', 'unknown')}). Use force=true to set anyway."
-            )
-        raise HTTPException(status_code=400, detail=f"Port {req.port} is not available")
-    
-    return {"success": True, "project": req.project, "service": req.service, "port": req.port}
+    else:
+        success = pm.set_port(req.project, req.service, req.port)
+        if not success:
+            info = proc_mgr.get_port_process_info(req.port)
+            if info:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Port {req.port} is in use by PID {info.get('pid')} ({info.get('command', 'unknown')}).",
+                )
+            raise HTTPException(status_code=400, detail=f"Port {req.port} is reserved or not available")
+
+    updated_proc = proc_mgr.update_port(req.project, req.service, req.port)
+    try:
+        get_state_machine()._broadcast_state_sync()
+    except Exception:
+        pass
+
+    return {
+        "success": True,
+        "project": req.project,
+        "service": req.service,
+        "port": req.port,
+        "forced": force,
+        "action_updated": updated_proc is not None,
+        "needs_restart": bool(updated_proc and updated_proc.status.value == "running"),
+    }
 
 
 @app.delete("/ports/{project}/{service}")
 async def release_port(project: str, service: str):
-    """Release a port assignment."""
+    """Release a port assignment and clear it on the matching action."""
     from .ports import get_port_manager
-    
+    from .processes import get_process_manager
+
     pm = get_port_manager()
+    proc_mgr = process_manager or get_process_manager()
     pm.release_port(project, service)
-    
+    proc_mgr.update_port(project, service, None)
+    try:
+        get_state_machine()._broadcast_state_sync()
+    except Exception:
+        pass
+
     return {"success": True, "released": f"{project}:{service}"}
 
 
@@ -9262,73 +9292,73 @@ class ProcessConfigItem(BaseModel):
 
 @app.put("/projects/{name}/actions")
 async def save_project_processes(name: str, processes: list[ProcessConfigItem]):
-    """Save manual process overrides for a project."""
+    """Save manual process overrides for a project (single source of truth for actions + ports)."""
     from .db.repositories import get_process_config_repo
-    from .db.models import ProcessConfig
+    from .db.models import ActionKind as AK
     from .processes import get_process_manager
+    from .ports import get_port_manager
 
     proj_uuid = resolve_project_id(name) or _ensure_project_in_db(name)
     if not proj_uuid:
         raise HTTPException(status_code=404, detail=f"Project not found: {name}")
 
+    pm = get_process_manager()
+    port_manager = get_port_manager()
     process_config_repo = get_process_config_repo()
 
-    # Replace all process configs for this project with the submitted list
-    process_config_repo.delete_by_project(proj_uuid)
+    # Snapshot previous port/command per action so port changes sync cleanly into commands
+    previous_by_name = {existing.name: existing for existing in pm.list(project=name)}
 
-    from .db.models import ActionKind as AK
-    for proc in processes:
-        proc_kind = AK.COMMAND if proc.kind == "command" else AK.SERVICE
-        process_config_repo.upsert(ProcessConfig(
-            id=f"{name}-{proc.name}",
-            project_id=proj_uuid,
-            name=proc.name,
-            command=proc.command,
-            cwd=proc.cwd,
-            port=proc.port,
-            description=proc.description,
-            discovered_by=proc.discovered_by or "manual",
-            kind=proc_kind,
-        ))
-
-    # Sync ProcessManager: remove old entries for this project, then re-register kept ones
-    pm = get_process_manager()
-    from .ports import get_port_manager
-    port_manager = get_port_manager()
-
+    # Stop & remove actions that were deleted from the submitted list
     kept_names = {proc.name for proc in processes}
     for existing in list(pm.list(project=name)):
         if existing.name not in kept_names:
-            # Stop if running
             if existing.status.value == "running":
                 try:
                     pm.stop(existing.id)
                 except Exception:
                     pass
-            # Remove from in-memory cache
             pm._processes.pop(existing.id, None)
+            port_manager.release_port(name, existing.name)
+
+    # Clear old DB rows for this project, then register each action once with canonical ID
+    process_config_repo.delete_by_project(proj_uuid)
 
     db_proj = project_repo.get(name)
     project_path = db_proj.path if db_proj else ""
 
     for proc in processes:
         cwd = str(Path(project_path) / proc.cwd) if proc.cwd else project_path
-        port = None
-        if proc.port:
-            port = port_manager.assign_port(name, proc.name, preferred=proc.port)
-        from .db.models import ActionKind as AK
+        prev = previous_by_name.get(proc.name)
+        command = proc.command
+        port = proc.port or None
+        if port:
+            # Keep port_assignments synced to the exact port the user saved
+            port_manager._repo.upsert(proj_uuid, proc.name, port)
+            # If the user changed the port without manually rewriting the command, update the port flag too
+            if prev and prev.port != port and prev.command == proc.command:
+                command = pm._update_command_port(command, prev.port, port)
+        else:
+            port_manager.release_port(name, proc.name)
+
         proc_kind = AK.COMMAND if proc.kind == "command" else AK.SERVICE
         state = pm.register(
             project=name,
             name=proc.name,
-            command=proc.command,
+            command=command,
             cwd=cwd,
             port=port,
             kind=proc_kind,
             force_update=True,
         )
         state.description = proc.description
-        process_manager._repo.upsert(state)
+        state.discovered_by = proc.discovered_by or "manual"
+        pm._repo.upsert(state)
+
+    try:
+        get_state_machine()._broadcast_state_sync()
+    except Exception:
+        pass
 
     event_repo.log("project.processes_updated", project=name, message=f"Saved {len(processes)} manual processes")
 
