@@ -85,6 +85,10 @@ PUBLIC_PATHS = {
     "/health",     # Health check (minimal info, no secrets)
     "/status",     # Server status (used by CLI from localhost)
     "/favicon.ico", # Browser favicon request
+    "/apple-touch-icon.png",
+    "/apple-touch-icon-precomposed.png",
+    "/manifest.json",
+    "/robots.txt",
     "/browser/viewer",  # Static viewer shell; its CDP socket requires a ticket
 }
 
@@ -228,6 +232,8 @@ def get_required_permission(method: str, path: str) -> Optional[Permission]:
         "config": (Permission.SETTINGS_READ, Permission.CONFIG_WRITE),
         "settings": (Permission.SETTINGS_READ, Permission.CONFIG_WRITE),
         "sessions": (Permission.SESSIONS_READ, Permission.SESSIONS_CONTROL),
+        "herd": (Permission.SESSIONS_READ, Permission.SESSIONS_CONTROL),
+        "decision": (Permission.SESSIONS_READ, Permission.SESSIONS_CONTROL),
         "homebase": (Permission.SESSIONS_READ, Permission.SESSIONS_CONTROL),
         "channels": (Permission.SESSIONS_READ, Permission.SESSIONS_CONTROL),
         "chat": (Permission.SESSIONS_READ, Permission.SESSIONS_CONTROL),
@@ -240,6 +246,7 @@ def get_required_permission(method: str, path: str) -> Optional[Permission]:
         "activity": (Permission.LOGS_READ, Permission.LOGS_READ),
         "events": (Permission.LOGS_READ, Permission.LOGS_READ),
         "models": (Permission.SETTINGS_READ, Permission.CONFIG_WRITE),
+        "caddy": (Permission.SETTINGS_READ, Permission.SYSTEM_CONTROL),
         "ports": (Permission.PROCESSES_READ, Permission.PROCESSES_CONTROL),
         "pinchtab": (Permission.BROWSER_READ, Permission.BROWSER_CONTROL),
         "tasks": (Permission.TASKS_READ, Permission.TASKS_CREATE),

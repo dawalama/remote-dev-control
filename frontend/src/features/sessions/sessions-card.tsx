@@ -417,9 +417,17 @@ export function SessionsCard({
 
   useMountEffect(() => {
     const interval = window.setInterval(() => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return
       void loadRef.current()
     }, 5000)
-    return () => window.clearInterval(interval)
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") void loadRef.current()
+    }
+    document.addEventListener("visibilitychange", onVisibility)
+    return () => {
+      window.clearInterval(interval)
+      document.removeEventListener("visibilitychange", onVisibility)
+    }
   })
 
   const stagedProviderRef = useRef<Record<string, string>>({})

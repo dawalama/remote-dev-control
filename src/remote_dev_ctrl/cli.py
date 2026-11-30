@@ -408,6 +408,16 @@ server_app = typer.Typer(help="RDC Command Center server")
 app.add_typer(server_app, name="server")
 
 
+def _rotate_log_if_oversized(log_path: Path, max_bytes: int = 10 * 1024 * 1024) -> None:
+    """Keep daemon server.log bounded by rotating to server.log.1 when oversized."""
+    try:
+        if log_path.exists() and log_path.stat().st_size > max_bytes:
+            backup = log_path.with_suffix(log_path.suffix + ".1")
+            log_path.replace(backup)
+    except OSError:
+        pass
+
+
 @server_app.command("start")
 def server_start(
     host: Annotated[str, typer.Option("--host", "-h", help="Host to bind")] = "127.0.0.1",
@@ -476,6 +486,7 @@ def server_start(
         
         log_path = get_rdc_home() / "logs" / "server.log"
         log_path.parent.mkdir(parents=True, exist_ok=True)
+        _rotate_log_if_oversized(log_path)
         reload_trigger_dir = get_rdc_home() / "reload-trigger"
         reload_trigger_dir.mkdir(parents=True, exist_ok=True)
         
@@ -527,8 +538,10 @@ def server_start(
         "format": "%(asctime)s %(levelname)s %(name)s: %(message)s",
     }
     log_config["handlers"]["file"] = {
-        "class": "logging.FileHandler",
+        "class": "logging.handlers.RotatingFileHandler",
         "filename": str(log_path),
+        "maxBytes": 10 * 1024 * 1024,
+        "backupCount": 3,
         "formatter": "file",
         "level": "INFO",
     }
@@ -696,6 +709,7 @@ def server_restart(
     if daemon:
         log_path = get_rdc_home() / "logs" / "server.log"
         log_path.parent.mkdir(parents=True, exist_ok=True)
+        _rotate_log_if_oversized(log_path)
         reload_trigger_dir = get_rdc_home() / "reload-trigger"
         reload_trigger_dir.mkdir(parents=True, exist_ok=True)
         cmd = [

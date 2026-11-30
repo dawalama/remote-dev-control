@@ -124,7 +124,12 @@ export function SessionViewer({
   const [selectedTab, setSelectedTab] = useState<"artifact" | "summary" | "timeline" | "log" | null>(null)
   const tab: "artifact" | "summary" | "timeline" | "log" =
     selectedTab ?? (session && ["running", "waiting", "pending"].includes(session.status) ? "timeline" : "artifact")
-  const setTab = (next: "artifact" | "summary" | "timeline" | "log") => setSelectedTab(next)
+  const setTab = (next: "artifact" | "summary" | "timeline" | "log") => {
+    setSelectedTab(next)
+    if (next === "log" && log === null) {
+      void loadLog()
+    }
+  }
   const [artifact, setArtifact] = useState<{ source: string; html: string } | null>(null)
   const [gitStatus, setGitStatus] = useState<SessionGitStatus | null>(null)
   const [showCommitBox, setShowCommitBox] = useState(false)
@@ -177,6 +182,12 @@ export function SessionViewer({
   const pinnedRunRef = useRef<number | null>(null)
   const diffRequest = useRef(0)
   pinnedRunRef.current = pinnedRun
+  const sessionStatusRef = useRef<string | null>(null)
+  sessionStatusRef.current = session?.status ?? null
+  const tabRef = useRef(tab)
+  tabRef.current = tab
+  const hasArtifactRef = useRef(false)
+  hasArtifactRef.current = Boolean(artifact)
   const redrawRef = useRef<() => void>(() => {})
   const toast = useUIStore((s) => s.toast)
   const layout = useUIStore((s) => s.layout)
@@ -197,16 +208,59 @@ export function SessionViewer({
       .catch(() => {})
   })
   useMountEffect(() => {
-    const interval = window.setInterval(() => {
-      void loadSession()
-      void loadSupervision()
-      void loadArtifact()
-      void loadGitStatus()
-      void loadEvents()
-      void loadLog()
-      void loadRunDiff()
-    }, 3000)
-    return () => window.clearInterval(interval)
+    let tick = 0
+    const poll = () => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") {
+        return
+      }
+      const status = sessionStatusRef.current
+      if (!status || ["completed", "done", "failed", "cancelled"].includes(status)) {
+        return
+      }
+      tick += 1
+      const isLive = ["running", "waiting", "pending"].includes(status)
+      if (isLive) {
+        void loadSession()
+        void loadEvents()
+        if (tabRef.current === "log") {
+          void loadLog()
+        }
+        if (tick % 3 === 0) {
+          void loadSupervision()
+          void loadGitStatus()
+          void loadRunDiff()
+          if (!hasArtifactRef.current) {
+            void loadArtifact()
+          }
+        }
+      } else if (tick % 3 === 0) {
+        // Non-terminal idle states (verifying / proposed): light 15s refresh
+        void loadSession()
+        void loadSupervision()
+        void loadGitStatus()
+        void loadRunDiff()
+        if (!hasArtifactRef.current) {
+          void loadArtifact()
+        }
+      }
+    }
+    const interval = window.setInterval(poll, 5000)
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") {
+        const status = sessionStatusRef.current
+        if (status && !["completed", "done", "failed", "cancelled"].includes(status)) {
+          void loadSession()
+          void loadEvents()
+          void loadSupervision()
+          void loadGitStatus()
+        }
+      }
+    }
+    document.addEventListener("visibilitychange", onVisibility)
+    return () => {
+      window.clearInterval(interval)
+      document.removeEventListener("visibilitychange", onVisibility)
+    }
   })
 
   const loadRunDiff = async () => {

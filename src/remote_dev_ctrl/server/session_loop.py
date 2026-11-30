@@ -103,10 +103,42 @@ def resolve_max_rounds(session: Session, has_verification_command: bool) -> int:
     return DEFAULT_MAX_ROUNDS if has_verification_command else 1
 
 
-_NODE_RUNNERS = {"npm", "pnpm", "yarn", "bun"}
+_NODE_RUNNERS = {
+    "npm", "npx", "pnpm", "pnpx", "yarn", "bun", "bunx", "node",
+    "vitest", "jest", "vite", "tsc", "eslint", "next", "playwright", "tsx", "ts-node", "mocha",
+}
 _PY_RUNNERS = {"python", "python3", "pytest", "py.test", "uv"}
 _SHELL_TOKENS = {"&&", "||", ";", "|", ">", "<"}
-BLOCKED_LOOP_EXITS = frozenset({"stall", "budget", "runtime", "verification_error", "retry_error"})
+BLOCKED_LOOP_EXITS = frozenset({"stall", "budget", "runtime", "verification_error", "retry_error", "agent_auth"})
+
+_NON_RETRYABLE_AGENT_ERRORS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (
+        re.compile(
+            r"access token could not be refreshed|please log out and sign in again|"
+            r"not logged in|login required|token(?:\s+has)?\s+expired|"
+            r"authentication\s+failed|invalid\s+api\s+key|run\s+['\"`]?(?:codex|claude|agy)\s+login",
+            re.IGNORECASE,
+        ),
+        "Agent CLI authentication expired or missing — sign in again on HomeBase before retrying.",
+    ),
+    (
+        re.compile(
+            r"insufficient_quota|exceeded your current quota|billing hard limit|credit balance is too low",
+            re.IGNORECASE,
+        ),
+        "Agent provider quota or billing limit reached — switch providers or top up quota before retrying.",
+    ),
+)
+
+
+def detect_non_retryable_agent_error(text: str | None) -> str | None:
+    """Return an actionable blocker if agent output indicates an auth/quota error retries cannot fix."""
+    if not text:
+        return None
+    for pattern, reason in _NON_RETRYABLE_AGENT_ERRORS:
+        if pattern.search(text):
+            return reason
+    return None
 
 
 def loop_acceptance_block(session: Session) -> str | None:
@@ -183,7 +215,10 @@ def verification_runtime_blocker(command: str, cwd: Path, project_root: Path | N
         return "Verification must be a single command, so the check was not run."
     exe = argv[0]
     base = Path(exe).name
-    if base in _NODE_RUNNERS and (cwd / "package.json").is_file() and not (cwd / "node_modules").is_dir():
+    is_project_node_bin = bool(
+        project_root is not None and (project_root / "node_modules" / ".bin" / base).exists()
+    )
+    if (base in _NODE_RUNNERS or is_project_node_bin) and (cwd / "package.json").is_file() and not (cwd / "node_modules").is_dir():
         return "The session directory has package.json and no node_modules, so the verification command was not run."
     exe_path = Path(exe)
     looks_like_path = exe_path.is_absolute() or "/" in exe or exe.startswith(".")
@@ -534,6 +569,42 @@ async def handle_agent_turn_completed(
     loop_state: dict[str, Any] = dict(metadata.get("loop") or {})
     current_round = int(loop_state.get("round") or 1)
     history: list[dict[str, Any]] = list(loop_state.get("history") or [])
+
+    # Fail fast if the agent exited non-zero due to a non-retryable provider auth/quota error
+    if agent_exit_code not in (0, None):
+        probe_text = summary or ""
+        try:
+            from .config import get_rdc_home
+
+            log_file = get_rdc_home() / "sessions" / f"{session.id}.log"
+            if log_file.exists():
+                probe_text = f"{probe_text}\n{log_file.read_text(errors='replace')[-4000:]}"
+        except Exception:
+            pass
+        auth_blocker = detect_non_retryable_agent_error(probe_text)
+        if auth_blocker:
+            loop_state.update({
+                "round": current_round,
+                "max_rounds": max_rounds,
+                "status": "failed",
+                "exit_reason": "agent_auth",
+                "last_summary": auth_blocker,
+            })
+            metadata["loop"] = loop_state
+            session.metadata = metadata
+            session.blocker = auth_blocker
+            sm._persist(session)
+            sm.log_event(
+                session,
+                "session.loop_failed",
+                {"round": current_round, "reason": "agent_auth", "exit_code": agent_exit_code},
+            )
+            return {
+                "action": "finish",
+                "end_status": SessionStatus.FAILED,
+                "summary": f"{auth_blocker}\n\n{summary}".strip() if summary else auth_blocker,
+                "loop": loop_state,
+            }
 
     # If the agent process itself crashed with non-zero exit code and no verification command exists
     if not verif_cmd:

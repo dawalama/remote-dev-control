@@ -3644,7 +3644,13 @@ _BROWSER_VIEWER_HTML = """\
   async function resolveTarget() {
     if (!containerPort) return null;
     try {
-      var resp = await fetch('/browser/resolve-target?port=' + containerPort);
+      var headers = {};
+      try {
+        var tok = localStorage.getItem('rdc_token');
+        if (tok) headers['Authorization'] = 'Bearer ' + tok;
+      } catch(e) {}
+      var resp = await fetch('/browser/resolve-target?port=' + containerPort, { headers: headers });
+      if (!resp.ok) return null;
       var data = await resp.json();
       return data.target || null;
     } catch(e) { return null; }
@@ -12828,7 +12834,7 @@ async def search_events(
 # SPA catch-all — MUST be last so API routes take priority
 # =============================================================================
 
-@app.get("/{path:path}")
+@app.api_route("/{path:path}", methods=["GET", "HEAD"])
 async def react_spa(path: str = ""):
     """Serve the React frontend SPA for all non-API routes."""
     # Skip API-like paths (they should have been handled above)

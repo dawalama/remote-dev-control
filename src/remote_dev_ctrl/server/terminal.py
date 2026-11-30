@@ -116,7 +116,7 @@ def _relay_spawn(name: str, cmd: str, cwd: str, cols: int, rows: int) -> bool:
         env["PATH"] = rdc_bin + ":" + env.get("PATH", "")
 
     try:
-        subprocess.Popen(
+        proc = subprocess.Popen(
             [
                 sys.executable, relay_script,
                 "--name", name,
@@ -135,11 +135,16 @@ def _relay_spawn(name: str, cmd: str, cwd: str, cols: int, rows: int) -> bool:
         logger.error(f"Failed to launch relay {name}: {e}")
         return False
 
-    # Wait for data socket to appear (up to 3 seconds)
+    # Wait for both data and control sockets to appear (up to 3 seconds)
     data_path = os.path.join(sock_dir, f"{name}.data.sock")
+    ctrl_path = os.path.join(sock_dir, f"{name}.ctrl.sock")
     for _ in range(30):
-        if os.path.exists(data_path):
+        if os.path.exists(data_path) and os.path.exists(ctrl_path):
             return True
+        rc = proc.poll()
+        if rc is not None:
+            logger.error(f"Relay {name} exited early during startup (exit={rc})")
+            return False
         time.sleep(0.1)
 
     logger.error(f"Relay {name} did not create socket within timeout")

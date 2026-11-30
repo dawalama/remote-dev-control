@@ -161,9 +161,17 @@ export function AgentModeWorkspace({
 
   useMountEffect(() => {
     const timer = window.setInterval(() => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return
       void loadRef.current()
-    }, 2000)
-    return () => window.clearInterval(timer)
+    }, 4000)
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") void loadRef.current()
+    }
+    document.addEventListener("visibilitychange", onVisibility)
+    return () => {
+      window.clearInterval(timer)
+      document.removeEventListener("visibilitychange", onVisibility)
+    }
   })
 
   const activeWorker =

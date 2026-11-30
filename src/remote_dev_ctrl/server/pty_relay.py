@@ -114,17 +114,23 @@ class PtyRelay:
 
         self._running = True
         self._child_alive = True
+        self._client_ever_connected = False
+        self._child_exited_at: float | None = None
 
     # -- Setup ---------------------------------------------------------------
 
     def start(self):
-        """Spawn child, bind sockets, enter event loop."""
+        """Bind sockets first, then spawn child and enter event loop.
+
+        Binding before spawning guarantees .data.sock / .ctrl.sock exist before
+        fast-failing commands can exit and trigger cleanup.
+        """
         os.makedirs(self.socket_dir, exist_ok=True)
         self._cleanup_stale_sockets()
-        self._spawn_child()
         self._bind_sockets()
         self._write_pid_file()
         self._install_signals()
+        self._spawn_child()
         logger.info(f"Relay {self.name} started: pid={self.child_pid}, "
                     f"data={self.data_sock_path}, ctrl={self.ctrl_sock_path}")
         self._event_loop()
@@ -231,9 +237,14 @@ class PtyRelay:
 
             # Check if child exited and we've drained output
             if not self._child_alive:
-                # Try one last drain
+                # Drain any remaining PTY bytes into the ring buffer
                 self._drain_pty()
-                self._running = False
+                if self._child_exited_at is None:
+                    self._child_exited_at = time.monotonic()
+                # If the child exited before the server connected, hold sockets open
+                # briefly (up to 5s) so the server can connect and read the exit output.
+                if self._client_ever_connected or (time.monotonic() - self._child_exited_at) >= 5.0:
+                    self._running = False
 
         self._cleanup()
 
@@ -288,6 +299,7 @@ class PtyRelay:
     def _on_data_accept(self, srv_sock):
         conn, _ = srv_sock.accept()
         conn.setblocking(False)
+        self._client_ever_connected = True
 
         # Drop old client
         if self.data_client is not None:

@@ -601,3 +601,149 @@ def test_round2_monitor_starts_from_worker_thread_and_survives_rollover(loop_env
         tm._sessions.pop(term_id, None)
 
     asyncio.run(_run())
+
+
+def test_worktree_node_runner_preflight_and_non_retryable_auth_error(loop_env, tmp_path):
+    """Category 3: npx/project-local node binaries require worktree node_modules, and auth errors fail fast."""
+    from remote_dev_ctrl.server.session_loop import (
+        detect_non_retryable_agent_error,
+        verification_runtime_blocker,
+    )
+
+    project_root = tmp_path / "node_proj"
+    (project_root / "node_modules" / ".bin").mkdir(parents=True)
+    (project_root / "node_modules" / ".bin" / "custom-runner").write_text("#!/bin/sh\n", encoding="utf-8")
+
+    wt = tmp_path / "node_wt"
+    wt.mkdir()
+    (wt / "package.json").write_text('{"name":"demo"}', encoding="utf-8")
+
+    # Both npx and project-local node_modules/.bin executables must be blocked when worktree lacks node_modules
+    assert verification_runtime_blocker("npx vitest", wt, project_root) is not None
+    assert verification_runtime_blocker("vitest run", wt, project_root) is not None
+    assert verification_runtime_blocker("custom-runner --check", wt, project_root) is not None
+
+    # Auth/token expiration errors must fail fast without burning verify/retry rounds
+    assert detect_non_retryable_agent_error(
+        '{"type":"error","message":"Your access token could not be refreshed. Please log out and sign in again."}'
+    ) is not None
+
+    s_mgr = loop_env["s_mgr"]
+    proj = loop_env["proj"]
+    ch = loop_env["ch"]
+    wt_dir = loop_env["wt_dir"]
+    sess = s_mgr.create_session(
+        channel_id=ch.id,
+        project=proj.name,
+        description="Auth expired run",
+        agent_provider="codex",
+        worktree_mode="isolated",
+        worktree_path=str(wt_dir),
+        metadata={
+            "supervised": True,
+            "verification_command": "python3 -c \"import sys; sys.exit(1)\"",
+            "loop": {"round": 1, "max_rounds": 3},
+        },
+    )
+    with patch("remote_dev_ctrl.server.session_controls.instruct_session") as mock_inst:
+        res = asyncio.run(
+            handle_agent_turn_completed(
+                sess,
+                "Failed to refresh token: Your access token could not be refreshed. Please log out and sign in again.",
+                agent_exit_code=1,
+            )
+        )
+        assert not mock_inst.called
+
+    assert res["action"] == "finish"
+    assert res["end_status"] == SessionStatus.FAILED
+    assert res["loop"]["exit_reason"] == "agent_auth"
+    assert "authentication" in (sess.blocker or "").lower()
+
+
+def test_api_route_permission_coverage_and_public_metadata():
+    """Category 2: Prevent new route prefixes from silently falling through to admin-only SYSTEM_CONTROL."""
+    from fastapi.testclient import TestClient
+    from remote_dev_ctrl.server.app import app
+    from remote_dev_ctrl.server.auth import Permission
+    from remote_dev_ctrl.server.middleware import get_required_permission, is_public_path
+
+    # Explicitly admin-only prefixes allowed to require SYSTEM_CONTROL
+    allowed_system_control_prefixes = {"admin", "system", "docs", "openapi.json", "redoc", "caddy", "workers"}
+
+    for route in app.routes:
+        path = getattr(route, "path", None)
+        methods = getattr(route, "methods", None) or set()
+        if not path or path == "/{path:path}" or is_public_path(path):
+            continue
+        seg = path.strip("/").split("/", 1)[0]
+        for method in methods - {"HEAD", "OPTIONS"}:
+            perm = get_required_permission(method, path)
+            if perm == Permission.SYSTEM_CONTROL:
+                assert seg in allowed_system_control_prefixes, (
+                    f"{method} {path} unexpectedly fell through to SYSTEM_CONTROL (breaks operator devices)"
+                )
+
+    assert get_required_permission("GET", "/herd/agents") == Permission.SESSIONS_READ
+    assert get_required_permission("POST", "/herd/agents") == Permission.SESSIONS_CONTROL
+    assert get_required_permission("GET", "/caddy/status") == Permission.SETTINGS_READ
+    assert is_public_path("/apple-touch-icon.png")
+    assert is_public_path("/apple-touch-icon-precomposed.png")
+
+    client = TestClient(app)
+    head_resp = client.head("/")
+    assert head_resp.status_code in (200, 404)  # 404 only if dist missing, never 405
+
+
+def test_pty_relay_fast_exit_preserves_socket_and_output(tmp_path):
+    """Category 4: PtyRelay binds sockets before spawning child and holds sockets open for fast exits."""
+    from remote_dev_ctrl.server.pty_relay import PtyRelay
+
+    relay = PtyRelay(
+        name="rdc-fast-test",
+        cmd="exit 1",
+        cwd=str(tmp_path),
+        cols=80,
+        rows=24,
+        socket_dir=str(tmp_path),
+    )
+
+    order: list[str] = []
+    relay._cleanup_stale_sockets = lambda: order.append("cleanup")
+    relay._bind_sockets = lambda: order.append("bind")
+    relay._write_pid_file = lambda: order.append("pid")
+    relay._install_signals = lambda: order.append("signals")
+    relay._spawn_child = lambda: order.append("spawn")
+    relay._event_loop = lambda: order.append("loop")
+    relay.start()
+
+    # Sockets MUST be bound before the child is spawned so fast-exiting commands cannot race startup
+    assert order.index("bind") < order.index("spawn") < order.index("loop")
+
+    # Fast-exiting child before any client connects must NOT immediately terminate the relay
+    relay2 = PtyRelay(
+        name="rdc-fast-grace",
+        cmd="exit 1",
+        cwd=str(tmp_path),
+        cols=80,
+        rows=24,
+        socket_dir=str(tmp_path),
+    )
+    relay2._child_alive = False
+    relay2._client_ever_connected = False
+    ticks = {"n": 0}
+
+    def _fake_select(timeout=1.0):
+        ticks["n"] += 1
+        if ticks["n"] == 2:
+            # Simulate server connecting on tick 2
+            relay2._client_ever_connected = True
+        return []
+
+    relay2.sel.select = _fake_select
+    relay2._drain_pty = lambda: None
+    relay2._cleanup = lambda: None
+    relay2._event_loop()
+
+    # Loop stayed alive on tick 1 (waiting for client) and exited cleanly once client connected on tick 2
+    assert ticks["n"] == 2
