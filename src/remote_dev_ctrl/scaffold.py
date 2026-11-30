@@ -468,6 +468,14 @@ MIT
     return "README.md"
 
 
+def _inline_literal(value: str | None, fallback: str) -> str:
+    """Return a JSON/TOML-safe single-line double-quoted string literal."""
+    import json
+
+    cleaned = " ".join(str(value or "").split()) or fallback
+    return json.dumps(cleaned)
+
+
 def create_fastapi_backend(path: Path, name: str, config: dict) -> list[str]:
     """Create FastAPI backend structure."""
     files = []
@@ -482,9 +490,9 @@ def create_fastapi_backend(path: Path, name: str, config: dict) -> list[str]:
     
     # pyproject.toml
     pyproject = f'''[project]
-name = "{name}"
+name = {_inline_literal(name, "app")}
 version = "0.1.0"
-description = "{config.get('description', 'A FastAPI application')}"
+description = {_inline_literal(config.get("description"), "A FastAPI application")}
 requires-python = ">=3.11"
 dependencies = [
     "fastapi>=0.109.0",
@@ -517,6 +525,9 @@ dev = [
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["app"]
 
 [tool.ruff]
 line-length = 100
@@ -672,9 +683,9 @@ def create_express_backend(path: Path, name: str, config: dict) -> list[str]:
     
     # package.json
     package_json = f'''{{
-  "name": "{name}",
+  "name": {_inline_literal(name, "app")},
   "version": "0.1.0",
-  "description": "{config.get('description', 'An Express.js application')}",
+  "description": {_inline_literal(config.get("description"), "An Express.js application")},
   "type": "module",
   "main": "src/index.js",
   "packageManager": "pnpm@9.0.0",
@@ -796,17 +807,20 @@ def create_react_frontend(path: Path, name: str, config: dict) -> list[str]:
     (frontend_dir / "package.json").write_text(package_json)
     files.append(f"{prefix}package.json")
     
-    # vite.config.js
+    # vite.config.js (honors PORT and VITE_API_TARGET injected by RDC)
     vite_config = '''import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
+
+const port = Number(process.env.PORT) || 5173
+const apiTarget = process.env.VITE_API_TARGET || 'http://localhost:8000'
 
 export default defineConfig({
   plugins: [react()],
   server: {
-    port: 5173,
+    port,
     proxy: {
       '/api': {
-        target: 'http://localhost:8000',
+        target: apiTarget,
         changeOrigin: true,
       },
     },

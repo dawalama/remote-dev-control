@@ -870,3 +870,35 @@ def test_port_set_and_project_actions_stay_in_sync(loop_env):
     assert updated2 is not None
     assert updated2.port == 5210
     assert "--port 5210" in updated2.command
+
+
+def test_scaffold_escapes_multiline_description_and_generates_valid_configs(tmp_path):
+    """Bootstrapped projects with multi-line/quoted descriptions must produce valid TOML, JSON, and Vite config."""
+    import json
+    import tomllib
+    from remote_dev_ctrl.scaffold import (
+        create_express_backend,
+        create_fastapi_backend,
+        create_react_frontend,
+    )
+
+    tricky_desc = 'Line 1 with "quotes" and\n\nLine 2 about swimming apps.'
+
+    py_dir = tmp_path / "py-app"
+    py_dir.mkdir()
+    create_fastapi_backend(py_dir, "follow-my-swimmer", {"description": tricky_desc})
+    parsed_toml = tomllib.loads((py_dir / "pyproject.toml").read_text(encoding="utf-8"))
+    assert parsed_toml["project"]["name"] == "follow-my-swimmer"
+    assert "Line 2" in parsed_toml["project"]["description"]
+    assert parsed_toml["tool"]["hatch"]["build"]["targets"]["wheel"]["packages"] == ["app"]
+
+    ex_dir = tmp_path / "ex-app"
+    ex_dir.mkdir()
+    create_express_backend(ex_dir, "ex-app", {"description": tricky_desc})
+    parsed_json = json.loads((ex_dir / "package.json").read_text(encoding="utf-8"))
+    assert "Line 2" in parsed_json["description"]
+
+    create_react_frontend(py_dir, "follow-my-swimmer", {"type": "fullstack"})
+    vite_cfg = (py_dir / "frontend" / "vite.config.js").read_text(encoding="utf-8")
+    assert "process.env.PORT" in vite_cfg
+    assert "process.env.VITE_API_TARGET" in vite_cfg

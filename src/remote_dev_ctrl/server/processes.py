@@ -255,6 +255,16 @@ class ProcessManager:
             if state.port and "${PORT}" in state.command
             else state.command
         )
+        # First-start convenience for freshly bootstrapped/cloned Node services:
+        # if package.json exists without node_modules, install deps before running dev.
+        cwd_path = Path(state.cwd) if state.cwd else None
+        if cwd_path and (cwd_path / "package.json").is_file() and not (cwd_path / "node_modules").is_dir():
+            import re as _re
+            pm_match = _re.search(r'(?:^|\s)(pnpm|npm|yarn|bun)\s+(?:run\s+)?(?:dev|start|preview)\b', effective_command)
+            if pm_match and "install" not in effective_command:
+                pm_bin = pm_match.group(1)
+                effective_command = f"{pm_bin} install && {effective_command}"
+                log_file.write(f"[RDC] node_modules missing in {cwd_path} — running `{pm_bin} install` first.\n")
         log_file.write(f"\n\n=== Process started at {datetime.now().isoformat()} ===\n")
         log_file.write(f"Command: {effective_command}\n")
         log_file.write(f"CWD: {state.cwd}\n")
@@ -271,6 +281,12 @@ class ProcessManager:
             env["NODE_ENV"] = "development"
             if state.port:
                 env["PORT"] = str(state.port)
+            # If starting a frontend action, point VITE_API_TARGET at the project's backend port
+            if "VITE_API_TARGET" not in env and state.name.lower() in ("frontend", "web", "client", "ui", "dev"):
+                for sibling in self.list(project=state.project):
+                    if sibling.id != state.id and sibling.port and sibling.name.lower() in ("server", "api", "backend"):
+                        env["VITE_API_TARGET"] = f"http://localhost:{sibling.port}"
+                        break
 
             user_shell = os.environ.get("SHELL")
             if not user_shell or not os.path.exists(user_shell) or not os.access(user_shell, os.X_OK):
