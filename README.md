@@ -24,7 +24,9 @@ Your development workstation acts as **HomeBase**; your phones, tablets, and rem
   <img src="docs/assets/rdc-desktop-goals.png" alt="RDC Auto-Verify Goals Board" width="100%" />
 </p>
 <p align="center">
-  <img src="docs/assets/rdc-mobile.png" alt="RDC Mobile Workbench" width="320" />
+  <img src="docs/assets/rdc-mobile.png" alt="RDC Mobile Control and Live Tabs" width="300" />
+  &nbsp;&nbsp;
+  <img src="docs/assets/rdc-mobile-terminal.png" alt="RDC Mobile Live Terminal Overlay" width="300" />
 </p>
 </details>
 

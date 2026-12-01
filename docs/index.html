@@ -740,27 +740,43 @@
     <!-- Mobile & Remote -->
     <section id="mobile">
       <div class="container mobile-split">
-        <div class="phone-frame">
-          <img src="assets/rdc-mobile.png" alt="RDC Mobile layout showing #remote-dev-control workstream, live tabs strip, goal composer, and Control / Goals / Services bottom bar" />
+        <div style="display: flex; flex-direction: column; align-items: center; gap: 14px;">
+          <div class="view-switcher" role="tablist" aria-label="Mobile view">
+            <button
+              type="button"
+              class="mobile-view-pill view-pill active"
+              data-mobile-src="assets/rdc-mobile.png"
+              data-mobile-alt="RDC Mobile Control showing #skill-audit, live shell and claude tab pills, project brief, and Control / Goals / Services nav"
+            >Control &amp; Tabs</button>
+            <button
+              type="button"
+              class="mobile-view-pill view-pill"
+              data-mobile-src="assets/rdc-mobile-terminal.png"
+              data-mobile-alt="RDC Mobile live terminal overlay showing git log, rdc server status, and virtual arrow/Esc/Ctrl-C keys"
+            >Live Terminal</button>
+          </div>
+          <div class="phone-frame">
+            <img id="mobile-view-img" src="assets/rdc-mobile.png" alt="RDC Mobile Control showing #skill-audit, live shell and claude tab pills, project brief, and Control / Goals / Services nav" />
+          </div>
         </div>
         <div>
           <div class="section-label">Anywhere Access</div>
           <h2>HomeBase on your workstation. Nodes in your pocket.</h2>
           <p style="color: var(--text-muted); font-size: 15px;">
-            Keep your code, credentials, and compute on your own machine. Pair your phone, tablet, or remote browser over Cloudflare Tunnel or Tailscale—or supervise directly from Telegram.
+            Keep your code, credentials, and compute on your own machine. Connect privately via <code>rdc remote enable --provider tailscale</code> or over Cloudflare Tunnel + Caddy—or supervise straight from Telegram.
           </p>
           <ul class="feature-list">
             <li>
-              <strong>Mobile Live-Tabs Strip &amp; 3-Tab Nav</strong>
-              <span>Spawn or switch between Shell, Claude, Codex, and <code>agy</code> tabs in one tap, with ergonomic <strong>Control</strong>, <strong>Goals</strong>, and <strong>Services</strong> tabs.</span>
+              <strong>Mobile Live-Tabs Strip &amp; Virtual Keys</strong>
+              <span>Jump into running <strong>shell</strong>, <strong>Claude</strong>, <strong>Codex</strong>, or <strong>agy</strong> tabs in one tap, complete with mobile arrow, Tab, Esc, and Ctrl-C keys.</span>
             </li>
             <li>
-              <strong>Telegram Bot with Inline Approvals</strong>
-              <span>Receive push notifications when an agent needs a decision and tap <strong>Approve</strong>, <strong>Accept</strong>, or <strong>Brief</strong> straight from chat.</span>
+              <strong>Pluggable Connectivity (Tailscale · Cloudflare · LAN)</strong>
+              <span>Keep HomeBase bound to <code>127.0.0.1</code>—use <strong>Tailscale Serve</strong> for private zero-config HTTPS or <strong>Cloudflare + Caddy</strong> for wildcard subdomain previews.</span>
             </li>
             <li>
-              <strong>Browser Voice &amp; MCP Server</strong>
-              <span>Ask for a spoken HomeBase brief or connect external MCP clients via <code>rdc-mcp</code>.</span>
+              <strong>Telegram Bot, Voice &amp; MCP</strong>
+              <span>Get push alerts with inline <strong>Approve</strong> / <strong>Accept</strong> buttons, spoken HomeBase briefs, and <code>rdc-mcp</code> integration.</span>
             </li>
           </ul>
         </div>
@@ -834,9 +850,9 @@
   </footer>
 
   <script>
-    document.querySelectorAll(".view-pill").forEach((pill) => {
+    document.querySelectorAll(".view-pill[data-view-src]").forEach((pill) => {
       pill.addEventListener("click", () => {
-        document.querySelectorAll(".view-pill").forEach((p) => p.classList.remove("active"));
+        document.querySelectorAll(".view-pill[data-view-src]").forEach((p) => p.classList.remove("active"));
         pill.classList.add("active");
         const img = document.getElementById("hero-view-img");
         const cap = document.getElementById("hero-view-caption");
@@ -846,6 +862,18 @@
         if (img && src) img.src = src;
         if (img && alt) img.alt = alt;
         if (cap && caption) cap.textContent = caption;
+      });
+    });
+
+    document.querySelectorAll(".mobile-view-pill").forEach((pill) => {
+      pill.addEventListener("click", () => {
+        document.querySelectorAll(".mobile-view-pill").forEach((p) => p.classList.remove("active"));
+        pill.classList.add("active");
+        const img = document.getElementById("mobile-view-img");
+        const src = pill.getAttribute("data-mobile-src");
+        const alt = pill.getAttribute("data-mobile-alt");
+        if (img && src) img.src = src;
+        if (img && alt) img.alt = alt;
       });
     });
 
