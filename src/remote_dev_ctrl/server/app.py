@@ -5064,14 +5064,19 @@ async def orchestrator_endpoint(
                 control_actions = [a for a in other_actions if a.get("action") in CONTROL_INTENTS]
                 non_control_actions = [a for a in other_actions if a.get("action") not in CONTROL_INTENTS]
 
-                # Route client-side nav actions to the originating client only.
-                # Broadcasting would cause every connected client to switch, and
-                # embedding them in a channel message never triggers dispatch.
-                if nav_actions and client_id:
+                # Route client-side nav actions (plus newly opened live tabs) to the
+                # originating client only. Broadcasting would cause every connected
+                # client to switch, and embedding them in a channel message never
+                # triggers dispatch.
+                dispatch_actions = list(nav_actions) + [
+                    a for a in other_actions
+                    if a.get("action") == "open_terminal" and a.get("success", True) and a.get("terminal_id")
+                ]
+                if dispatch_actions and client_id:
                     try:
                         await get_state_machine().send_to_client(client_id, {
                             "type": "orchestrator_dispatch",
-                            "data": {"actions": nav_actions, "client_id": client_id},
+                            "data": {"actions": dispatch_actions, "client_id": client_id},
                         })
                     except Exception:
                         logger.debug("Failed to send orchestrator_dispatch", exc_info=True)

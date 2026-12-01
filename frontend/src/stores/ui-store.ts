@@ -28,6 +28,7 @@ interface UIState {
   sessionsHubSelectedClient: string | null
   sessionsHubGroupBy: "client_workstream" | "none"
   needsAttentionCount: number
+  workbenchTab: string
   workspaceMode: "goals" | "terminal"
   operatingMode: "sessions" | "agents"
   voicePanelOpen: boolean
@@ -70,6 +71,8 @@ interface UIState {
   setSessionsHubSelectedClient: (id: string | null) => void
   setSessionsHubGroupBy: (groupBy: "client_workstream" | "none") => void
   setNeedsAttentionCount: (count: number) => void
+  setWorkbenchTab: (tab: string) => void
+  openTerminalTab: (terminalId: string) => void
   setWorkspaceMode: (mode: "goals" | "terminal") => void
   setOperatingMode: (mode: "sessions" | "agents") => void
   setVoicePanelOpen: (open: boolean) => void
@@ -105,6 +108,7 @@ export const useUIStore = create<UIState>((set, get) => ({
   sessionsHubSelectedClient: localStorage.getItem("rdc_board_last_client") || null,
   sessionsHubGroupBy: (localStorage.getItem("rdc_board_group_by") as "client_workstream" | "none") || "client_workstream",
   needsAttentionCount: 0,
+  workbenchTab: localStorage.getItem("rdc_workbench_tab") === "goals" ? "goals" : "control",
   workspaceMode: "goals",
   operatingMode: (localStorage.getItem("rdc_operating_mode") as "sessions" | "agents") === "agents" ? "agents" : "sessions",
   voicePanelOpen: false,
@@ -170,8 +174,20 @@ export const useUIStore = create<UIState>((set, get) => ({
 
   toggleAgentPanel: () => set((s) => ({ agentPanelOpen: !s.agentPanelOpen })),
   setAgentPanelOpen: (open) => set({ agentPanelOpen: open }),
-  setViewingSessionId: (id) => set({ viewingSessionId: id, returnToSessionsHub: false }),
-  openSessionFromHub: (id) => set((state) => ({ viewingSessionId: id, workspaceMode: "goals", sessionsHubOpen: false, returnToSessionsHub: state.sessionsHubOpen })),
+  setViewingSessionId: (id) =>
+    set((state) => ({
+      viewingSessionId: id,
+      returnToSessionsHub: false,
+      workbenchTab: id ? "goals" : state.workbenchTab,
+    })),
+  openSessionFromHub: (id) =>
+    set((state) => ({
+      viewingSessionId: id,
+      workspaceMode: "goals",
+      workbenchTab: "goals",
+      sessionsHubOpen: false,
+      returnToSessionsHub: state.sessionsHubOpen,
+    })),
   closeSessionViewer: () => set((state) => ({ viewingSessionId: null, sessionsHubOpen: state.returnToSessionsHub, returnToSessionsHub: false })),
   setSessionsHubOpen: (open) => set({ sessionsHubOpen: open }),
   setSessionsHubScope: (scope) => set({ sessionsHubScope: scope }),
@@ -188,6 +204,17 @@ export const useUIStore = create<UIState>((set, get) => ({
     set({ sessionsHubGroupBy: groupBy })
   },
   setNeedsAttentionCount: (count) => set({ needsAttentionCount: count }),
+  setWorkbenchTab: (tab) => {
+    if (tab === "control" || tab === "goals") {
+      localStorage.setItem("rdc_workbench_tab", tab)
+    }
+    set({ workbenchTab: tab })
+  },
+  openTerminalTab: (terminalId) =>
+    set({
+      workbenchTab: `term:${terminalId}`,
+      sessionsHubOpen: false,
+    }),
   setWorkspaceMode: (mode) => set({ workspaceMode: mode }),
   setOperatingMode: (mode) => {
     localStorage.setItem("rdc_operating_mode", mode)

@@ -8,9 +8,7 @@ import { useTerminalStore } from "@/stores/terminal-store"
 import { getClientId, getClientName } from "@/lib/client-id"
 import { CommandPalette } from "@/components/project-bar"
 import { ProjectBootstrap } from "@/features/sessions/project-bootstrap"
-import { EmbeddedTerminal } from "@/features/terminal/embedded-terminal"
 import { RightTabs } from "@/features/right-tabs/right-tabs"
-import { CommandBar } from "@/features/command-bar/command-bar"
 import { SystemSettingsModal } from "@/features/modals/system-settings"
 import { ProjectSettingsModal } from "@/features/modals/project-settings"
 import { GlobalTextInput } from "@/components/global-text-input"
@@ -18,8 +16,7 @@ import { FloatingAgentPanel } from "@/features/browser/floating-agent-panel"
 import { useChannelStore } from "@/stores/channel-store"
 import { ChannelSidebar } from "@/features/channels/channel-sidebar"
 import { ChannelSettings } from "@/features/channels/channel-settings"
-import { FloatingChannelPanel } from "@/features/channels/floating-channel-panel"
-import { SessionsNavButton, WorkstreamGoalsWorkspace } from "@/features/sessions/sessions-hub"
+import { WorkstreamWorkbench } from "@/features/workbench/workstream-workbench"
 import { useMountEffect } from "@/hooks/use-mount-effect"
 
 const LAYOUTS = [
@@ -32,7 +29,7 @@ export function DesktopLayout() {
   const loadProjects = useProjectStore((s) => s.loadProjects)
   const loadCollections = useProjectStore((s) => s.loadCollections)
   const currentProject = useProjectStore((s) => s.currentProject)
-  const selectProject = useProjectStore((s) => s.selectProject)
+  const projects = useProjectStore((s) => s.projects)
   const logout = useAuthStore((s) => s.logout)
   const connect = useStateStore((s) => s.connect)
   const disconnect = useStateStore((s) => s.disconnect)
@@ -46,9 +43,10 @@ export function DesktopLayout() {
   const layout = useUIStore((s) => s.layout)
   const setTab = useUIStore((s) => s.setTab)
   const setLayout = useUIStore((s) => s.setLayout)
-  const workspaceMode = useUIStore((s) => s.workspaceMode)
-  const setWorkspaceMode = useUIStore((s) => s.setWorkspaceMode)
+  const setWorkbenchTab = useUIStore((s) => s.setWorkbenchTab)
+  const openTerminalTab = useUIStore((s) => s.openTerminalTab)
   const spawnTerminal = useTerminalStore((s) => s.spawnTerminal)
+  const setActiveTerminalId = useTerminalStore((s) => s.setActiveTerminalId)
   const cycleActiveProject = useProjectStore((s) => s.cycleActiveProject)
   const systemSettingsOpen = useUIStore((s) => s.systemSettingsOpen)
   const setSystemSettingsOpen = useUIStore((s) => s.setSystemSettingsOpen)
@@ -57,16 +55,8 @@ export function DesktopLayout() {
   const workstreamSettingsOpen = useUIStore((s) => s.workstreamSettingsOpen)
   const setWorkstreamSettingsOpen = useUIStore((s) => s.setWorkstreamSettingsOpen)
   const activeChannelId = useChannelStore((s) => s.activeChannelId)
-  const channels = useChannelStore((s) => s.channels)
-  const activeChannel = channels.find((c) => c.id === activeChannelId)
-  const operatingMode = useUIStore((s) => s.operatingMode)
-  const setOperatingMode = useUIStore((s) => s.setOperatingMode)
   const [addProjectOpen, setAddProjectOpen] = useState(false)
-  const [rightPanelOverride, setRightPanelOverride] = useState<boolean | null>(null)
-  const showRightPanel =
-    rightPanelOverride !== null
-      ? rightPanelOverride
-      : !(workspaceMode === "goals" && operatingMode === "agents")
+  const [showRightPanel, setShowRightPanel] = useState(true)
 
   useMountEffect(() => {
     loadProjects()
@@ -86,30 +76,77 @@ export function DesktopLayout() {
         return
       }
 
-      // ⌘J — toggle Goals & Review vs Raw Terminal
-      if (meta && e.key === "j") {
+      // ⌘1 — Control tab
+      if (meta && e.key === "1") {
         e.preventDefault()
-        const current = useUIStore.getState().workspaceMode
-        setWorkspaceMode(current === "goals" ? "terminal" : "goals")
+        setWorkbenchTab("control")
         return
       }
 
-      // ⌘T — open raw shell terminal in current project
-      if (meta && e.key === "t") {
+      // ⌘2 — Goals tab
+      if (meta && e.key === "2") {
         e.preventDefault()
-        if (!currentProject) {
-          toast("Select a project first", "warning")
+        setWorkbenchTab("goals")
+        return
+      }
+
+      // ⌘/ — focus Project Control tab
+      if (meta && e.key === "/") {
+        e.preventDefault()
+        setWorkbenchTab("control")
+        return
+      }
+
+      // ⌘J — toggle between Control and last active terminal tab
+      if (meta && e.key === "j") {
+        e.preventDefault()
+        const currentTab = useUIStore.getState().workbenchTab
+        if (currentTab.startsWith("term:")) {
+          setWorkbenchTab("control")
         } else {
-          setWorkspaceMode("terminal")
-          void spawnTerminal(currentProject, "", useChannelStore.getState().activeChannelId || undefined)
+          const activeTid = useTerminalStore.getState().activeTerminalId
+          const allTerms = useStateStore.getState().terminals
+          const target =
+            (activeTid && allTerms.find((t) => t.id === activeTid)) ||
+            allTerms.find((t) => t.project === currentProject) ||
+            allTerms[0]
+          if (target) {
+            setActiveTerminalId(target.id)
+            openTerminalTab(target.id)
+          } else if (currentProject) {
+            void spawnTerminal(
+              currentProject,
+              "",
+              useChannelStore.getState().activeChannelId || undefined,
+            ).then((session) => {
+              if (session?.id) {
+                setActiveTerminalId(session.id)
+                openTerminalTab(session.id)
+              }
+            })
+          }
         }
         return
       }
 
-      // ⌘/ — toggle chat panel
-      if (meta && e.key === "/") {
+      // ⌘T — open a new live shell tab in the active project
+      if (meta && e.key === "t") {
         e.preventDefault()
-        useUIStore.getState().toggleChat()
+        const targetProject = currentProject || projects[0]?.name
+        if (!targetProject) {
+          toast("Select a project first", "warning")
+        } else {
+          void spawnTerminal(
+            targetProject,
+            "",
+            useChannelStore.getState().activeChannelId || undefined,
+          ).then((session) => {
+            if (session?.id) {
+              setActiveTerminalId(session.id)
+              openTerminalTab(session.id)
+            }
+          })
+        }
         return
       }
 
@@ -129,7 +166,18 @@ export function DesktopLayout() {
         setCommandPaletteOpen(false)
       }
     },
-    [currentProject, toggleCommandPalette, setCommandPaletteOpen, spawnTerminal, toast, cycleActiveProject, setWorkspaceMode]
+    [
+      currentProject,
+      projects,
+      toggleCommandPalette,
+      setCommandPaletteOpen,
+      spawnTerminal,
+      setActiveTerminalId,
+      openTerminalTab,
+      setWorkbenchTab,
+      toast,
+      cycleActiveProject,
+    ],
   )
 
   const keyHandlerRef = useRef(handleKeyDown)
@@ -143,7 +191,6 @@ export function DesktopLayout() {
 
   const terminals = useStateStore((s) => s.terminals)
   const attentionTerminals = terminals.filter((t) => t.waiting_for_input)
-  const setActiveTerminalId = useTerminalStore((s) => s.setActiveTerminalId)
 
   return (
     <div className="h-app flex flex-col bg-gray-900 text-gray-100 overflow-hidden">
@@ -174,44 +221,9 @@ export function DesktopLayout() {
           </span>
         </div>
         <div className="flex items-center gap-3">
-          <SessionsNavButton />
-          {activeChannel?.type !== "system" && (
-            <div className="flex rounded-md border border-gray-700 bg-gray-950 p-0.5 flex-shrink-0">
-              <button
-                type="button"
-                onClick={() => {
-                  setOperatingMode("sessions")
-                  setWorkspaceMode("goals")
-                }}
-                className={`rounded px-2 py-0.5 text-[11px] font-medium whitespace-nowrap transition-colors ${
-                  operatingMode === "sessions" && workspaceMode === "goals"
-                    ? "bg-blue-600 text-white shadow-sm"
-                    : "text-gray-400 hover:text-gray-200"
-                }`}
-                title="Goals: 1 bounded outcome per isolated worktree with auto-verify loop and proof artifact"
-              >
-                🎯 Goals
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setOperatingMode("agents")
-                  setWorkspaceMode("goals")
-                }}
-                className={`rounded px-2 py-0.5 text-[11px] font-medium whitespace-nowrap transition-colors ${
-                  operatingMode === "agents" && workspaceMode === "goals"
-                    ? "bg-blue-600 text-white shadow-sm"
-                    : "text-gray-400 hover:text-gray-200"
-                }`}
-                title="Agent Mode: Chat with persistent resident agents that create and complete task cards on the board"
-              >
-                🤖 Agents
-              </button>
-            </div>
-          )}
           <button
             type="button"
-            onClick={() => setRightPanelOverride(!showRightPanel)}
+            onClick={() => setShowRightPanel((v) => !v)}
             className={`rounded border px-2 py-1 text-[11px] font-medium transition-colors ${
               showRightPanel
                 ? "border-blue-500/40 bg-blue-500/10 text-blue-300"
@@ -257,7 +269,7 @@ export function DesktopLayout() {
 
       {/* Attention: terminals waiting for input */}
       {attentionTerminals.length > 0 && (
-        <div className="mx-4 mt-2 bg-orange-900/50 rounded-lg px-4 py-2 flex items-center gap-3 flex-shrink-0">
+        <div className="mx-4 mt-2 bg-orange-900/50 rounded-lg px-4 py-1.5 flex items-center gap-3 flex-shrink-0">
           <span className="text-xs font-semibold text-orange-300">
             Needs Input ({attentionTerminals.length})
           </span>
@@ -265,10 +277,10 @@ export function DesktopLayout() {
             {attentionTerminals.map((t) => (
               <button
                 key={t.id}
-                className="px-3 py-1 text-xs rounded bg-orange-700 hover:bg-orange-600 text-orange-100 whitespace-nowrap"
+                className="px-3 py-0.5 text-xs rounded bg-orange-700 hover:bg-orange-600 text-orange-100 whitespace-nowrap"
                 onClick={() => {
                   setActiveTerminalId(t.id)
-                  setWorkspaceMode("terminal")
+                  openTerminalTab(t.id)
                 }}
               >
                 {t.project || t.id.slice(0, 8)}
@@ -278,64 +290,28 @@ export function DesktopLayout() {
         </div>
       )}
 
-      {/* Main 3-Pane Workspace: Workstreams Sidebar + Goal-First Center Stage + Context Panel */}
-      <div className="flex-1 flex gap-0 min-h-0 pb-[52px]">
+      {/* Main 3-Pane Workspace: Workstreams Sidebar + Unified Tabbed Workbench + Right Tools */}
+      <div className="flex-1 flex gap-0 min-h-0">
         <ChannelSidebar onAddProject={() => setAddProjectOpen(true)} />
 
-        <div className="flex-1 flex flex-col min-h-0 min-w-0 px-2 py-2">
-          {workspaceMode === "goals" ? (
-            <WorkstreamGoalsWorkspace />
-          ) : (
-            <div className="flex-1 flex flex-col min-h-0">
-              <div className="mb-1.5 flex items-center justify-between rounded-md border border-gray-800 bg-gray-900 px-3 py-1.5 text-xs">
-                <div className="flex items-center gap-2">
-                  <span className="text-gray-400 font-mono text-[11px]">
-                    Live Terminal {currentProject ? `· ${currentProject}` : ""}
-                  </span>
-                </div>
-                <div className="flex rounded-md border border-gray-700 bg-gray-800 p-0.5">
-                  <button
-                    type="button"
-                    onClick={() => setWorkspaceMode("goals")}
-                    className="rounded px-2.5 py-1 text-xs font-medium text-gray-400 hover:text-gray-200"
-                  >
-                    📋 Board (⌘J)
-                  </button>
-                  <button
-                    type="button"
-                    disabled
-                    className="rounded bg-blue-600 px-2.5 py-1 text-xs font-medium text-white"
-                  >
-                    💻 Terminal
-                  </button>
-                </div>
-              </div>
-              <EmbeddedTerminal />
-            </div>
-          )}
+        <div className="flex-1 flex flex-col min-h-0 min-w-0">
+          <WorkstreamWorkbench
+            onOpenBrowser={() => {
+              setShowRightPanel(true)
+              setTab("browser" as TabId)
+            }}
+            onEditProject={() => setProjectSettingsOpen(true)}
+            onSystemSettings={() => setSystemSettingsOpen(true)}
+          />
         </div>
 
         {showRightPanel && (
-          <div className="w-[340px] min-h-0 min-w-0 overflow-hidden px-2 py-2 flex-shrink-0">
+          <div className="w-[340px] min-h-0 min-w-0 overflow-hidden px-2 py-2 flex-shrink-0 border-l border-gray-800/80">
             <RightTabs />
           </div>
         )}
       </div>
 
-      {/* Chief-of-Staff Chat & Command Bar (hidden when full-screen settings modal is open) */}
-      {!systemSettingsOpen && !projectSettingsOpen && (
-        <FloatingChannelPanel
-          onOpenTerminal={(project) => {
-            if (project) selectProject(project)
-            setWorkspaceMode("terminal")
-          }}
-          onCreateTask={() => setWorkspaceMode("goals")}
-          onOpenActivity={() => setTab("activity" as TabId)}
-          onEditProject={() => setSystemSettingsOpen(true)}
-          onSystemSettings={() => setSystemSettingsOpen(true)}
-        />
-      )}
-      <CommandBar />
       <FloatingAgentPanel channel="desktop" />
       <CommandPalette />
       {systemSettingsOpen && (

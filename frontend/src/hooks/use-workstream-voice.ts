@@ -18,7 +18,7 @@ import { useChannelStore } from "@/stores/channel-store"
 export function useWorkstreamVoice(opts: {
   channel: "desktop" | "mobile"
   terminalSendRef: React.MutableRefObject<((data: string) => void) | null>
-  onOpenTerminal?: (project: string) => void
+  onOpenTerminal?: (project: string, terminalId?: string) => void
   onCreateTask?: () => void
   onOpenBrowser?: () => void
   onOpenActivity?: () => void

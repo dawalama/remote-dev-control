@@ -5,6 +5,7 @@ import { useProjectStore } from "@/stores/project-store"
 import { useUIStore } from "@/stores/ui-store"
 import { useStateStore } from "@/stores/state-store"
 import { useChannelStore } from "@/stores/channel-store"
+import { useTerminalStore } from "@/stores/terminal-store"
 import { briefWorkstreamFilter, orchestratorWorkstreamId, useChatScopeStore } from "@/stores/chat-scope-store"
 import type { TabId } from "@/types"
 
@@ -21,6 +22,7 @@ interface OrchestratorAction {
   process_name?: string
   title?: string
   session_id?: string
+  terminal_id?: string
   [key: string]: unknown
 }
 
@@ -47,7 +49,7 @@ interface CommandContext {
   toggleSidebar: () => void
   toggleChat: () => void
   toast: (msg: string, level: "info" | "success" | "warning" | "error") => void
-  onOpenTerminal?: (project: string) => void
+  onOpenTerminal?: (project: string, terminalId?: string) => void
   onCreateTask?: () => void
   onOpenBrowser?: () => void
   onOpenActivity?: () => void
@@ -425,7 +427,7 @@ export function useOrchestrator(opts: {
   channel: "desktop" | "mobile"
   /** Wait for the real reply. Voice uses this so it does not speak the async placeholder. */
   sync?: boolean
-  onOpenTerminal?: (project: string) => void
+  onOpenTerminal?: (project: string, terminalId?: string) => void
   onOpenPreview?: (sessionId: string) => void
   onCreateTask?: () => void
   onOpenBrowser?: () => void
@@ -464,8 +466,15 @@ export function useOrchestrator(opts: {
 
       case "open_terminal": {
         if (action.project) selectProject(action.project)
-        const proj = action.project || currentProject
-        if (proj) opts.onOpenTerminal?.(proj)
+        const proj = action.project || currentProject || ""
+        const tid = typeof action.terminal_id === "string" && action.terminal_id ? action.terminal_id : undefined
+        if (tid) {
+          useTerminalStore.getState().setActiveTerminalId(tid)
+          useUIStore.getState().openTerminalTab(tid)
+        }
+        if (opts.onOpenTerminal) {
+          if (proj || tid) opts.onOpenTerminal(proj, tid)
+        }
         break
       }
 
@@ -524,15 +533,23 @@ export function useOrchestrator(opts: {
 
       case "focus_terminal": {
         if (action.project) selectProject(action.project)
-        const proj = action.project || currentProject
-        if (proj) opts.onOpenTerminal?.(proj)
+        const proj = action.project || currentProject || ""
+        const tid = typeof action.terminal_id === "string" && action.terminal_id ? action.terminal_id : undefined
+        if (tid) {
+          useTerminalStore.getState().setActiveTerminalId(tid)
+          useUIStore.getState().openTerminalTab(tid)
+        }
+        if (opts.onOpenTerminal && (proj || tid)) {
+          opts.onOpenTerminal(proj, tid)
+        }
         break
       }
 
       case "send_to_terminal":
-        // Voice/command requested text be sent to terminal
-        if (action.text && typeof action.text === "string" && currentProject) {
-          opts.onOpenTerminal?.(currentProject)
+        // Server-side PTY write already succeeded; only open/focus if client-side fallback
+        if (action.type !== "server" && action.text && typeof action.text === "string" && currentProject) {
+          const tid = typeof action.terminal_id === "string" && action.terminal_id ? action.terminal_id : undefined
+          opts.onOpenTerminal?.(currentProject, tid)
         }
         break
 

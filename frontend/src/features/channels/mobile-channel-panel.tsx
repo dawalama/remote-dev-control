@@ -27,10 +27,11 @@ export function MobileChannelPanel({
   startFullscreen = false,
   inline = false,
   hideHeader = false,
+  channelType = "mobile",
   voiceButton,
   onClose,
 }: {
-  onOpenTerminal?: (project: string) => void
+  onOpenTerminal?: (project: string, terminalId?: string) => void
   onCreateTask?: () => void
   onOpenBrowser?: () => void
   onOpenActivity?: () => void
@@ -41,6 +42,7 @@ export function MobileChannelPanel({
   startFullscreen?: boolean
   inline?: boolean
   hideHeader?: boolean
+  channelType?: "desktop" | "mobile"
   voiceButton?: React.ReactNode
   onClose?: () => void
 }) {
@@ -58,7 +60,7 @@ export function MobileChannelPanel({
   const projectName = channel?.project_names?.[0] || channel?.name.replace(/^#/, "").split("/")[0] || ""
 
   const orchestrator = useOrchestrator({
-    channel: "mobile",
+    channel: channelType,
     onOpenTerminal,
     onCreateTask,
     onOpenBrowser,

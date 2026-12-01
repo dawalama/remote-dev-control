@@ -1,5 +1,5 @@
 import { useState, useRef } from "react"
-import { Bot, ChevronDown, Menu, MessageSquare, Mic, Server, Target } from "lucide-react"
+import { Bot, ChevronDown, Compass, Menu, Mic, Plus, Server, Target, TerminalSquare } from "lucide-react"
 import { useStateStore } from "@/stores/state-store"
 import { useProjectStore } from "@/stores/project-store"
 import { useUIStore } from "@/stores/ui-store"
@@ -28,7 +28,13 @@ import { useChannelStore } from "@/stores/channel-store"
 import { MobileChannelPanel } from "@/features/channels/mobile-channel-panel"
 import { isActivityLogMessage } from "@/features/channels/message-filter"
 import { WorkspaceSelectorSheet } from "@/features/channels/mobile-workspace-selector"
-import { WorkstreamGoalsWorkspace } from "@/features/sessions/sessions-hub"
+import { SessionsCard } from "@/features/sessions/sessions-card"
+import { SessionViewer } from "@/features/sessions/session-viewer"
+import {
+  buildTerminalTabLabels,
+  describeTerminalTab,
+  filterWorkstreamTerminals,
+} from "@/features/workbench/workstream-workbench"
 import { Sheet } from "@/features/mobile/sheet"
 import { POST } from "@/lib/api"
 import { useTerminalPresetsStore } from "@/stores/terminal-presets-store"
@@ -51,21 +57,22 @@ export function MobileLayout() {
   const serverVersion = useStateStore((s) => s.serverVersion)
   const versionMismatch = Boolean(serverVersion && serverVersion !== __APP_VERSION__)
   const terminals = useStateStore((s) => s.terminals)
+  const terminalChannels = useStateStore((s) => s.terminalChannels)
   const processes = useStateStore((s) => s.actions)
   const toast = useUIStore((s) => s.toast)
   const needsAttentionCount = useUIStore((s) => s.needsAttentionCount)
-  const operatingMode = useUIStore((s) => s.operatingMode)
-  const setOperatingMode = useUIStore((s) => s.setOperatingMode)
+  const viewingSessionId = useUIStore((s) => s.viewingSessionId)
+  const closeSessionViewer = useUIStore((s) => s.closeSessionViewer)
   const workstreamSettingsOpen = useUIStore((s) => s.workstreamSettingsOpen)
   const setWorkstreamSettingsOpen = useUIStore((s) => s.setWorkstreamSettingsOpen)
 
-  // Navigation tab state — Goal-first default matching Desktop, persisted per device
+  // Navigation tab state — Control-first default matching Desktop, persisted per device
   const [activeTab, setActiveTabState] = useState<MobileNavTab>(() => {
     const saved = typeof window !== "undefined" ? localStorage.getItem("rdc_mobile_tab") : null
     if (saved === "goals" || saved === "chat" || saved === "services") {
       return saved
     }
-    return "goals"
+    return "chat"
   })
   const setActiveTab = (tab: MobileNavTab) => {
     localStorage.setItem("rdc_mobile_tab", tab)
@@ -111,12 +118,16 @@ export function MobileLayout() {
   const { voice, indicatorRef, cleanup: voiceCleanup } = useWorkstreamVoice({
     channel: "mobile",
     terminalSendRef,
-    onOpenTerminal: async (project) => {
+    onOpenTerminal: async (project, terminalId) => {
+      if (terminalId) {
+        setTerminalOverlayId(terminalId)
+        return
+      }
       const proj = project || currentProject
       if (!proj) { toast("Select a project first", "warning"); return }
       try {
         const activeChId = useChannelStore.getState().activeChannelId
-        let url = `/terminals?project=${encodeURIComponent(proj)}`
+        let url = `/terminals?project=${encodeURIComponent(proj)}&command=`
         if (activeChId) url += `&channel_id=${encodeURIComponent(activeChId)}`
         const session = await POST<{ id: string }>(url)
         if (session?.id) setTerminalOverlayId(session.id)
@@ -171,14 +182,23 @@ export function MobileLayout() {
     : currentChannel
       ? currentChannel.name.replace(/^#/, "")
       : (!currentProject ? "HomeBase" : currentProject)
+  const workstreamTerminals = filterWorkstreamTerminals(
+    terminals,
+    currentChannel,
+    activeChannelId,
+    terminalChannels,
+    currentProject,
+  )
+  const mobileTabLabels = buildTerminalTabLabels(workstreamTerminals)
 
   const handleSpawnTerminal = async (command?: string) => {
-    if (!currentProject) {
+    const targetProject = currentProject || currentChannel?.project_names?.[0]
+    if (!targetProject) {
       toast("Select a project first", "warning")
       return
     }
     try {
-      let url = `/terminals?project=${encodeURIComponent(currentProject)}`
+      let url = `/terminals?project=${encodeURIComponent(targetProject)}`
       if (command !== undefined) {
         url += `&command=${encodeURIComponent(command)}`
       }
@@ -238,41 +258,8 @@ export function MobileLayout() {
           <ChevronDown className="w-3.5 h-3.5 text-gray-500 flex-shrink-0" />
         </button>
 
-        {/* Right: Mode Toggle (Goals | Agents) + Voice + Menu */}
+        {/* Right: Preview + Voice + Menu */}
         <div className="flex items-center gap-1 flex-shrink-0">
-          {activeTab === "goals" && !isHomebase && (
-            <div className="flex items-center rounded-md border border-gray-700/80 bg-gray-950 p-0.5 mr-0.5">
-              <button
-                type="button"
-                onClick={() => setOperatingMode("sessions")}
-                className={`flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium transition-colors ${
-                  operatingMode === "sessions"
-                    ? "bg-blue-600 text-white"
-                    : "text-gray-400 hover:text-gray-200"
-                }`}
-                title="Goals mode"
-                aria-label="Goals mode"
-              >
-                <Target className="w-3 h-3" />
-                <span>Goals</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setOperatingMode("agents")}
-                className={`flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium transition-colors ${
-                  operatingMode === "agents"
-                    ? "bg-blue-600 text-white"
-                    : "text-gray-400 hover:text-gray-200"
-                }`}
-                title="Agent mode"
-                aria-label="Agent mode"
-              >
-                <Bot className="w-3 h-3" />
-                <span>Agents</span>
-              </button>
-            </div>
-          )}
-
           {browserActiveSession && !browserFullscreen && (
             <button
               className="flex items-center gap-1 px-2 py-0.5 rounded-full bg-purple-600 text-white text-[11px] font-medium shadow-sm animate-pulse min-h-[26px]"
@@ -321,20 +308,67 @@ export function MobileLayout() {
         </div>
       )}
 
+      {/* ── Live Tabs Pill Strip (Shell / Claude / Codex / agy tabs + quick launch) ── */}
+      {(workstreamTerminals.length > 0 || !isHomebase) && (
+        <div className="flex items-center gap-1.5 px-3 py-1 border-b border-gray-800/70 bg-gray-950/60 overflow-x-auto no-scrollbar flex-shrink-0">
+          {workstreamTerminals.map((term) => {
+            const meta = mobileTabLabels.get(term.id) ?? describeTerminalTab(term)
+            const dotClass = term.waiting_for_input
+              ? "bg-amber-400 animate-pulse"
+              : term.status === "running"
+                ? "bg-emerald-400"
+                : "bg-gray-500"
+            return (
+              <button
+                key={term.id}
+                type="button"
+                onClick={() => setTerminalOverlayId(term.id)}
+                className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium border whitespace-nowrap flex-shrink-0 transition-colors ${
+                  term.waiting_for_input
+                    ? "border-amber-500/50 bg-amber-500/15 text-amber-200"
+                    : "border-gray-700/80 bg-gray-800/80 text-gray-200 hover:bg-gray-700"
+                }`}
+              >
+                <span className={`w-1.5 h-1.5 rounded-full flex-shrink-0 ${dotClass}`} />
+                {meta.isAgent ? (
+                  <Bot className="w-3 h-3 text-purple-400 flex-shrink-0" />
+                ) : (
+                  <TerminalSquare className="w-3 h-3 text-gray-400 flex-shrink-0" />
+                )}
+                <span>{meta.label}</span>
+              </button>
+            )
+          })}
+          <button
+            type="button"
+            onClick={() => setTerminalsSheetOpen(true)}
+            className="flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-medium border border-dashed border-gray-700 text-gray-400 hover:text-gray-100 hover:border-gray-500 whitespace-nowrap flex-shrink-0 transition-colors"
+            title="Open new Shell, Claude, Codex, or agy tab"
+          >
+            <Plus className="w-3 h-3" />
+            <span>Tab</span>
+          </button>
+        </div>
+      )}
+
       {/* ── Active Tab Viewport (100% Flex Height, Ergonomic) ── */}
       <main className="flex-1 flex flex-col min-h-0 overflow-hidden bg-gray-900">
-        {/* Tab 1: 💬 Workstream Chat (Inline, Decluttered — bottom nav already handles navigation) */}
+        {/* Tab 1: 🧭 Project Control (Inline, Persistent) */}
         {activeTab === "chat" && (
           <MobileChannelPanel
             inline
             hideHeader
             hideActions
-            onOpenTerminal={async (project) => {
+            onOpenTerminal={async (project, terminalId) => {
+              if (terminalId) {
+                setTerminalOverlayId(terminalId)
+                return
+              }
               const proj = project || currentProject
               if (!proj) { toast("Select a project first", "warning"); return }
               try {
                 const activeChId = useChannelStore.getState().activeChannelId
-                let url = `/terminals?project=${encodeURIComponent(proj)}`
+                let url = `/terminals?project=${encodeURIComponent(proj)}&command=`
                 if (activeChId) url += `&channel_id=${encodeURIComponent(activeChId)}`
                 const session = await POST<{ id: string }>(url)
                 if (session?.id) setTerminalOverlayId(session.id)
@@ -416,7 +450,7 @@ export function MobileLayout() {
           </div>
         )}
 
-        {/* Tab 3: 🎯 Goals & Agents */}
+        {/* Tab 3: 🎯 Bounded Goals & Reviews */}
         {activeTab === "goals" && (
           <div className="flex-1 flex flex-col min-h-0 bg-gray-900">
             {attentionTerminals.length > 0 && (
@@ -427,7 +461,17 @@ export function MobileLayout() {
                 />
               </div>
             )}
-            <WorkstreamGoalsWorkspace onOpenTerminal={(id) => setTerminalOverlayId(id)} />
+            {viewingSessionId ? (
+              <SessionViewer
+                key={viewingSessionId}
+                sessionId={viewingSessionId}
+                onClose={closeSessionViewer}
+              />
+            ) : (
+              <div className="flex-1 overflow-y-auto min-h-0">
+                <SessionsCard onOpenTerminal={(id) => setTerminalOverlayId(id)} />
+              </div>
+            )}
           </div>
         )}
       </main>
@@ -439,11 +483,39 @@ export function MobileLayout() {
         className="flex-shrink-0 border-t border-gray-800/90 bg-gray-950/95 backdrop-blur px-1 pt-0.5 z-40 safe-area-bottom"
       >
         <div className="grid grid-cols-3">
+          {/* Control Tab (Persistent Project Control) */}
+          <button
+            role="tab"
+            aria-selected={activeTab === "chat"}
+            aria-label="Project Control"
+            onClick={() => setActiveTab("chat")}
+            className={`relative flex flex-col items-center justify-center gap-0.5 py-1 min-h-[44px] transition-colors ${
+              activeTab === "chat"
+                ? "text-blue-400 font-semibold"
+                : "text-gray-400 hover:text-gray-200 font-medium"
+            }`}
+          >
+            {activeTab === "chat" && (
+              <span className="absolute top-0 left-1/2 -translate-x-1/2 h-0.5 w-8 rounded-full bg-blue-500" />
+            )}
+            <span className="relative flex items-center justify-center">
+              <Compass className="w-[18px] h-[18px]" strokeWidth={activeTab === "chat" ? 2.25 : 1.75} />
+              {isOrchestratorBusy && activeTab !== "chat" ? (
+                <span className="absolute -top-1 -right-1.5 w-2 h-2 bg-blue-400 rounded-full animate-ping" />
+              ) : chatMessageCount > 0 && activeTab !== "chat" ? (
+                <span className="absolute -top-1.5 -right-2.5 min-w-[15px] px-1 py-px bg-blue-600 text-white text-[9px] leading-tight font-bold rounded-full text-center">
+                  {chatMessageCount}
+                </span>
+              ) : null}
+            </span>
+            <span className="text-[10px] leading-none tracking-tight">Control</span>
+          </button>
+
           {/* Goals Tab */}
           <button
             role="tab"
             aria-selected={activeTab === "goals"}
-            aria-label="Goals and Agents"
+            aria-label="Goals"
             onClick={() => setActiveTab("goals")}
             className={`relative flex flex-col items-center justify-center gap-0.5 py-1 min-h-[44px] transition-colors ${
               activeTab === "goals"
@@ -463,34 +535,6 @@ export function MobileLayout() {
               )}
             </span>
             <span className="text-[10px] leading-none tracking-tight">Goals</span>
-          </button>
-
-          {/* Chat Tab */}
-          <button
-            role="tab"
-            aria-selected={activeTab === "chat"}
-            aria-label="Agent Chat"
-            onClick={() => setActiveTab("chat")}
-            className={`relative flex flex-col items-center justify-center gap-0.5 py-1 min-h-[44px] transition-colors ${
-              activeTab === "chat"
-                ? "text-blue-400 font-semibold"
-                : "text-gray-400 hover:text-gray-200 font-medium"
-            }`}
-          >
-            {activeTab === "chat" && (
-              <span className="absolute top-0 left-1/2 -translate-x-1/2 h-0.5 w-8 rounded-full bg-blue-500" />
-            )}
-            <span className="relative flex items-center justify-center">
-              <MessageSquare className="w-[18px] h-[18px]" strokeWidth={activeTab === "chat" ? 2.25 : 1.75} />
-              {isOrchestratorBusy && activeTab !== "chat" ? (
-                <span className="absolute -top-1 -right-1.5 w-2 h-2 bg-blue-400 rounded-full animate-ping" />
-              ) : chatMessageCount > 0 && activeTab !== "chat" ? (
-                <span className="absolute -top-1.5 -right-2.5 min-w-[15px] px-1 py-px bg-blue-600 text-white text-[9px] leading-tight font-bold rounded-full text-center">
-                  {chatMessageCount}
-                </span>
-              ) : null}
-            </span>
-            <span className="text-[10px] leading-none tracking-tight">Chat</span>
           </button>
 
           {/* Services Tab */}
@@ -581,7 +625,7 @@ export function MobileLayout() {
       )}
 
       {terminalsSheetOpen && (
-        <Sheet title="Raw Terminals" onClose={() => setTerminalsSheetOpen(false)}>
+        <Sheet title="Live Tabs" onClose={() => setTerminalsSheetOpen(false)}>
           <div className="space-y-3">
             {attentionTerminals.length > 0 && (
               <AttentionCard
@@ -604,32 +648,48 @@ export function MobileLayout() {
               }}
             />
 
-            {presets.length > 0 && (
-              <div className="space-y-1.5">
-                <div className="text-xs font-semibold text-gray-400 uppercase tracking-wider px-1">
-                  Quick Launch
+            <div className="space-y-1.5">
+              <div className="text-xs font-semibold text-gray-400 uppercase tracking-wider px-1">
+                Launch Interactive Tab
+              </div>
+              <button
+                className="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-lg bg-gray-800 hover:bg-gray-750 text-left border border-gray-700/60 min-h-[44px] transition-colors"
+                onClick={() => {
+                  setTerminalsSheetOpen(false)
+                  void handleSpawnTerminal("")
+                }}
+              >
+                <span className="w-8 h-8 rounded-lg bg-gray-700 flex items-center justify-center text-gray-200">
+                  <TerminalSquare className="w-4 h-4" />
+                </span>
+                <div className="flex-1 min-w-0">
+                  <div className="text-sm font-semibold text-gray-200">New Shell</div>
+                  <div className="text-xs text-gray-400 truncate">Plain login shell</div>
                 </div>
-                {presets.map((preset) => (
+                <span className="text-xs text-gray-500 font-mono">$SHELL</span>
+              </button>
+              {presets
+                .filter((p) => p.command && p.command.trim() !== "")
+                .map((preset) => (
                   <button
                     key={preset.id}
                     className="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-lg bg-gray-800 hover:bg-gray-750 text-left border border-gray-700/60 min-h-[44px] transition-colors"
                     onClick={() => {
                       setTerminalsSheetOpen(false)
-                      handleSpawnTerminal(preset.command)
+                      void handleSpawnTerminal(preset.command)
                     }}
                   >
-                    <span className="w-8 h-8 rounded-lg bg-gray-700 flex items-center justify-center text-xs font-mono font-bold text-gray-200">
-                      {preset.icon || "💻"}
+                    <span className="w-8 h-8 rounded-lg bg-gray-700 flex items-center justify-center text-purple-300">
+                      <Bot className="w-4 h-4" />
                     </span>
                     <div className="flex-1 min-w-0">
                       <div className="text-sm font-semibold text-gray-200">{preset.label}</div>
                       <div className="text-xs text-gray-400 truncate">{preset.description}</div>
                     </div>
-                    <span className="text-xs text-gray-500 font-mono">{preset.command || "$SHELL"}</span>
+                    <span className="text-xs text-gray-500 font-mono">{preset.command}</span>
                   </button>
                 ))}
-              </div>
-            )}
+            </div>
           </div>
         </Sheet>
       )}

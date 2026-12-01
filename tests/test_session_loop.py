@@ -802,12 +802,17 @@ def test_advisory_and_no_check_goals_default_to_single_pass(loop_env):
 def test_port_set_and_project_actions_stay_in_sync(loop_env):
     """Saving a port via /ports/set or /projects/{name}/actions updates the live action & command."""
     from fastapi.testclient import TestClient
+    from remote_dev_ctrl.server import app as app_mod
     from remote_dev_ctrl.server.app import app
     from remote_dev_ctrl.server.auth import Role, get_auth_manager
+    from remote_dev_ctrl.server.db.repositories import EventRepository, ProjectRepository
     from remote_dev_ctrl.server.processes import get_process_manager
 
+    app_mod.project_repo = ProjectRepository()
+    app_mod.event_repo = EventRepository()
     proj = loop_env["proj"]
     pm = get_process_manager()
+    app_mod.process_manager = pm
     token, _ = get_auth_manager().create_token("port-sync-test", Role.ADMIN)
     headers = {"Authorization": f"Bearer {token}"}
     client = TestClient(app)
@@ -902,3 +907,83 @@ def test_scaffold_escapes_multiline_description_and_generates_valid_configs(tmp_
     vite_cfg = (py_dir / "frontend" / "vite.config.js").read_text(encoding="utf-8")
     assert "process.env.PORT" in vite_cfg
     assert "process.env.VITE_API_TARGET" in vite_cfg
+
+
+def test_project_control_terminal_tools_open_read_and_send():
+    """Project Control can spawn a live tab, read ANSI-stripped output, and send input to its PTY."""
+    from types import SimpleNamespace
+    from remote_dev_ctrl.server.intent import (
+        ActionExecutor,
+        ORCHESTRATOR_TOOLS,
+        OrchestratorContext,
+        TOOLS_WITH_OUTPUT,
+    )
+    from remote_dev_ctrl.server.terminal import TerminalStatus
+
+    tool_names = {t["function"]["name"] for t in ORCHESTRATOR_TOOLS}
+    assert {"open_terminal", "send_to_terminal", "read_terminal_output"} <= tool_names
+    assert {"open_terminal", "send_to_terminal", "read_terminal_output"} <= TOOLS_WITH_OUTPUT
+
+    fake_session = SimpleNamespace(
+        id="term-demo-1",
+        project="demo",
+        command="claude",
+        status=TerminalStatus.RUNNING,
+        _output_buffer=bytearray(b"\x1b[32mhello\x1b[0m\r\nWaiting for input > "),
+    )
+    written: list[tuple[str, bytes]] = []
+    linked: list[tuple[str, str]] = []
+
+    class FakeTM:
+        def create(self, project, command=None, **_kwargs):
+            fake_session.command = command or "/bin/zsh"
+            return fake_session
+
+        def list(self):
+            return [fake_session]
+
+        def get(self, tid):
+            return fake_session if tid == fake_session.id else None
+
+        def is_waiting_for_input(self, _tid):
+            return True
+
+        def write(self, tid, data: bytes):
+            written.append((tid, data))
+            return True
+
+    class FakeCM:
+        def link_terminal(self, tid, ch_id):
+            linked.append((tid, ch_id))
+
+    class FakeSM:
+        async def _broadcast_state(self):
+            pass
+
+    ctx = OrchestratorContext(
+        project="demo",
+        projects=["demo"],
+        active_workstream_id="ch-demo",
+    )
+    executor = ActionExecutor()
+
+    with (
+        patch("remote_dev_ctrl.server.terminal.get_terminal_manager", return_value=FakeTM()),
+        patch("remote_dev_ctrl.server.channel_manager.get_channel_manager", return_value=FakeCM()),
+        patch("remote_dev_ctrl.server.state_machine.get_state_machine", return_value=FakeSM()),
+    ):
+        opened = asyncio.run(executor.execute("open_terminal", {"project": "demo", "command": "claude"}, ctx))
+        assert opened["success"] is True
+        assert opened["terminal_id"] == "term-demo-1"
+        assert opened["command"] == "claude"
+        assert linked == [("term-demo-1", "ch-demo")]
+
+        read_res = asyncio.run(executor.execute("read_terminal_output", {"terminal_id": "term-demo-1"}, ctx))
+        assert read_res["success"] is True
+        assert read_res["waiting_for_input"] is True
+        assert "hello" in read_res["output"]
+        assert "\x1b[" not in read_res["output"]
+
+        sent = asyncio.run(executor.execute("send_to_terminal", {"text": "pytest -q"}, ctx))
+        assert sent["success"] is True
+        assert written == [("term-demo-1", b"pytest -q\r")]

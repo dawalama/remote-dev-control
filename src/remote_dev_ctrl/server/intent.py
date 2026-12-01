@@ -145,13 +145,24 @@ ORCHESTRATOR_TOOLS = [
         "type": "function",
         "function": {
             "name": "open_terminal",
-            "description": "Open a terminal for a project. IMPORTANT: 'project' is a project name (e.g. 'web-app'), NOT a workstream/channel name. Workstreams are where you chat; projects are where code lives. If the active workstream is a project channel, use the project name without the '#' prefix.",
+            "description": (
+                "Spawn and open a new live terminal tab for a project (shell, Claude, Codex, agy, etc.). "
+                "Use when the user asks to open a shell/terminal tab, start Claude/Codex/agy interactively, "
+                "or spin up a tab for interactive work. IMPORTANT: 'project' is a project name (e.g. 'web-app'), "
+                "NOT a workstream/channel name; omit it to default to the active project."
+            ),
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "project": {"type": "string", "description": "Project name. Must match an existing project (not a channel/workstream name)."}
+                    "project": {
+                        "type": "string",
+                        "description": "Project name (defaults to active project if omitted).",
+                    },
+                    "command": {
+                        "type": "string",
+                        "description": "Optional command to launch in the tab (e.g. 'claude', 'codex', 'agy', or '' for a plain login shell).",
+                    },
                 },
-                "required": ["project"],
             },
         },
     },
@@ -159,11 +170,14 @@ ORCHESTRATOR_TOOLS = [
         "type": "function",
         "function": {
             "name": "send_to_terminal",
-            "description": "Send text/command to the active terminal",
+            "description": "Send text or a command directly to a live terminal tab's PTY (e.g. a running shell, Claude, or Codex tab).",
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "text": {"type": "string", "description": "Text to send"}
+                    "text": {"type": "string", "description": "Text or command to send"},
+                    "terminal_id": {"type": "string", "description": "Specific terminal tab ID (optional; defaults to latest running tab for project)"},
+                    "project": {"type": "string", "description": "Project name to resolve a running tab if terminal_id is omitted"},
+                    "press_enter": {"type": "boolean", "description": "Append newline/Enter after text (default true)"},
                 },
                 "required": ["text"],
             },
@@ -173,12 +187,27 @@ ORCHESTRATOR_TOOLS = [
         "type": "function",
         "function": {
             "name": "focus_terminal",
-            "description": "Focus/activate an existing terminal. Use when the user wants to switch to or view a specific terminal.",
+            "description": "Switch the user's workbench view to an existing live terminal tab.",
             "parameters": {
                 "type": "object",
                 "properties": {
                     "project": {"type": "string", "description": "Project name to find terminal for"},
                     "terminal_id": {"type": "string", "description": "Specific terminal ID (optional)"},
+                },
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "read_terminal_output",
+            "description": "Read recent output from an open live terminal tab (ANSI-stripped) to check status, errors, or what a shell/Claude/Codex tab is doing.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "terminal_id": {"type": "string", "description": "Specific terminal tab ID (optional; defaults to latest running tab for project)"},
+                    "project": {"type": "string", "description": "Project name to resolve a running tab if terminal_id is omitted"},
+                    "lines": {"type": "integer", "description": "Number of recent lines to return (default 60, max 200)"},
                 },
             },
         },
@@ -930,7 +959,8 @@ ORCHESTRATOR_TOOLS = [
 
 # Trimmed tool set for local models — fewer tools = less context = faster responses
 _LOCAL_TOOL_NAMES = {
-    "navigate", "select_project", "show_tab", "open_terminal",
+    "navigate", "select_project", "show_tab", "open_terminal", "focus_terminal",
+    "send_to_terminal", "read_terminal_output",
     "start_action", "stop_action", "execute_action", "create_task", "create_project",
     "spawn_agent", "brief_homebase", "present_options", "present_ui", "select_collection",
     "set_layout", "set_theme", "restart_server", "restart_action",
@@ -945,6 +975,7 @@ ORCHESTRATOR_TOOLS_LOCAL = [t for t in ORCHESTRATOR_TOOLS if t["function"]["name
 # Tools whose results should be fed back to the LLM (triggers follow-up call)
 TOOLS_WITH_OUTPUT = {
     "run_command", "read_file", "fetch_url",
+    "open_terminal", "send_to_terminal", "read_terminal_output",
     "list_workstreams", "browser_snapshot", "browser_text",
     "browser_tabs", "browser_find", "server_status", "brief_homebase",
     "spawn_agent", "list_sessions", "session_status", "instruct_session", "cancel_session",
@@ -986,6 +1017,7 @@ _TOOL_SCOPES: dict[str, str] = {
     "toggle_sidebar": "client_nav",
     "toggle_chat": "client_nav",
     "switch_workstream": "client_nav",
+    "focus_terminal": "client_nav",
     # Control-plane — response routed to #system, origin client gets a toast.
     "create_project": "control",
     "add_project": "control",
@@ -1796,9 +1828,13 @@ def build_system_prompt(
         "Use instruct_session for a follow-up after the session has finished. A running or waiting session keeps control.",
         "Use cancel_session when the person asks to stop a session.",
         "",
-        "DO NOT use UI navigation tools (show_tab, open_terminal, navigate, focus_terminal) unless the user is "
-        "on a phone call or explicitly asks to navigate. The user has buttons for those — they want you to "
-        "DO the work or ANALYZE something, not click buttons for them.",
+        "PROJECT CONTROL & LIVE TABS:",
+        "- You are the persistent Project Control desk for this workstream. You can:",
+        "  * Spawn interactive live tabs (`open_terminal` with optional `command` like 'claude', 'codex', 'agy', or '' for a plain shell).",
+        "  * Inspect what an open tab is doing (`read_terminal_output`) or send commands/input into it (`send_to_terminal`).",
+        "  * Launch bounded supervised goals (`spawn_agent`) when the user wants autonomous work in the background.",
+        "  * Start/stop project services (`start_action`, `stop_action`, `restart_action`).",
+        "- DO NOT call UI-only navigation tools (`show_tab`, `navigate`, `focus_terminal`) unless the user explicitly asks to switch views or is on a phone call.",
         "",
         "When the user asks for HomeBase status, what's running, what needs them, or a brief — "
         "call brief_homebase (deterministic). Do NOT invent session status via run_command. "
@@ -2168,6 +2204,13 @@ class IntentEngine:
                 return "Building brief…"
             if name == "spawn_agent":
                 return "Starting goal…"
+            if name == "open_terminal":
+                cmd = str(params.get("command") or "").strip()
+                return f"Opening {cmd} tab…" if cmd else "Opening terminal tab…"
+            if name == "read_terminal_output":
+                return "Reading terminal tab…"
+            if name == "send_to_terminal":
+                return "Sending to terminal…"
             if name == "server_status":
                 return "Checking server status…"
             if name == "list_workstreams":
@@ -2830,7 +2873,42 @@ class ActionExecutor:
                             "success": False,
                             "type": "server",
                         }
-                    return {"action": "open_terminal", "project": project, "type": "client"}
+                    command = params.get("command")
+                    try:
+                        from .terminal import get_terminal_manager
+                        from .channel_manager import get_channel_manager
+                        from .state_machine import get_state_machine
+
+                        tm = get_terminal_manager()
+                        term_cmd = "" if command == "" else (str(command).strip() if command is not None else "")
+                        session = tm.create(project=project, command=term_cmd)
+                        channel_id = ctx.active_workstream_id
+                        if channel_id:
+                            try:
+                                get_channel_manager().link_terminal(session.id, channel_id)
+                            except Exception:
+                                pass
+                        try:
+                            await get_state_machine()._broadcast_state()
+                        except Exception:
+                            pass
+                        return {
+                            "action": "open_terminal",
+                            "project": project,
+                            "terminal_id": session.id,
+                            "command": session.command,
+                            "success": True,
+                            "type": "server",
+                            "output": f"Opened terminal tab {session.id} for {project} ({session.command}).",
+                        }
+                    except Exception as e:
+                        return {
+                            "action": "open_terminal",
+                            "project": project,
+                            "error": str(e),
+                            "success": False,
+                            "type": "server",
+                        }
 
                 case "focus_terminal":
                     raw = params.get("project", "")
@@ -2842,6 +2920,61 @@ class ActionExecutor:
                                 terminal_id = t["id"]
                                 break
                     return {"action": "focus_terminal", "project": project, "terminal_id": terminal_id, "type": "client"}
+
+                case "read_terminal_output":
+                    import re as _re
+                    from .terminal import get_terminal_manager
+
+                    tm = get_terminal_manager()
+                    terminal_id = str(params.get("terminal_id") or "").strip()
+                    raw_proj = str(params.get("project") or "").strip()
+                    project = fuzzy_match(raw_proj, ctx.projects) or (raw_proj if raw_proj in ctx.projects else None) or ctx.project
+                    if not terminal_id:
+                        candidates = [t for t in tm.list() if not project or t.project == project]
+                        running = [t for t in candidates if t.status.value == "running"]
+                        chosen = running[-1] if running else (candidates[-1] if candidates else None)
+                        terminal_id = chosen.id if chosen else ""
+                    if not terminal_id:
+                        return {
+                            "action": "read_terminal_output",
+                            "error": f"No live terminal tab found{f' for {project}' if project else ''}.",
+                            "success": False,
+                            "type": "server",
+                        }
+                    session = tm.get(terminal_id)
+                    if not session:
+                        return {
+                            "action": "read_terminal_output",
+                            "terminal_id": terminal_id,
+                            "error": f"Terminal {terminal_id} not found.",
+                            "success": False,
+                            "type": "server",
+                        }
+                    try:
+                        max_lines = int(params.get("lines") or 60)
+                    except (TypeError, ValueError):
+                        max_lines = 60
+                    max_lines = max(5, min(max_lines, 200))
+                    raw_text = bytes(session._output_buffer[-32768:]).decode("utf-8", errors="replace")
+                    clean_text = _re.sub(
+                        r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-Z\\-_])",
+                        "",
+                        raw_text,
+                    )
+                    clean_text = clean_text.replace("\r\n", "\n").replace("\r", "\n")
+                    lines = [ln for ln in clean_text.splitlines() if ln.strip()][-max_lines:]
+                    snippet = "\n".join(lines)[-3000:]
+                    return {
+                        "action": "read_terminal_output",
+                        "terminal_id": session.id,
+                        "project": session.project,
+                        "command": session.command,
+                        "status": session.status.value,
+                        "waiting_for_input": tm.is_waiting_for_input(session.id),
+                        "output": snippet or "(no output yet)",
+                        "success": True,
+                        "type": "server",
+                    }
 
                 case "open_browser":
                     url = params.get("url", "")
@@ -2900,8 +3033,39 @@ class ActionExecutor:
                     }
 
                 case "send_to_terminal":
-                    text = params.get("text", "")
-                    return {"action": "send_to_terminal", "text": text, "type": "client"}
+                    from .terminal import get_terminal_manager
+
+                    text = str(params.get("text") or "")
+                    if not text:
+                        return {"action": "send_to_terminal", "error": "No text provided.", "success": False, "type": "server"}
+                    tm = get_terminal_manager()
+                    terminal_id = str(params.get("terminal_id") or "").strip()
+                    raw_proj = str(params.get("project") or "").strip()
+                    project = fuzzy_match(raw_proj, ctx.projects) or (raw_proj if raw_proj in ctx.projects else None) or ctx.project
+                    if not terminal_id:
+                        running = [
+                            t for t in tm.list()
+                            if t.status.value == "running" and (not project or t.project == project)
+                        ]
+                        terminal_id = running[-1].id if running else ""
+                    if not terminal_id:
+                        return {
+                            "action": "send_to_terminal",
+                            "error": f"No running terminal tab found{f' for {project}' if project else ''}.",
+                            "success": False,
+                            "type": "server",
+                        }
+                    press_enter = params.get("press_enter", True)
+                    payload = (text + ("\r" if press_enter and not text.endswith(("\n", "\r")) else "")).encode("utf-8")
+                    ok = tm.write(terminal_id, payload)
+                    return {
+                        "action": "send_to_terminal",
+                        "terminal_id": terminal_id,
+                        "text": text,
+                        "success": ok,
+                        "type": "server",
+                        "output": f"Sent input to {terminal_id}." if ok else f"Failed to write to {terminal_id}.",
+                    }
 
                 case "take_screenshot":
                     project = fuzzy_match(params.get("project", ""), ctx.projects) or params.get("project", "") or ctx.project
