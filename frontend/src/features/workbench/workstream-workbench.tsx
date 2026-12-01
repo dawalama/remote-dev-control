@@ -10,7 +10,6 @@ import {
   RotateCw,
   Target,
   TerminalSquare,
-  Trash2,
   X,
 } from "lucide-react"
 import { stripAnsi } from "@/lib/utils"
@@ -580,34 +579,30 @@ export function WorkstreamWorkbench({
 
         {/* Right-aligned live terminal controls when viewing a terminal tab */}
         {activeTerminal && (
-          <div className="flex items-center gap-1 pl-2 border-l border-gray-800 flex-shrink-0">
-            <span className="hidden lg:inline text-[11px] text-gray-500 font-mono truncate max-w-[160px] mr-1">
+          <div className="flex items-center gap-1.5 pl-2 border-l border-gray-800 flex-shrink-0">
+            <span className="hidden lg:inline text-[11px] text-gray-500 font-mono truncate max-w-[160px]">
               {activeTerminal.project}
             </span>
             <button
               type="button"
               onClick={() => redrawRef.current?.()}
-              className="p-1.5 rounded hover:bg-gray-800 text-gray-400 hover:text-gray-200 transition-colors"
-              title="Redraw terminal"
+              className="flex items-center gap-1 px-2 py-1 rounded text-[11px] font-medium text-gray-400 hover:text-gray-200 hover:bg-gray-800 transition-colors"
+              title="Re-fit and repaint terminal display (does not restart the process)"
             >
-              <RefreshCw className="w-3.5 h-3.5" />
+              <RefreshCw className="w-3 h-3" />
+              <span>Redraw</span>
             </button>
-            <button
-              type="button"
-              onClick={() => void handleRestartActiveTerminal()}
-              className="p-1.5 rounded hover:bg-gray-800 text-gray-400 hover:text-amber-300 transition-colors"
-              title="Restart terminal process"
-            >
-              <RotateCw className="w-3.5 h-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={() => void handleCloseTerminalTab(activeTerminal.id)}
-              className="p-1.5 rounded hover:bg-gray-800 text-gray-400 hover:text-red-400 transition-colors"
-              title="Kill terminal tab"
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-            </button>
+            {activeTerminal.status !== "running" && (
+              <button
+                type="button"
+                onClick={() => void handleRestartActiveTerminal()}
+                className="flex items-center gap-1 px-2 py-1 rounded text-[11px] font-medium bg-amber-500/15 text-amber-300 hover:bg-amber-500/25 transition-colors"
+                title="Restart exited terminal"
+              >
+                <RotateCw className="w-3 h-3" />
+                <span>Restart</span>
+              </button>
+            )}
           </div>
         )}
       </div>
