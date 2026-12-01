@@ -158,6 +158,7 @@ export function WorkstreamWorkbench({
   const launcherOpen = launcherPos !== null
   const [spawning, setSpawning] = useState(false)
   const [selectedLaunchProject, setSelectedLaunchProject] = useState<string>("")
+  const workbenchBodyRef = useRef<HTMLDivElement | null>(null)
   const redrawRef = useRef<(() => void) | null>(null)
   const handleRedrawReady = useCallback((fn: () => void) => {
     redrawRef.current = fn
@@ -220,7 +221,20 @@ export function WorkstreamWorkbench({
       setLauncherPos(null)
       setSpawning(true)
       try {
-        const session = await spawnTerminal(targetProject, command, activeChannelId || undefined)
+        // Estimate cols/rows from the live workbench container so the PTY boots at
+        // the exact pane width (preventing 120-col initial banners/boxes from wrapping).
+        let dims = useTerminalStore.getState().viewportDims || undefined
+        if (!dims && workbenchBodyRef.current) {
+          const rect = workbenchBodyRef.current.getBoundingClientRect()
+          if (rect.width > 120 && rect.height > 80) {
+            // Menlo 13px ≈ 7.83px × 15.6px; subtract 16px for xterm scrollbar
+            dims = {
+              cols: Math.max(40, Math.floor((rect.width - 16) / 7.85)),
+              rows: Math.max(12, Math.floor(rect.height / 15.8)),
+            }
+          }
+        }
+        const session = await spawnTerminal(targetProject, command, activeChannelId || undefined, dims)
         if (session?.id) {
           setActiveTerminalId(session.id)
           openTerminalTab(session.id)
@@ -611,7 +625,7 @@ export function WorkstreamWorkbench({
       </div>
 
       {/* Tab Content Body */}
-      <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
+      <div ref={workbenchBodyRef} className="flex-1 flex flex-col min-h-0 overflow-hidden">
         {resolvedTab === "control" && (
           <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
             {/* Compact quick-launch / active-tabs awareness bar inside Control */}

@@ -206,6 +206,9 @@ export function MobileLayout() {
       if (activeChId) {
         url += `&channel_id=${encodeURIComponent(activeChId)}`
       }
+      const cols = Math.max(36, Math.floor((window.innerWidth - 20) / 7.85))
+      const rows = Math.max(16, Math.floor((window.innerHeight - 130) / 15.8))
+      url += `&cols=${cols}&rows=${rows}`
       const session = await POST<{ id: string }>(url)
       if (session?.id) setTerminalOverlayId(session.id)
     } catch {

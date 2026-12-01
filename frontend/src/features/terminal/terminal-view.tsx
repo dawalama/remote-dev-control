@@ -6,6 +6,7 @@ import { WebglAddon } from "@xterm/addon-webgl"
 import { SerializeAddon } from "@xterm/addon-serialize"
 import { useProjectStore } from "@/stores/project-store"
 import { useUIStore } from "@/stores/ui-store"
+import { useTerminalStore } from "@/stores/terminal-store"
 import { useMountEffect } from "@/hooks/use-mount-effect"
 import { api, GET } from "@/lib/api"
 import { createAuthenticatedWebSocket } from "@/lib/ws"
@@ -133,6 +134,7 @@ export function TerminalView({
     try { term.refresh(0, Math.max(term.rows - 1, 0)) } catch {}
 
     if (ws?.readyState === WebSocket.OPEN && term.cols > 0 && term.rows > 0) {
+      useTerminalStore.getState().setViewportDims(term.cols, term.rows)
       const prev = lastSentDimsRef.current
       if (!prev || prev.cols !== term.cols || prev.rows !== term.rows) {
         lastSentDimsRef.current = { cols: term.cols, rows: term.rows }
@@ -388,6 +390,7 @@ export function TerminalView({
           connectWhenReady()
           // Guard: don't send zero dimensions or redundant unchanged resizes to the PTY
           if (term.cols > 0 && term.rows > 0) {
+            useTerminalStore.getState().setViewportDims(term.cols, term.rows)
             const prev = lastSentDimsRef.current
             const ws = wsRef.current
             if (ws?.readyState === WebSocket.OPEN && (!prev || prev.cols !== term.cols || prev.rows !== term.rows)) {

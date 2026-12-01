@@ -38,6 +38,8 @@ interface TerminalStoreState {
   connectedProjects: Set<string>
   // Whether the terminal area currently has user focus (for voice routing)
   terminalFocused: boolean
+  // Last measured xterm grid dimensions (used so newly spawned PTYs boot at the real pane size)
+  viewportDims: { cols: number; rows: number } | null
 
   setActiveProject: (project: string | null) => void
   setActiveTerminalId: (id: string | null) => void
@@ -46,18 +48,25 @@ interface TerminalStoreState {
   markConnected: (project: string) => void
   markDisconnected: (project: string) => void
   setTerminalFocused: (focused: boolean) => void
-  spawnTerminal: (project: string, command?: string, channelId?: string) => Promise<TerminalSession | null>
+  setViewportDims: (cols: number, rows: number) => void
+  spawnTerminal: (
+    project: string,
+    command?: string,
+    channelId?: string,
+    dims?: { cols: number; rows: number },
+  ) => Promise<TerminalSession | null>
   killTerminal: (sessionId: string) => Promise<void>
   restartTerminal: (sessionId: string) => Promise<TerminalSession | null>
 }
 
-export const useTerminalStore = create<TerminalStoreState>((set) => ({
+export const useTerminalStore = create<TerminalStoreState>((set, get) => ({
   activeProject: null,
   activeTerminalId: localStorage.getItem(ACTIVE_TERMINAL_KEY),
   scopedTerminalIds: loadScopedTerminalIds(),
   mode: "embedded",
   connectedProjects: new Set(),
   terminalFocused: false,
+  viewportDims: null,
 
   setActiveProject: (project) => set({ activeProject: project }),
 
@@ -80,6 +89,12 @@ export const useTerminalStore = create<TerminalStoreState>((set) => ({
 
   setTerminalFocused: (focused) => set({ terminalFocused: focused }),
 
+  setViewportDims: (cols, rows) => {
+    if (cols > 10 && rows > 4) {
+      set({ viewportDims: { cols, rows } })
+    }
+  },
+
   markConnected: (project) =>
     set((s) => {
       const next = new Set(s.connectedProjects)
@@ -94,7 +109,7 @@ export const useTerminalStore = create<TerminalStoreState>((set) => ({
       return { connectedProjects: next }
     }),
 
-  spawnTerminal: async (project, command, channelId) => {
+  spawnTerminal: async (project, command, channelId, dims) => {
     try {
       let url = `/terminals?project=${encodeURIComponent(project)}`
       if (command !== undefined) {
@@ -102,6 +117,10 @@ export const useTerminalStore = create<TerminalStoreState>((set) => ({
       }
       if (channelId) {
         url += `&channel_id=${encodeURIComponent(channelId)}`
+      }
+      const resolved = dims || get().viewportDims
+      if (resolved && resolved.cols > 10 && resolved.rows > 4) {
+        url += `&cols=${Math.round(resolved.cols)}&rows=${Math.round(resolved.rows)}`
       }
       const session = await POST<TerminalSession>(url)
       if (session?.id) localStorage.setItem(ACTIVE_TERMINAL_KEY, session.id)
