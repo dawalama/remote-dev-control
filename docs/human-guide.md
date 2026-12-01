@@ -9,7 +9,7 @@ Complete guide for developers using RDC (Remote Dev Ctrl).
 3. [Dashboard](#dashboard)
 4. [Managing Projects & Workstreams](#managing-projects--workstreams)
 5. [Goal Sessions, Supervision & Proof Artifacts](#goal-sessions-supervision--proof-artifacts)
-6. [Terminals & Live Fallback](#terminals--live-fallback)
+6. [Terminals & Live Tabs](#terminals--live-tabs)
 7. [Actions (Services & Commands)](#actions)
 8. [Chat, HomeBase Briefs & Voice](#chat--homebase-briefs--voice)
 9. [Telegram Bot Integration](#telegram-bot-integration)
@@ -192,10 +192,6 @@ When a session reaches **Ready for Review**, the Session Viewer displays:
 - **Timeline Tab**: Chronological audit log of all events and agent state changes.
 - **Raw Log Tab**: Complete ANSI terminal output stream for deep debugging.
 - **Live Terminal Toggle**: One-click fallback directly into the running PTY terminal whenever you want manual control.
-
----
-
-## Terminals & Live Fallback
 
 ---
 

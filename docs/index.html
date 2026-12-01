@@ -4,10 +4,10 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>RDC — Remote Dev Ctrl | Your coding agents, controlled from anywhere</title>
-  <meta name="description" content="Open-source command center for AI coding agents. Persistent Project Control, live interactive tabs (Claude Code, Codex, agy, shells), and auto-verify Goals across Desktop, Mobile, Kiosk, and Telegram." />
+  <meta name="description" content="Keep Claude Code, Codex, and terminal sessions running on your own machine—and monitor, steer, or launch new tabs from your phone, browser, or Telegram." />
   <meta property="og:title" content="RDC — Remote Dev Ctrl" />
-  <meta property="og:description" content="Your coding agents. Controlled from anywhere. Open-source HomeBase command center for Claude Code, Codex, agy, and Cursor." />
-  <meta property="og:image" content="https://dawalama.github.io/remote-dev-control/assets/rdc-desktop.png" />
+  <meta property="og:description" content="Your coding agents. Controlled from anywhere. Open-source remote workbench for Claude Code, Codex, Cursor, and terminal sessions." />
+  <meta property="og:image" content="https://dawalama.github.io/remote-dev-control/assets/rdc-desktop-control.png" />
   <meta property="og:type" content="website" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -504,7 +504,7 @@
     /* ── Quick Start ── */
     .steps {
       display: grid;
-      grid-template-columns: repeat(3, minmax(0, 1fr));
+      grid-template-columns: repeat(2, minmax(0, 1fr));
       gap: 16px;
     }
 
@@ -634,13 +634,13 @@
     <!-- Hero -->
     <div class="container hero">
       <div class="hero-copy">
-        <div class="eyebrow">Open Source · HomeBase + Remote Nodes</div>
+        <div class="eyebrow">Open Source · macOS &amp; Linux · Runs on Your Machine</div>
         <h1>
           Your coding agents.
           <span class="muted">Controlled from anywhere.</span>
         </h1>
         <p class="hero-sub">
-          <strong>RDC</strong> turns your dev machine into <strong>HomeBase</strong>—one unified tabbed workbench with persistent <strong>Project Control</strong>, live interactive tabs (<strong>Claude Code</strong>, <strong>Codex</strong>, <strong>agy</strong>, shells, and logs), and bounded <strong>Auto-Verify Goals</strong> you can supervise from any browser, phone, or Telegram.
+          Keep <strong>Claude Code</strong>, <strong>Codex</strong>, and terminal sessions running on your own machine—and monitor, steer, or launch new tabs from your <strong>phone</strong>, <strong>browser</strong>, or <strong>Telegram</strong>.
         </p>
 
         <div class="install-row">
@@ -670,31 +670,24 @@
               <button
                 type="button"
                 class="view-pill active"
-                data-view-src="assets/rdc-desktop.png"
-                data-view-alt="RDC Live Tabs Workbench showing shell and Claude Code tabs alongside Control, Goals, and Services"
-                data-view-caption="Live Tabs: interactive Shell, Claude Code, Codex, and agy PTY sessions backed by surviving relays"
-              >Live Tabs</button>
-              <button
-                type="button"
-                class="view-pill"
                 data-view-src="assets/rdc-desktop-control.png"
-                data-view-alt="RDC Project Control desk showing live HomeBase brief, git status, recent commits, and quick-launch pills"
-                data-view-caption="Project Control: persistent workstream desk that inspects repos, runs briefs, and manages tabs"
+                data-view-alt="RDC Project Control showing live shell and Claude Code tabs in the tab bar alongside a real repo status brief"
+                data-view-caption="Project Control: ask for repo status, launch live Claude/Codex/shell tabs, or start background tasks"
               >Project Control</button>
               <button
                 type="button"
                 class="view-pill"
-                data-view-src="assets/rdc-desktop-goals.png"
-                data-view-alt="RDC Goals view showing Auto-verify composer, issue-type recipes, and review board"
-                data-view-caption="Auto-Verify Goals: isolated worktree runs with recipe playbooks, verify-retry loops, and proof artifacts"
-              >Goals</button>
+                data-view-src="assets/rdc-desktop.png"
+                data-view-alt="RDC Live Terminal tab showing git log, rdc CLI help, open Claude tab, and Services panel"
+                data-view-caption="Live Terminal Tabs: full interactive shells, Claude Code, Codex, and service logs that survive refreshes"
+              >Live Terminal</button>
             </div>
-            <span class="mono">HomeBase</span>
+            <span class="mono">localhost:8420</span>
           </div>
-          <img id="hero-view-img" src="assets/rdc-desktop.png" alt="RDC Live Tabs Workbench showing shell and Claude Code tabs alongside Control, Goals, and Services" />
+          <img id="hero-view-img" src="assets/rdc-desktop-control.png" alt="RDC Project Control showing live shell and Claude Code tabs in the tab bar alongside a real repo status brief" />
         </div>
         <div class="showcase-caption">
-          <span id="hero-view-caption">Live Tabs: interactive Shell, Claude Code, Codex, and agy PTY sessions backed by surviving relays</span>
+          <span id="hero-view-caption">Project Control: ask for repo status, launch live Claude/Codex/shell tabs, or start background tasks</span>
           <span class="mono">⌘1 Control · ⌘2 Goals · ⌘T New Shell · ⌘K Search</span>
         </div>
       </div>
@@ -705,33 +698,33 @@
       <div class="container">
         <div class="section-head">
           <div class="section-label">Workbench</div>
-          <h2>One tabbed workspace per project, not four competing modes.</h2>
-          <p>Keep the laptop-style multi-tab flow you already use—plus a persistent control plane and supervised background runs that stay alive when you step away.</p>
+          <h2>Your multi-tab laptop workflow—persistent and accessible anywhere.</h2>
+          <p>Run interactive shells and coding agents side by side, hand off longer tasks to run in the background, and pick up right where you left off from any device.</p>
         </div>
 
         <div class="grid-2">
           <article class="card">
             <span class="card-tag mono">⌘1 · Control + Live Tabs</span>
-            <h3>Persistent Project Control &amp; PTY Tabs</h3>
-            <p>Each workstream pins a full-height Control desk right beside live closable tabs for shells, Claude Code, Codex, <code>agy</code>, and streaming service logs. Control can spawn tabs, read their output, and send commands straight to the PTY.</p>
+            <h3>One project desk, unlimited live tabs</h3>
+            <p>Every project gets a persistent Control chat right next to live closable tabs for shells, Claude Code, Codex, Cursor, and service logs. Control can open new tabs, read their output, and run commands for you.</p>
           </article>
 
           <article class="card">
-            <span class="card-tag mono">⌘2 · Auto-Verify Goals</span>
-            <h3>Bounded Worktree Runs with Proof</h3>
-            <p>Kick off a Goal with a recipe (Bugfix, Feature, Refactor, Plan, Review, Audit). Verifiable code tasks auto-retry up to 3x against your test/build check with live NDJSON timelines and Git diff proof artifacts; plans default to a clean single pass.</p>
+            <span class="card-tag mono">Survives Refreshes &amp; Restarts</span>
+            <h3>Close your browser without killing your agents</h3>
+            <p>Each terminal runs behind a lightweight background relay on your machine. Close your laptop lid, refresh the page, or switch to your phone—your sessions stay alive and reconnect intact.</p>
           </article>
 
           <article class="card">
-            <span class="card-tag mono">PTY Relay · Survives Reloads</span>
-            <h3>Terminals That Don't Die on Refresh</h3>
-            <p>Every interactive tab runs behind a standalone PTY relay. Reload RDC, close your browser, or switch from laptop to phone—your running shells and agent sessions reconnect cleanly without losing state.</p>
+            <span class="card-tag mono">⌘2 · Background Goals</span>
+            <h3>Auto-runs your tests and hands you a Git diff</h3>
+            <p>Hand off bigger tasks in an isolated Git worktree. RDC automatically runs your project's test or build check (retrying up to 3x on code tasks) and presents a clean summary and diff before you accept.</p>
           </article>
 
           <article class="card">
-            <span class="card-tag mono">~/.rdc · Caddy Preview</span>
-            <h3>Zero-Clutter Config &amp; Subdomain Previews</h3>
-            <p>Project configs live centrally in <code>~/.rdc/projects/</code> so your repositories stay spotless. Unified port editing syncs action flags, <code>PORT</code> env vars, and built-in Caddy preview routes automatically.</p>
+            <span class="card-tag mono">Clean Repos · Live Previews</span>
+            <h3>Zero clutter in your repos + live app previews</h3>
+            <p>All RDC configs live in <code>~/.rdc/</code> so your repos stay completely clean. Start dev servers from the sidebar and preview them over private Tailscale HTTPS or Cloudflare + Caddy subdomains.</p>
           </article>
         </div>
       </div>
@@ -761,22 +754,22 @@
         </div>
         <div>
           <div class="section-label">Anywhere Access</div>
-          <h2>HomeBase on your workstation. Nodes in your pocket.</h2>
+          <h2>Your workstation does the work. Your phone stays in control.</h2>
           <p style="color: var(--text-muted); font-size: 15px;">
-            Keep your code, credentials, and compute on your own machine. Connect privately via <code>rdc remote enable --provider tailscale</code> or over Cloudflare Tunnel + Caddy—or supervise straight from Telegram.
+            Your code, API keys, and compute never leave your machine. Connect privately via Tailscale or Cloudflare Tunnel, or approve actions directly from Telegram.
           </p>
           <ul class="feature-list">
             <li>
-              <strong>Mobile Live-Tabs Strip &amp; Virtual Keys</strong>
-              <span>Jump into running <strong>shell</strong>, <strong>Claude</strong>, <strong>Codex</strong>, or <strong>agy</strong> tabs in one tap, complete with mobile arrow, Tab, Esc, and Ctrl-C keys.</span>
+              <strong>Tap Straight Into Running Terminals</strong>
+              <span>Jump into live <strong>shell</strong>, <strong>Claude</strong>, or <strong>Codex</strong> tabs from the top pill strip, complete with mobile arrow, Tab, Esc, and Ctrl-C keys.</span>
             </li>
             <li>
-              <strong>Pluggable Connectivity (Tailscale · Cloudflare · LAN)</strong>
-              <span>Keep HomeBase bound to <code>127.0.0.1</code>—use <strong>Tailscale Serve</strong> for private zero-config HTTPS or <strong>Cloudflare + Caddy</strong> for wildcard subdomain previews.</span>
+              <strong>Private by Default (Tailscale · Cloudflare · LAN)</strong>
+              <span>RDC binds to <code>127.0.0.1</code> by default. Use <strong>Tailscale Serve</strong> for instant private HTTPS, or <strong>Cloudflare + Caddy</strong> when you want shareable subdomain previews.</span>
             </li>
             <li>
-              <strong>Telegram Bot, Voice &amp; MCP</strong>
-              <span>Get push alerts with inline <strong>Approve</strong> / <strong>Accept</strong> buttons, spoken HomeBase briefs, and <code>rdc-mcp</code> integration.</span>
+              <strong>Telegram Alerts, Voice &amp; MCP</strong>
+              <span>Get push notifications with one-tap <strong>Approve</strong> / <strong>Accept</strong> buttons, spoken status briefs, and an MCP server (<code>rdc-mcp</code>) for IDE clients.</span>
             </li>
           </ul>
         </div>
@@ -788,8 +781,8 @@
       <div class="container">
         <div class="section-head">
           <div class="section-label">Quick Start</div>
-          <h2>Running locally in under a minute.</h2>
-          <p>Requires Python 3.11+ on macOS or Linux. Your agents and repos stay 100% on your machine.</p>
+          <h2>Running locally—and on your phone—in under two minutes.</h2>
+          <p>Requires Python 3.11+ on macOS or Linux. Everything runs locally on your own hardware.</p>
         </div>
 
         <div class="steps">
@@ -810,17 +803,27 @@
               <code id="step-2">rdc setup</code>
               <button type="button" class="copy-btn" data-copy-target="step-2">Copy</button>
             </div>
-            <p>Detects installed CLI agents and sets your default project directory and optional Telegram bot.</p>
+            <p>Detects your installed coding CLIs (Claude Code, Codex, Cursor) and sets your projects folder.</p>
           </div>
 
           <div class="step">
             <span class="step-num">Step 03</span>
-            <h3>Start HomeBase</h3>
+            <h3>Start the Server</h3>
             <div class="step-cmd">
               <code id="step-3">rdc server start -d</code>
               <button type="button" class="copy-btn" data-copy-target="step-3">Copy</button>
             </div>
             <p>Opens on <code>http://localhost:8420</code>. Add projects with <code>rdc add &lt;path&gt;</code> or from the UI.</p>
+          </div>
+
+          <div class="step">
+            <span class="step-num">Step 04 · Go Remote</span>
+            <h3>Connect From Your Phone</h3>
+            <div class="step-cmd">
+              <code id="step-4">rdc remote enable --provider tailscale</code>
+              <button type="button" class="copy-btn" data-copy-target="step-4">Copy</button>
+            </div>
+            <p>Instant private HTTPS over your tailnet—or use <code>--provider cloudflare</code> for custom-domain previews.</p>
           </div>
         </div>
 

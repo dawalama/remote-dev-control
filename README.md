@@ -1,10 +1,8 @@
 # RDC - Remote Dev Ctrl
 
-**Supervised mission control for AI coding agents from anywhere — phone, tablet, browser, or Telegram.**
+**Your coding agents. Controlled from anywhere.**
 
-RDC is an open-source command center for developers orchestrating multiple AI agents (Claude Code, Codex, Cursor, OpenRouter, and custom CLI wrappers) across all your projects.
-
-Your development workstation acts as **HomeBase**; your phones, tablets, and remote browsers connect as lightweight **Nodes**. Brief your agents, supervise goals, review proof artifacts with Git and automated test evidence, and approve critical actions on the go.
+Keep **Claude Code**, **Codex**, **Cursor**, and terminal sessions running on your own Mac or Linux machine—and monitor, steer, or launch new tabs from your **phone**, **browser**, or **Telegram**.
 
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](pyproject.toml)
@@ -12,16 +10,13 @@ Your development workstation acts as **HomeBase**; your phones, tablets, and rem
 [![React 19](https://img.shields.io/badge/frontend-React%2019-61DAFB.svg)](https://react.dev/)
 
 <p align="center">
-  <img src="docs/assets/rdc-desktop.png" alt="RDC Workbench — Live Shell & Claude Code Tabs alongside Project Control, Goals, and Services" width="100%" />
+  <img src="docs/assets/rdc-desktop-control.png" alt="RDC Project Control showing live shell and Claude Code tabs alongside a repo status brief" width="100%" />
 </p>
 
 <details>
-<summary>More views: Project Control desk, Auto-Verify Goals, and Mobile layout</summary>
+<summary>More views: Live Terminal tab and Mobile layout (Control + Live Terminal)</summary>
 <p align="center">
-  <img src="docs/assets/rdc-desktop-control.png" alt="RDC Project Control Desk" width="100%" />
-</p>
-<p align="center">
-  <img src="docs/assets/rdc-desktop-goals.png" alt="RDC Auto-Verify Goals Board" width="100%" />
+  <img src="docs/assets/rdc-desktop.png" alt="RDC Live Terminal Tab" width="100%" />
 </p>
 <p align="center">
   <img src="docs/assets/rdc-mobile.png" alt="RDC Mobile Control and Live Tabs" width="300" />
