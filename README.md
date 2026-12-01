@@ -12,11 +12,17 @@ Your development workstation acts as **HomeBase**; your phones, tablets, and rem
 [![React 19](https://img.shields.io/badge/frontend-React%2019-61DAFB.svg)](https://react.dev/)
 
 <p align="center">
-  <img src="docs/assets/rdc-desktop.png" alt="RDC Desktop Workbench — Persistent Control, Auto-Verify Goals, and Live Tabs" width="100%" />
+  <img src="docs/assets/rdc-desktop.png" alt="RDC Workbench — Live Shell & Claude Code Tabs alongside Project Control, Goals, and Services" width="100%" />
 </p>
 
 <details>
-<summary>Mobile layout preview (Live Tabs strip + Control / Goals / Services)</summary>
+<summary>More views: Project Control desk, Auto-Verify Goals, and Mobile layout</summary>
+<p align="center">
+  <img src="docs/assets/rdc-desktop-control.png" alt="RDC Project Control Desk" width="100%" />
+</p>
+<p align="center">
+  <img src="docs/assets/rdc-desktop-goals.png" alt="RDC Auto-Verify Goals Board" width="100%" />
+</p>
 <p align="center">
   <img src="docs/assets/rdc-mobile.png" alt="RDC Mobile Workbench" width="320" />
 </p>

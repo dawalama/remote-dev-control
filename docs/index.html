@@ -319,6 +319,39 @@
       text-overflow: ellipsis;
     }
 
+    .view-switcher {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      padding: 3px;
+    }
+
+    .view-pill {
+      background: none;
+      border: none;
+      color: var(--text-muted);
+      font-family: inherit;
+      font-size: 11.5px;
+      font-weight: 500;
+      padding: 4px 11px;
+      border-radius: 999px;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background 0.15s ease, color 0.15s ease;
+    }
+
+    .view-pill:hover {
+      color: var(--text);
+    }
+
+    .view-pill.active {
+      background: rgba(59, 130, 246, 0.22);
+      color: #dbeafe;
+    }
+
     .window-dots {
       display: flex;
       gap: 6px;
@@ -633,13 +666,35 @@
             <div class="window-dots" aria-hidden="true">
               <span></span><span></span><span></span>
             </div>
-            <span class="mono">http://localhost:8420 · Open Source collection</span>
+            <div class="view-switcher" role="tablist" aria-label="Workbench view">
+              <button
+                type="button"
+                class="view-pill active"
+                data-view-src="assets/rdc-desktop.png"
+                data-view-alt="RDC Live Tabs Workbench showing shell and Claude Code tabs alongside Control, Goals, and Services"
+                data-view-caption="Live Tabs: interactive Shell, Claude Code, Codex, and agy PTY sessions backed by surviving relays"
+              >Live Tabs</button>
+              <button
+                type="button"
+                class="view-pill"
+                data-view-src="assets/rdc-desktop-control.png"
+                data-view-alt="RDC Project Control desk showing live HomeBase brief, git status, recent commits, and quick-launch pills"
+                data-view-caption="Project Control: persistent workstream desk that inspects repos, runs briefs, and manages tabs"
+              >Project Control</button>
+              <button
+                type="button"
+                class="view-pill"
+                data-view-src="assets/rdc-desktop-goals.png"
+                data-view-alt="RDC Goals view showing Auto-verify composer, issue-type recipes, and review board"
+                data-view-caption="Auto-Verify Goals: isolated worktree runs with recipe playbooks, verify-retry loops, and proof artifacts"
+              >Goals</button>
+            </div>
             <span class="mono">HomeBase</span>
           </div>
-          <img src="assets/rdc-desktop.png" alt="RDC Desktop Workbench showing Workstreams sidebar, Control and Goals tabs, Auto-verify Goal composer, and Services panel" />
+          <img id="hero-view-img" src="assets/rdc-desktop.png" alt="RDC Live Tabs Workbench showing shell and Claude Code tabs alongside Control, Goals, and Services" />
         </div>
         <div class="showcase-caption">
-          <span>Works with Claude Code, OpenAI Codex CLI, Antigravity (agy), Cursor, OpenRouter, and Ollama</span>
+          <span id="hero-view-caption">Live Tabs: interactive Shell, Claude Code, Codex, and agy PTY sessions backed by surviving relays</span>
           <span class="mono">⌘1 Control · ⌘2 Goals · ⌘T New Shell · ⌘K Search</span>
         </div>
       </div>
@@ -779,6 +834,21 @@
   </footer>
 
   <script>
+    document.querySelectorAll(".view-pill").forEach((pill) => {
+      pill.addEventListener("click", () => {
+        document.querySelectorAll(".view-pill").forEach((p) => p.classList.remove("active"));
+        pill.classList.add("active");
+        const img = document.getElementById("hero-view-img");
+        const cap = document.getElementById("hero-view-caption");
+        const src = pill.getAttribute("data-view-src");
+        const alt = pill.getAttribute("data-view-alt");
+        const caption = pill.getAttribute("data-view-caption");
+        if (img && src) img.src = src;
+        if (img && alt) img.alt = alt;
+        if (cap && caption) cap.textContent = caption;
+      });
+    });
+
     document.querySelectorAll(".install-tab").forEach((tab) => {
       tab.addEventListener("click", () => {
         document.querySelectorAll(".install-tab").forEach((t) => t.classList.remove("active"));
