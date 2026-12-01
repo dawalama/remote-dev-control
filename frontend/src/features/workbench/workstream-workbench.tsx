@@ -144,7 +144,8 @@ export function WorkstreamWorkbench({
   const presets = useTerminalPresetsStore((s) => s.presets)
   const loadPresets = useTerminalPresetsStore((s) => s.load)
 
-  const [launcherOpen, setLauncherOpen] = useState(false)
+  const [launcherPos, setLauncherPos] = useState<{ top: number; left: number } | null>(null)
+  const launcherOpen = launcherPos !== null
   const [spawning, setSpawning] = useState(false)
   const [selectedLaunchProject, setSelectedLaunchProject] = useState<string>("")
   const redrawRef = useRef<(() => void) | null>(null)
@@ -196,7 +197,7 @@ export function WorkstreamWorkbench({
         toast("Create or select a project first", "warning")
         return
       }
-      setLauncherOpen(false)
+      setLauncherPos(null)
       setSpawning(true)
       try {
         const session = await spawnTerminal(targetProject, command, activeChannelId || undefined)
@@ -246,7 +247,7 @@ export function WorkstreamWorkbench({
     <div className="flex-1 flex flex-col min-w-0 min-h-0 bg-gray-900 overflow-hidden">
       {/* Unified Workbench Tab Bar */}
       <div className="h-10 bg-gray-900/95 border-b border-gray-800 px-2 flex items-center gap-1 flex-shrink-0">
-        <div className="flex items-center gap-1 overflow-x-auto no-scrollbar min-w-0 flex-1">
+        <div className="flex items-center gap-1 overflow-x-auto no-scrollbar min-w-0">
           {/* Pinned Tab 0: Persistent Project Control */}
           <button
             type="button"
@@ -350,102 +351,116 @@ export function WorkstreamWorkbench({
               </div>
             )
           })}
-
-          {/* + New Tab Launcher */}
-          <div className="relative flex-shrink-0">
-            <button
-              type="button"
-              onClick={() => setLauncherOpen((v) => !v)}
-              disabled={spawning}
-              className={`flex items-center gap-1 px-2 h-8 rounded-md text-xs font-medium transition-colors ${
-                launcherOpen
-                  ? "bg-blue-600/20 text-blue-300 ring-1 ring-blue-500/40"
-                  : "text-gray-400 hover:text-white hover:bg-gray-800/70"
-              } disabled:opacity-50`}
-              title="Open new Shell, Claude, Codex, or Goal tab (⌘T for Shell)"
-              aria-label="New tab"
-            >
-              <Plus className="w-3.5 h-3.5" />
-            </button>
-
-            {launcherOpen && (
-              <>
-                <div
-                  className="fixed inset-0 z-40"
-                  onClick={() => setLauncherOpen(false)}
-                />
-                <div className="fixed sm:absolute left-auto right-2 sm:left-0 sm:right-auto mt-1.5 w-60 rounded-lg border border-gray-700 bg-gray-900 shadow-2xl z-50 py-1.5">
-                  {/* Optional project selector when on HomeBase or multi-project workstream */}
-                  {(isHomebase || channelProjects.length > 1) && projects.length > 0 && (
-                    <div className="px-2.5 pb-1.5 mb-1 border-b border-gray-800">
-                      <label className="block text-[10px] uppercase tracking-wider text-gray-500 mb-1">
-                        Project
-                      </label>
-                      <select
-                        value={defaultLaunchProject}
-                        onChange={(e) => setSelectedLaunchProject(e.target.value)}
-                        className="w-full bg-gray-800 border border-gray-700 rounded px-2 py-1 text-xs text-gray-200 focus:outline-none focus:border-blue-500"
-                      >
-                        {(channelProjects.length > 1 ? channelProjects : projects.map((p) => p.name)).map((pName) => (
-                          <option key={pName} value={pName}>
-                            {pName}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  )}
-
-                  <div className="px-2.5 py-1 text-[10px] uppercase tracking-wider text-gray-500">
-                    Interactive Tabs
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => void handleLaunchTerminal("")}
-                    className="w-full flex items-center gap-2.5 px-3 py-1.5 text-left text-xs text-gray-200 hover:bg-gray-800 transition-colors"
-                  >
-                    <TerminalSquare className="w-3.5 h-3.5 text-gray-400 flex-shrink-0" />
-                    <div className="min-w-0 flex-1">
-                      <div className="font-medium">New Shell</div>
-                      <div className="text-[10px] text-gray-500 truncate">Plain login shell (⌘T)</div>
-                    </div>
-                  </button>
-
-                  {cliPresets.map((preset) => (
-                    <button
-                      key={preset.id}
-                      type="button"
-                      onClick={() => void handleLaunchTerminal(preset.command)}
-                      className="w-full flex items-center gap-2.5 px-3 py-1.5 text-left text-xs text-gray-200 hover:bg-gray-800 transition-colors"
-                    >
-                      <Bot className="w-3.5 h-3.5 text-purple-400 flex-shrink-0" />
-                      <div className="min-w-0 flex-1">
-                        <div className="font-medium truncate">{preset.label}</div>
-                        <div className="text-[10px] text-gray-500 font-mono truncate">{preset.command}</div>
-                      </div>
-                    </button>
-                  ))}
-
-                  <div className="my-1 border-t border-gray-800" />
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setLauncherOpen(false)
-                      setViewingSessionId(null)
-                      setWorkbenchTab("goals")
-                    }}
-                    className="w-full flex items-center gap-2.5 px-3 py-1.5 text-left text-xs text-gray-200 hover:bg-gray-800 transition-colors"
-                  >
-                    <Target className="w-3.5 h-3.5 text-emerald-400 flex-shrink-0" />
-                    <div className="min-w-0 flex-1">
-                      <div className="font-medium">New Goal</div>
-                      <div className="text-[10px] text-gray-500 truncate">Supervised background run</div>
-                    </div>
-                  </button>
-                </div>
-              </>
-            )}
-          </div>
         </div>
+
+        {/* + New Tab Launcher (outside scroll strip, fixed popover so overflow never clips it) */}
+        <div className="flex-shrink-0">
+          <button
+            type="button"
+            onClick={(e) => {
+              if (launcherOpen) {
+                setLauncherPos(null)
+                return
+              }
+              const rect = e.currentTarget.getBoundingClientRect()
+              const menuWidth = 240
+              const left = Math.max(8, Math.min(rect.left, window.innerWidth - menuWidth - 8))
+              setLauncherPos({ top: rect.bottom + 6, left })
+            }}
+            disabled={spawning}
+            className={`flex items-center gap-1 px-2 h-8 rounded-md text-xs font-medium transition-colors ${
+              launcherOpen
+                ? "bg-blue-600/20 text-blue-300 ring-1 ring-blue-500/40"
+                : "text-gray-400 hover:text-white hover:bg-gray-800/70"
+            } disabled:opacity-50`}
+            title="Open new Shell, Claude, Codex, or Goal tab (⌘T for Shell)"
+            aria-label="New tab"
+          >
+            <Plus className="w-3.5 h-3.5" />
+          </button>
+
+          {launcherPos && (
+            <>
+              <div
+                className="fixed inset-0 z-40"
+                onClick={() => setLauncherPos(null)}
+              />
+              <div
+                style={{ top: launcherPos.top, left: launcherPos.left }}
+                className="fixed w-60 rounded-lg border border-gray-700 bg-gray-900 shadow-2xl z-50 py-1.5"
+              >
+                {/* Optional project selector when on HomeBase or multi-project workstream */}
+                {(isHomebase || channelProjects.length > 1) && projects.length > 0 && (
+                  <div className="px-2.5 pb-1.5 mb-1 border-b border-gray-800">
+                    <label className="block text-[10px] uppercase tracking-wider text-gray-500 mb-1">
+                      Project
+                    </label>
+                    <select
+                      value={defaultLaunchProject}
+                      onChange={(e) => setSelectedLaunchProject(e.target.value)}
+                      className="w-full bg-gray-800 border border-gray-700 rounded px-2 py-1 text-xs text-gray-200 focus:outline-none focus:border-blue-500"
+                    >
+                      {(channelProjects.length > 1 ? channelProjects : projects.map((p) => p.name)).map((pName) => (
+                        <option key={pName} value={pName}>
+                          {pName}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+
+                <div className="px-2.5 py-1 text-[10px] uppercase tracking-wider text-gray-500">
+                  Interactive Tabs
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void handleLaunchTerminal("")}
+                  className="w-full flex items-center gap-2.5 px-3 py-1.5 text-left text-xs text-gray-200 hover:bg-gray-800 transition-colors"
+                >
+                  <TerminalSquare className="w-3.5 h-3.5 text-gray-400 flex-shrink-0" />
+                  <div className="min-w-0 flex-1">
+                    <div className="font-medium">New Shell</div>
+                    <div className="text-[10px] text-gray-500 truncate">Plain login shell (⌘T)</div>
+                  </div>
+                </button>
+
+                {cliPresets.map((preset) => (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() => void handleLaunchTerminal(preset.command)}
+                    className="w-full flex items-center gap-2.5 px-3 py-1.5 text-left text-xs text-gray-200 hover:bg-gray-800 transition-colors"
+                  >
+                    <Bot className="w-3.5 h-3.5 text-purple-400 flex-shrink-0" />
+                    <div className="min-w-0 flex-1">
+                      <div className="font-medium truncate">{preset.label}</div>
+                      <div className="text-[10px] text-gray-500 font-mono truncate">{preset.command}</div>
+                    </div>
+                  </button>
+                ))}
+
+                <div className="my-1 border-t border-gray-800" />
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLauncherPos(null)
+                    setViewingSessionId(null)
+                    setWorkbenchTab("goals")
+                  }}
+                  className="w-full flex items-center gap-2.5 px-3 py-1.5 text-left text-xs text-gray-200 hover:bg-gray-800 transition-colors"
+                >
+                  <Target className="w-3.5 h-3.5 text-emerald-400 flex-shrink-0" />
+                  <div className="min-w-0 flex-1">
+                    <div className="font-medium">New Goal</div>
+                    <div className="text-[10px] text-gray-500 truncate">Supervised background run</div>
+                  </div>
+                </button>
+              </div>
+            </>
+          )}
+        </div>
+
+        <div className="flex-1" />
 
         {/* Right-aligned live terminal controls when viewing a terminal tab */}
         {activeTerminal && (
