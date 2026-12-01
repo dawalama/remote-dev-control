@@ -11,6 +11,19 @@ Your development workstation acts as **HomeBase**; your phones, tablets, and rem
 [![FastAPI](https://img.shields.io/badge/backend-FastAPI-009688.svg)](https://fastapi.tiangolo.com/)
 [![React 19](https://img.shields.io/badge/frontend-React%2019-61DAFB.svg)](https://react.dev/)
 
+<p align="center">
+  <img src="docs/assets/rdc-desktop.png" alt="RDC Desktop Workbench — Persistent Control, Auto-Verify Goals, and Live Tabs" width="100%" />
+</p>
+
+<details>
+<summary>Mobile layout preview (Live Tabs strip + Control / Goals / Services)</summary>
+<p align="center">
+  <img src="docs/assets/rdc-mobile.png" alt="RDC Mobile Workbench" width="320" />
+</p>
+</details>
+
+> 🌐 **Project site:** [dawalama.github.io/remote-dev-control](https://dawalama.github.io/remote-dev-control/)
+
 ---
 
 ## Why RDC?
