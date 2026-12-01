@@ -987,3 +987,67 @@ def test_project_control_terminal_tools_open_read_and_send():
         sent = asyncio.run(executor.execute("send_to_terminal", {"text": "pytest -q"}, ctx))
         assert sent["success"] is True
         assert written == [("term-demo-1", b"pytest -q\r")]
+
+
+def test_caddy_manager_reaps_stale_processes_and_recreates_client(tmp_path, monkeypatch):
+    """CaddyManager cleans up orphaned RDC Caddy processes on start and recreates a closed HTTP client."""
+    import io
+    from types import SimpleNamespace
+    from remote_dev_ctrl.server.caddy import CaddyManager
+    from remote_dev_ctrl.server.config import CaddyConfig
+
+    monkeypatch.setattr("remote_dev_ctrl.server.caddy.get_rdc_home", lambda: tmp_path)
+    fake_bin = tmp_path / "bin" / "caddy"
+    fake_bin.parent.mkdir(parents=True, exist_ok=True)
+    fake_bin.write_text("#!/bin/sh\n", encoding="utf-8")
+    fake_bin.chmod(0o755)
+
+    cm = CaddyManager(CaddyConfig(enabled=True, base_domain="example.test"))
+
+    # Simulate stale RDC caddy + unrelated user caddy with Caddyfile + unrelated python process
+    fake_procs = [
+        SimpleNamespace(info={"pid": 9001, "name": "caddy", "cmdline": [str(fake_bin), "run", "--config", "-"]}),
+        SimpleNamespace(info={"pid": 9002, "name": "caddy", "cmdline": ["/opt/homebrew/bin/caddy", "run", "--config", "/etc/Caddyfile"]}),
+        SimpleNamespace(info={"pid": 9003, "name": "python", "cmdline": ["python3", "app.py"]}),
+    ]
+    killed_pids: list[tuple[int, int]] = []
+
+    def fake_kill(pid, sig):
+        if sig == 0:
+            raise ProcessLookupError()
+        killed_pids.append((pid, sig))
+
+    with (
+        patch("psutil.process_iter", return_value=fake_procs),
+        patch("os.kill", side_effect=fake_kill),
+    ):
+        count = cm._cleanup_stale_caddy()
+
+    assert count == 1
+    assert [p for p, _ in killed_pids] == [9001]
+
+    # Closing the client on stop() must not break a subsequent start()
+    class FakeProc:
+        pid = 42424
+        stdin = io.BytesIO()
+        def poll(self):
+            return None
+        def send_signal(self, _sig):
+            pass
+        def wait(self, timeout=None):
+            return 0
+
+    cm._process = FakeProc()
+    asyncio.run(cm.stop())
+    assert cm._client.is_closed is True
+
+    with (
+        patch.object(cm, "_cleanup_stale_caddy", return_value=0),
+        patch("subprocess.Popen", return_value=FakeProc()),
+        patch("shutil.which", return_value=str(fake_bin)),
+    ):
+        ok = asyncio.run(cm.start())
+    assert ok is True
+    assert cm._client.is_closed is False
+    assert (tmp_path / "caddy.pid").read_text(encoding="utf-8").strip() == "42424"
+    asyncio.run(cm.stop())

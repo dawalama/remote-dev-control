@@ -41,6 +41,93 @@ class CaddyManager:
         self._binary: Optional[str] = None
         self.available = False
         self._client = httpx.AsyncClient(timeout=5.0)
+        self._log_file = None
+
+    @staticmethod
+    def _pid_file() -> Path:
+        return get_rdc_home() / "caddy.pid"
+
+    def _cleanup_stale_caddy(self) -> int:
+        """Terminate any orphaned RDC-managed Caddy processes before starting a fresh one.
+
+        On macOS, Go's SO_REUSEPORT allows multiple Caddy instances to bind :8888/:2019
+        concurrently, causing cloudflared/admin requests to hit stale route tables.
+        Only targets RDC-managed instances (matching ~/.rdc/bin/caddy or `caddy run --config -`).
+        """
+        killed = 0
+        own_pid = self._process.pid if self._process is not None else None
+        candidate_pids: set[int] = set()
+
+        pid_file = self._pid_file()
+        if pid_file.exists():
+            try:
+                recorded = int(pid_file.read_text(encoding="utf-8").strip())
+                if recorded > 1 and recorded != own_pid:
+                    candidate_pids.add(recorded)
+            except Exception:
+                pass
+
+        rdc_caddy_bin = str(get_rdc_home() / "bin" / "caddy")
+        try:
+            import psutil
+
+            for proc in psutil.process_iter(["pid", "name", "cmdline"]):
+                pid = proc.info.get("pid")
+                if not pid or pid == own_pid:
+                    continue
+                cmdline = proc.info.get("cmdline") or []
+                if not cmdline:
+                    continue
+                exe = cmdline[0]
+                is_rdc_bin = exe == rdc_caddy_bin or exe.endswith("/.rdc/bin/caddy")
+                is_stdin_caddy = (
+                    (proc.info.get("name") or "").lower() == "caddy"
+                    and "run" in cmdline
+                    and "--config" in cmdline
+                    and "-" in cmdline
+                )
+                if is_rdc_bin or is_stdin_caddy:
+                    candidate_pids.add(pid)
+        except Exception:
+            logger.debug("psutil scan for stale Caddy processes failed", exc_info=True)
+
+        for pid in sorted(candidate_pids):
+            try:
+                os.kill(pid, signal.SIGTERM)
+                killed += 1
+            except ProcessLookupError:
+                continue
+            except PermissionError:
+                logger.warning("No permission to stop stale Caddy PID %d", pid)
+
+        if killed:
+            # Give SIGTERM a brief moment, then SIGKILL stragglers
+            import time
+
+            deadline = time.monotonic() + 2.0
+            remaining = set(candidate_pids)
+            while remaining and time.monotonic() < deadline:
+                for pid in list(remaining):
+                    try:
+                        os.kill(pid, 0)
+                    except ProcessLookupError:
+                        remaining.discard(pid)
+                    except PermissionError:
+                        remaining.discard(pid)
+                if remaining:
+                    time.sleep(0.1)
+            for pid in remaining:
+                try:
+                    os.kill(pid, signal.SIGKILL)
+                except OSError:
+                    pass
+            logger.info("Cleaned up %d stale RDC Caddy process(es)", killed)
+
+        try:
+            pid_file.unlink(missing_ok=True)
+        except OSError:
+            pass
+        return killed
 
     def _check_binary(self) -> bool:
         """Find caddy in PATH or in ~/.rdc/bin/."""
@@ -88,6 +175,13 @@ class CaddyManager:
         if not await self._ensure_binary():
             return False
 
+        # Reap any orphaned RDC Caddy instances so only one owns listen_port/admin_port
+        self._cleanup_stale_caddy()
+
+        # Recreate httpx client if previously closed by stop()
+        if self._client is None or self._client.is_closed:
+            self._client = httpx.AsyncClient(timeout=5.0)
+
         # Start Caddy with admin API on configured port
         cmd = [
             self._binary, "run",
@@ -97,12 +191,20 @@ class CaddyManager:
         initial_config = self._build_config()
 
         import json
+        log_path = get_rdc_home() / "logs" / "caddy.log"
+        log_path.parent.mkdir(parents=True, exist_ok=True)
         try:
+            if self._log_file is not None:
+                try:
+                    self._log_file.close()
+                except Exception:
+                    pass
+            self._log_file = open(log_path, "ab")
             self._process = subprocess.Popen(
                 cmd,
                 stdin=subprocess.PIPE,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
+                stdout=self._log_file,
+                stderr=self._log_file,
             )
             # Feed initial config via stdin then close
             self._process.stdin.write(json.dumps(initial_config).encode())
@@ -116,11 +218,20 @@ class CaddyManager:
         await asyncio.sleep(0.5)
 
         if self._process.poll() is not None:
-            stderr = self._process.stderr.read().decode() if self._process.stderr else ""
-            logger.error("Caddy exited immediately: %s", stderr)
+            tail = ""
+            try:
+                tail = log_path.read_text(encoding="utf-8", errors="replace")[-1000:]
+            except Exception:
+                pass
+            logger.error("Caddy exited immediately: %s", tail)
             self.available = False
             self._process = None
             return False
+
+        try:
+            self._pid_file().write_text(str(self._process.pid), encoding="utf-8")
+        except OSError:
+            pass
 
         logger.info(
             "Caddy started (PID %d) on :%d, admin on :%d",
@@ -147,9 +258,20 @@ class CaddyManager:
             logger.exception("Error stopping Caddy (PID %d)", pid)
         finally:
             self._process = None
+            try:
+                self._pid_file().unlink(missing_ok=True)
+            except OSError:
+                pass
+            if self._log_file is not None:
+                try:
+                    self._log_file.close()
+                except Exception:
+                    pass
+                self._log_file = None
             logger.info("Caddy stopped")
 
-        await self._client.aclose()
+        if self._client is not None and not self._client.is_closed:
+            await self._client.aclose()
 
     async def add_route(self, process_id: str, subdomain: str, target_port: int):
         """Add a route for a process and reload Caddy config."""

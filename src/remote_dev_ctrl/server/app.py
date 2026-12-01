@@ -182,6 +182,8 @@ async def lifespan(app: FastAPI):
     process_manager.on("stopped", on_process_event("stopped"))
     process_manager.on("exited", on_process_event("exited"))
 
+    main_loop = asyncio.get_running_loop()
+
     # Initialize Caddy reverse proxy if configured
     if config.caddy.enabled:
         from .caddy import CaddyManager, set_caddy_manager, sanitize_subdomain
@@ -194,14 +196,20 @@ async def lifespan(app: FastAPI):
                     sub = sanitize_subdomain(p.project, p.name)
                     await caddy_manager.add_route(p.id, sub, p.port)
 
-            # Hook process events to manage routes dynamically
+            def _schedule_caddy(coro):
+                if main_loop.is_running():
+                    main_loop.call_soon_threadsafe(asyncio.ensure_future, coro)
+                else:
+                    coro.close()
+
+            # Hook process events to manage routes dynamically (thread-safe: ProcessManager emits from worker threads)
             def on_caddy_started(process_id: str, state):
                 if state.port:
                     sub = sanitize_subdomain(state.project, state.name)
-                    asyncio.create_task(caddy_manager.add_route(process_id, sub, state.port))
+                    _schedule_caddy(caddy_manager.add_route(process_id, sub, state.port))
 
             def on_caddy_stopped(process_id: str, *args):
-                asyncio.create_task(caddy_manager.remove_route(process_id))
+                _schedule_caddy(caddy_manager.remove_route(process_id))
 
             process_manager.on("started", on_caddy_started)
             process_manager.on("stopped", on_caddy_stopped)
@@ -211,7 +219,6 @@ async def lifespan(app: FastAPI):
             set_caddy_manager(None)
 
     # Initialize orchestrator
-    main_loop = asyncio.get_running_loop()
     orchestrator = Orchestrator(
         config=config,
         agent_manager=agent_manager,
