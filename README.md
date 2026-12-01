@@ -15,12 +15,13 @@ Your development workstation acts as **HomeBase**; your phones, tablets, and rem
 
 ## Why RDC?
 
-- **Goals & Resident Agents**: Two complementary modes in one workspace—**🎯 Goals** for bounded worktree execution with automated verify-retry loops and proof artifacts, and **🤖 Agents** for live, persistent terminal conversations you can promote into bounded Goals in 1 click.
-- **Structured Agent Streaming & Semantic Timeline**: Live NDJSON streaming for **Claude Code**, **Codex CLI**, and **Antigravity (`agy`)** renders tool calls, reasoning, file changes, token/cost metrics, and mid-flight operator steers as clean, responsive cards on desktop and mobile—with a live PTY terminal always 1 tap away as an escape hatch.
-- **Issue-Type Recipes**: Built-in problem-solving playbooks (`Auto`, `🐞 Bugfix`, `✨ Feature`, `🔧 Refactor`, `🗺 Plan / Spike`, `🔍 Code Review`, `🛡 Code Audit`) that enforce the right approach per task type—plus 1-click **Execute Plan** and **Cross-Model Review** transitions.
+- **Persistent Project Control + Live Tabs Workbench**: One unified tabbed workbench per workstream—a pinned full-height **Control** desk (`⌘1`) that can launch, inspect, and steer live tabs or background Goals, a pinned **Goals** tab (`⌘2`), and closable live tabs (`+` / `⌘T`) for interactive shells, **Claude Code**, **Codex CLI**, **Antigravity (`agy`)**, **Cursor**, and streaming service logs.
+- **Smart Auto-Verify Goals & Semantic Timeline**: Run bounded worktree goals with live NDJSON structured streaming (tool calls, reasoning, file changes, mid-flight steers). Goals automatically use **Auto-verify (≤3x)** for verifiable code changes and **Single pass** for plans, reviews, or projects without a test check—producing a proof artifact with Git diff and test evidence.
+- **Issue-Type Recipes & Project Kinds**: Built-in playbooks (`Auto`, `🐞 Bugfix`, `✨ Feature`, `🔧 Refactor`, `🗺 Plan / Spike`, `🔍 Code Review`, `🛡 Code Audit`) plus project kinds (`code`, `writing`, `video`, `general`) and 1-click **Execute Plan** / **Cross-Model Review** transitions.
 - **Multi-Model Cost & Reasoning Routing**: Choose `⚖ Balanced` (reasoning tier plans, reviews, and auto-escalates on loop stall; coding tier implements), `🧠 Max Quality`, or `⚡ Fast` across your installed CLI agents.
+- **Unified Ports, Services & Preview Proxy**: Changing a service port updates the action command, `PORT` env var, and built-in **Caddy** subdomain preview route in lockstep (with automatic stale-process cleanup on startup).
 - **Zero-Clutter Centralized Config**: Project configs live centrally under `~/.rdc/projects/<name>.yaml` and HTML artifacts under `~/.rdc/sessions/` so RDC never dirties client or open-source repos (while still honoring opt-in repo-local `rdc.yaml` files).
-- **Mobile-First & Multi-Channel Control**: Three responsive layouts (Desktop, Mobile, Kiosk), browser Voice input/briefs, Telegram bot with inline approval buttons, and shared CDP browser automation.
+- **Mobile-First & Multi-Channel Control**: Three responsive layouts (Desktop, Mobile with live-tabs pill strip + `Control | Goals | Services` bottom nav, and Kiosk), browser Voice input/briefs, Telegram bot with inline approval buttons, and shared CDP browser automation.
 
 ---
 
@@ -109,13 +110,16 @@ cd ..
          └─────────────────────────┘       └─────────────────────────┘       └─────────────────────────┘
 ```
 
-### 1. Workstreams & Channels
-Projects are organized into workstream channels (e.g. `#web-app`, `#api-service`, `#system`). Each workstream has a unified bottom scope composer with an expandable history drawer (`⌘/`), active services, Goals, and Agents.
+### 1. Workstreams, Project Control & Live Tabs
+Projects are organized into workstream channels (e.g. `#web-app`, `#api-service`, `#system`). Each workstream opens a single tabbed workbench:
+- **Control (`⌘1` / `⌘/`)**: Persistent project orchestrator desk that can inspect code, start/stop services, launch bounded Goals, and spawn, read, or send input to live terminal tabs (`open_terminal`, `read_terminal_output`, `send_to_terminal`).
+- **Goals (`⌘2`)**: Bounded background runs with structured timelines and proof artifacts.
+- **Live Tabs (`+` / `⌘T`)**: Interactive PTY sessions (`$SHELL`, `claude`, `codex`, `agy`, `cursor`) backed by surviving PTY relays, plus live streaming tabs whenever you click **Logs** on any action or service.
 
-### 2. Goals, Recipes & Multi-Model Supervision Lifecycle
-Instead of babysitting raw terminal prompts, create a **Goal** and pick a **Recipe** (`Auto`, `Bugfix`, `Feature`, `Refactor`, `Plan`, `Review`, `Audit`) and **Routing Profile** (`Balanced`, `Max Quality`, `Fast`):
+### 2. Goals, Recipes & Smart Verify-and-Retry
+Create a **Goal** and pick a **Recipe** (`Auto`, `Bugfix`, `Feature`, `Refactor`, `Plan`, `Review`, `Audit`) and **Routing Profile** (`Balanced`, `Max Quality`, `Fast`):
 1. **Working (`Timeline`)**: Live structured tool calls, reasoning, and responses stream into a responsive Semantic Timeline. You can **Queue Steer** mid-flight to inject guidance into the next verify round without interrupting the agent.
-2. **Verify-and-Retry Loop**: After each turn, RDC runs the project’s verification command (`pytest`, `npm run build`, etc.). In `Balanced` mode, if a coding model stalls on the same failure twice, RDC automatically escalates to a reasoning-tier provider to break the stall.
+2. **Smart Auto-Verify (`≤3x`) vs Single Pass**: For code goals with a verification command (`pytest`, `npm run build`, etc.), RDC automatically verifies and retries up to 3 rounds—escalating to a reasoning model on stall and failing fast on non-retryable auth/quota or runtime errors. Advisory goals (plans, reviews) or projects without a check default to a clean **Single pass**.
 3. **Needs You (`waiting`)**: When an agent hits a permission or decision gate, approve or steer from Desktop, Mobile, or Telegram.
 4. **Ready for Review (`verifying`)**: Inspect the clean markdown outcome, Git diff, and test evidence, then **Accept & Commit** in 1 click, run a **🔍 Cross-Model Review** (using a different provider family than the author), or click **⚡ Execute Plan** on advisory spikes.
 
@@ -270,6 +274,7 @@ src/remote_dev_ctrl/
 frontend/src/
 ├── layouts/                # Desktop, Mobile, and Kiosk responsive viewports
 ├── features/
+│   ├── workbench/          # Unified Control + Goals + Live Terminal/Log tabs workbench
 │   ├── sessions/           # Goal-first sessions hub, session viewer, proof artifact
 │   ├── channels/           # Workstream sidebar, chat, and live action panels
 │   ├── terminal/           # xterm.js terminal view, virtual keyboard overlay

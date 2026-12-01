@@ -83,11 +83,11 @@ Access at `http://localhost:8420` after starting the server.
 
 Switch between layouts using the layout buttons or `?layout=` URL parameter.
 
-**Desktop** — IDE-like layout with terminal on the left, tabbed sidebar on the right. Best for large screens. Keyboard shortcuts: `Cmd+T` (new terminal), `Cmd+K` (project search), `Cmd+/` (chat).
+**Desktop** — Unified 3-pane workbench: Workstreams sidebar on the left, tabbed workbench in the center (**Control**, **Goals**, live interactive terminal tabs, and streaming log tabs), and collapsible **Tools** panel on the right (Actions/Services, System, Browser). Keyboard shortcuts: `Cmd+1` (Control), `Cmd+2` (Goals), `Cmd+T` (new shell tab), `Cmd+J` (toggle terminal tab), `Cmd+K` (project search), `Cmd+/` (focus Control).
 
-**Kiosk** — Terminal fills most of the screen with a collapsible side panel. Includes voice control, chat tab, and an action bar at the bottom. Best for tablets or dedicated monitors.
+**Kiosk** — Full-viewport workbench optimized for tablets and dedicated monitors with voice control and collapsible panels.
 
-**Mobile** — Card-based layout optimized for phones. Scrollable cards for terminals, processes, tasks, chat, and browser sessions. Bottom command bar with voice input.
+**Mobile** — Slim 38px workstream top bar, horizontal **Live Tabs pill strip + `+ Tab` launcher** (for 1-tap Shell / Claude / Codex / `agy` access), and a 3-tab bottom navigation bar (**Control**, **Goals**, **Services**) with iOS safe-area support.
 
 ### Common Features
 
@@ -129,33 +129,28 @@ Group related projects into collections for quick filtering:
 
 ---
 
-## Terminals
+## Terminals & Live Tabs
 
-### Spawning Terminals
+### Spawning Interactive Tabs
 
-From the dashboard, click "+ Terminal" and pick a preset:
+From the workbench tab bar, click **`+`** (or **`+ Tab`** on mobile) to launch a tab:
 
-| Preset | Description |
+| Option | Description |
 |--------|-------------|
-| Shell | Default system shell (`$SHELL`) |
-| Claude | Claude Code CLI agent |
-| Cursor | Cursor agent |
-| Custom | Any command you configure |
-
-From CLI: `Cmd+T` (desktop layout) opens the preset picker.
+| New Shell (`Cmd+T`) | Plain login shell (`$SHELL`) |
+| Claude / Codex / `agy` / Cursor | Configured CLI agent presets from Settings |
+| New Goal | Switches to the Goals tab for a supervised background run |
 
 ### Terminal Features
 
-- **WebSocket streaming** — Real-time PTY output
-- **Auto-reconnect** — Survives page refreshes and network blips
-- **Scroll controls** — Tap/hold arrows, double-tap for page scroll
-- **Virtual keyboard** — Arrow keys, Ctrl+C, Tab, Esc, y/n buttons
-- **PID display** — Terminal tabs show process ID for identification
-- **Session persistence** — Terminal metadata survives server restarts
+- **Surviving PTY relays** — Live tabs run behind per-session PTY relays, surviving RDC server reloads and browser refreshes
+- **Raw PTY accuracy** — Coalesced WebSocket streaming and native PTY line handling keep TUI input prompts (`agy`, Claude Code, Codex) responsive while output streams
+- **Safe controls** — Use the labeled **Redraw** button to re-fit/repaint xterm without disturbing a running process; **Restart** appears only when a tab's process has exited, and `×` on the tab closes/kills it
+- **Scroll controls & virtual keyboard** — Hold-to-scroll buttons and mobile virtual keys (`↑`, `↓`, `Tab`, `Esc`, `Ctrl+C`, `y/n`)
 
 ### Attention System
 
-When a terminal is waiting for input (e.g., an MCP approval prompt), an orange "Attention" banner appears across all layouts. Click the terminal name to jump directly to it.
+When a terminal is waiting for input (e.g., an approval prompt or `y/n`), its tab dot pulses amber and an attention pill lets you jump directly to it.
 
 ## Goal Sessions, Supervision & Proof Artifacts
 
@@ -215,11 +210,12 @@ You can also add actions manually or use **Ask AI** to suggest the right command
 
 ### Service Controls
 
-- **Start** — Launch the service
+- **Start** — Launch the service (auto-installs missing `node_modules` on first start for JS projects and injects `PORT` / `VITE_API_TARGET` env vars)
 - **Stop** — Kill the service
 - **Restart** — Stop then start
 - **Attach** — Reconnect to an orphaned process (e.g., after server restart when a dev server is still running on its port)
-- **View Logs** — See stdout/stderr output
+- **Logs** — Opens a live streaming log tab right in the unified workbench with **Pause/Resume** and **Close**
+- **Unified Ports** — Editing a port in Actions or Ports syncs the service's saved port, rewrites embedded `--port`/`-p` flags, injects `PORT`, and updates Caddy preview routing together
 
 ### Command Controls
 
@@ -228,26 +224,25 @@ You can also add actions manually or use **Ask AI** to suggest the right command
 
 ---
 
-## Chat & Orchestrator
+## Project Control & Orchestrator
 
 ### Natural Language Control
 
-Type commands in the chat panel (desktop/kiosk) or command bar (mobile):
+Use the pinned **Control** tab (`Cmd+1` on Desktop, first tab on Mobile) as your persistent project command desk:
 
 ```
-open terminal for my-project
-show tasks
-create task
-switch to kiosk mode
-show activity
-project settings
+open a claude tab
+check what my shell tab is doing
+run pytest in the open shell tab
+start the frontend service
+brief me
 ```
 
 ### How It Works
 
-1. **Local matching first** — Common commands are matched instantly without an API call
-2. **Server fallback** — Complex requests go to the AI orchestrator which can execute actions server-side
-3. **Action callbacks** — The orchestrator can trigger UI actions (open terminal, switch tabs, etc.)
+1. **Local matching first** — Common commands (`brief me`, navigation) resolve instantly without an LLM round-trip
+2. **Tab-aware server tools** — Project Control can inspect files, start/stop services, launch bounded Goals, and spawn (`open_terminal`), inspect (`read_terminal_output`), or send input to (`send_to_terminal`) live interactive tabs
+3. **Live client sync** — Server-created tabs broadcast across connected devices and focus automatically on the originating client
 
 ### HomeBase and Nodes
 
