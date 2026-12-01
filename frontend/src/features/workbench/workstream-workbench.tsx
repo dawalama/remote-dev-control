@@ -2,6 +2,9 @@ import { useState, useRef, useCallback } from "react"
 import {
   Bot,
   Compass,
+  FileText,
+  Pause,
+  Play,
   Plus,
   RefreshCw,
   RotateCw,
@@ -10,11 +13,13 @@ import {
   Trash2,
   X,
 } from "lucide-react"
+import { stripAnsi } from "@/lib/utils"
 import { useStateStore, type Terminal } from "@/stores/state-store"
 import { useChannelStore, type Channel } from "@/stores/channel-store"
 import { useProjectStore } from "@/stores/project-store"
 import { useTerminalStore } from "@/stores/terminal-store"
 import { useTerminalPresetsStore } from "@/stores/terminal-presets-store"
+import { useLogsStore } from "@/stores/logs-store"
 import { useUIStore } from "@/stores/ui-store"
 import { useMountEffect } from "@/hooks/use-mount-effect"
 import { MobileChannelPanel } from "@/features/channels/mobile-channel-panel"
@@ -144,6 +149,12 @@ export function WorkstreamWorkbench({
   const presets = useTerminalPresetsStore((s) => s.presets)
   const loadPresets = useTerminalPresetsStore((s) => s.load)
 
+  const logPanes = useLogsStore((s) => s.panes)
+  const setActiveLogPane = useLogsStore((s) => s.setActivePane)
+  const closeLogPane = useLogsStore((s) => s.closePane)
+  const toggleLogPause = useLogsStore((s) => s.togglePause)
+  const refreshLogPane = useLogsStore((s) => s.refreshPane)
+
   const [launcherPos, setLauncherPos] = useState<{ top: number; left: number } | null>(null)
   const launcherOpen = launcherPos !== null
   const [spawning, setSpawning] = useState(false)
@@ -175,14 +186,21 @@ export function WorkstreamWorkbench({
     projects[0]?.name ||
     ""
 
-  // Derived active tab — automatically falls back to "control" if a terminal was killed
+  // Derived active tab — automatically falls back to "control" if a terminal or log pane was closed
   const requestedTermId = workbenchTab.startsWith("term:") ? workbenchTab.slice(5) : null
   const activeTerminal = requestedTermId
     ? workstreamTerminals.find((t) => t.id === requestedTermId) ??
       terminals.find((t) => t.id === requestedTermId) ??
       null
     : null
-  const resolvedTab = requestedTermId && !activeTerminal ? "control" : workbenchTab
+  const requestedLogId = workbenchTab.startsWith("log:") ? workbenchTab.slice(4) : null
+  const activeLogPane = requestedLogId
+    ? logPanes.find((p) => p.id === requestedLogId) ?? null
+    : null
+  const resolvedTab =
+    (requestedTermId && !activeTerminal) || (requestedLogId && !activeLogPane)
+      ? "control"
+      : workbenchTab
 
   const isControlWorking = Boolean(
     activeChannelId && orchestratorStatus[activeChannelId]?.status === "working",
@@ -286,8 +304,8 @@ export function WorkstreamWorkbench({
             )}
           </button>
 
-          {/* Divider before dynamic live terminal tabs */}
-          {workstreamTerminals.length > 0 && (
+          {/* Divider before dynamic live terminal / log tabs */}
+          {(workstreamTerminals.length > 0 || logPanes.length > 0) && (
             <div className="h-4 w-px bg-gray-800 mx-0.5 flex-shrink-0" />
           )}
 
@@ -345,6 +363,64 @@ export function WorkstreamWorkbench({
                   }`}
                   title="Close & kill terminal tab"
                   aria-label={`Close ${meta.label} tab`}
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              </div>
+            )
+          })}
+
+          {/* Dynamic Live Log Tabs (opened from Actions/Services or System Logs) */}
+          {logPanes.map((pane) => {
+            const tabKey = `log:${pane.id}`
+            const isActive = resolvedTab === tabKey
+            return (
+              <div
+                key={pane.id}
+                className={`group flex items-center gap-1.5 pl-2.5 pr-1 h-8 rounded-md text-xs font-medium transition-colors whitespace-nowrap flex-shrink-0 ${
+                  isActive
+                    ? "bg-gray-800 text-white shadow-sm ring-1 ring-gray-700/80"
+                    : "text-gray-400 hover:text-gray-200 hover:bg-gray-800/50"
+                }`}
+              >
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveLogPane(pane.id)
+                    setWorkbenchTab(tabKey)
+                  }}
+                  className="flex items-center gap-1.5 h-full min-w-0"
+                  title={`${pane.title} logs${pane.paused ? " (paused)" : ""}`}
+                >
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full flex-shrink-0 ${
+                      pane.paused ? "bg-amber-400" : "bg-sky-400"
+                    }`}
+                  />
+                  <FileText className="w-3.5 h-3.5 text-sky-400 flex-shrink-0" />
+                  <span className="truncate max-w-[140px]">{pane.title}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    const idx = logPanes.findIndex((p) => p.id === pane.id)
+                    closeLogPane(pane.id)
+                    if (resolvedTab === tabKey) {
+                      const neighbor = logPanes[idx - 1] || logPanes[idx + 1]
+                      if (neighbor && neighbor.id !== pane.id) {
+                        setActiveLogPane(neighbor.id)
+                        setWorkbenchTab(`log:${neighbor.id}`)
+                      } else {
+                        setWorkbenchTab("control")
+                      }
+                    }
+                  }}
+                  className={`p-1 rounded hover:bg-gray-700 text-gray-500 hover:text-red-300 transition-opacity ${
+                    isActive ? "opacity-80 hover:opacity-100" : "opacity-0 group-hover:opacity-100"
+                  }`}
+                  title="Close log tab"
+                  aria-label={`Close ${pane.title} log tab`}
                 >
                   <X className="w-3 h-3" />
                 </button>
@@ -461,6 +537,46 @@ export function WorkstreamWorkbench({
         </div>
 
         <div className="flex-1" />
+
+        {/* Right-aligned live log controls when viewing a log tab */}
+        {activeLogPane && (
+          <div className="flex items-center gap-1 pl-2 border-l border-gray-800 flex-shrink-0">
+            <button
+              type="button"
+              onClick={() => toggleLogPause(activeLogPane.id)}
+              className={`flex items-center gap-1 px-2 py-1 rounded text-[11px] font-medium transition-colors ${
+                activeLogPane.paused
+                  ? "bg-amber-500/15 text-amber-300 hover:bg-amber-500/25"
+                  : "text-gray-400 hover:text-gray-200 hover:bg-gray-800"
+              }`}
+              title={activeLogPane.paused ? "Resume log stream" : "Pause log stream"}
+            >
+              {activeLogPane.paused ? <Play className="w-3 h-3" /> : <Pause className="w-3 h-3" />}
+              <span>{activeLogPane.paused ? "Resume" : "Pause"}</span>
+            </button>
+            {activeLogPane.type === "task-output" && (
+              <button
+                type="button"
+                onClick={() => refreshLogPane(activeLogPane.id)}
+                className="p-1.5 rounded hover:bg-gray-800 text-gray-400 hover:text-gray-200 transition-colors"
+                title="Refresh output"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                closeLogPane(activeLogPane.id)
+                setWorkbenchTab("control")
+              }}
+              className="p-1.5 rounded hover:bg-gray-800 text-gray-400 hover:text-red-400 transition-colors"
+              title="Close log tab"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
 
         {/* Right-aligned live terminal controls when viewing a terminal tab */}
         {activeTerminal && (
@@ -616,6 +732,16 @@ export function WorkstreamWorkbench({
               }}
               className="flex-1 min-h-0"
             />
+          </div>
+        )}
+
+        {activeLogPane && resolvedTab === `log:${activeLogPane.id}` && (
+          <div className="flex-1 flex flex-col min-h-0 bg-[#11131a] overflow-hidden">
+            <pre className="flex-1 overflow-auto p-3 text-xs font-mono text-gray-200 whitespace-pre-wrap break-words leading-relaxed select-text">
+              {activeLogPane.content
+                ? stripAnsi(activeLogPane.content)
+                : "Waiting for log output…"}
+            </pre>
           </div>
         )}
       </div>

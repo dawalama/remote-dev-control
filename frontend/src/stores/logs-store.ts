@@ -1,6 +1,7 @@
 import { create } from "zustand"
 import { GET } from "@/lib/api"
 import { ManagedWebSocket } from "@/lib/ws"
+import { useUIStore } from "@/stores/ui-store"
 
 export interface LogPane {
   id: string
@@ -46,6 +47,7 @@ export const useLogsStore = create<LogsStoreState>((set, get) => ({
     )
     if (existing) {
       set({ activePaneId: existing.id, isOpen: true })
+      useUIStore.getState().setWorkbenchTab(`log:${existing.id}`)
       return
     }
 
@@ -97,6 +99,7 @@ export const useLogsStore = create<LogsStoreState>((set, get) => ({
       activePaneId: id,
       isOpen: true,
     }))
+    useUIStore.getState().setWorkbenchTab(`log:${id}`)
   },
 
   openTaskLog: (taskId, taskTitle) => {
@@ -105,6 +108,7 @@ export const useLogsStore = create<LogsStoreState>((set, get) => ({
     )
     if (existing) {
       set({ activePaneId: existing.id, isOpen: true })
+      useUIStore.getState().setWorkbenchTab(`log:${existing.id}`)
       return
     }
 
@@ -166,6 +170,7 @@ export const useLogsStore = create<LogsStoreState>((set, get) => ({
       activePaneId: id,
       isOpen: true,
     }))
+    useUIStore.getState().setWorkbenchTab(`log:${id}`)
   },
 
   openTaskOutput: async (taskId, taskTitle) => {
@@ -174,6 +179,7 @@ export const useLogsStore = create<LogsStoreState>((set, get) => ({
     )
     if (existing) {
       set({ activePaneId: existing.id, isOpen: true })
+      useUIStore.getState().setWorkbenchTab(`log:${existing.id}`)
       return
     }
 
@@ -208,12 +214,14 @@ export const useLogsStore = create<LogsStoreState>((set, get) => ({
       activePaneId: id,
       isOpen: true,
     }))
+    useUIStore.getState().setWorkbenchTab(`log:${id}`)
   },
 
   openSystemLog: () => {
     const existing = get().panes.find((p) => p.type === "system-log")
     if (existing) {
       set({ activePaneId: existing.id, isOpen: true })
+      useUIStore.getState().setWorkbenchTab(`log:${existing.id}`)
       return
     }
 
@@ -278,6 +286,7 @@ export const useLogsStore = create<LogsStoreState>((set, get) => ({
       activePaneId: id,
       isOpen: true,
     }))
+    useUIStore.getState().setWorkbenchTab(`log:${id}`)
   },
 
   closePane: (id) => {
