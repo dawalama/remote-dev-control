@@ -420,7 +420,7 @@ def _rotate_log_if_oversized(log_path: Path, max_bytes: int = 10 * 1024 * 1024) 
 
 @server_app.command("start")
 def server_start(
-    host: Annotated[str, typer.Option("--host", "-h", help="Host to bind")] = "127.0.0.1",
+    host: Annotated[Optional[str], typer.Option("--host", "-h", help="Host to bind (defaults to config server.host / 127.0.0.1)")] = None,
     port: Annotated[int, typer.Option("--port", "-p", help="Port to bind")] = 8420,
     daemon: Annotated[bool, typer.Option("--daemon", "-d", help="Run in background")] = False,
     reload: Annotated[bool, typer.Option("--reload", "-r", help="Auto-reload on changes")] = False,
@@ -434,6 +434,8 @@ def server_start(
 
     ensure_rdc_home()
     config = Config.load()
+    if host is None:
+        host = "0.0.0.0" if config.remote.provider == "lan" else (config.server.host or "127.0.0.1")
 
     # Auto-build frontend if dist is missing
     frontend_dir = Path(__file__).resolve().parent.parent.parent / "frontend"
@@ -733,7 +735,10 @@ def server_restart(
     
     # Start
     rprint("[blue]Starting server...[/blue]")
-    
+    from .server.config import Config
+    cfg = Config.load()
+    bind_host = "0.0.0.0" if cfg.remote.provider == "lan" else (cfg.server.host or "127.0.0.1")
+
     if daemon:
         log_path = get_rdc_home() / "logs" / "server.log"
         log_path.parent.mkdir(parents=True, exist_ok=True)
@@ -743,7 +748,7 @@ def server_restart(
         cmd = [
             sys.executable, "-m", "uvicorn",
             "remote_dev_ctrl.server.app:app",
-            "--host", "0.0.0.0",
+            "--host", bind_host,
             "--port", str(port),
             "--reload",
             "--reload-dir", str(reload_trigger_dir),
@@ -767,15 +772,15 @@ def server_restart(
         
         if proc.poll() is None:
             rprint(f"[green]✓[/green] Server restarted (PID {proc.pid})")
-            rprint(f"  Dashboard: http://localhost:{port}/")
+            rprint(f"  Dashboard: http://{bind_host}:{port}/")
             rprint(f"  Logs: {log_path}")
         else:
             rprint("[red]Server failed to start[/red]")
             rprint(f"Check logs: {log_path}")
     else:
         import uvicorn
-        rprint(f"[green]✓[/green] Server restarting on http://0.0.0.0:{port}")
-        uvicorn.run("remote_dev_ctrl.server.app:app", host="0.0.0.0", port=port)
+        rprint(f"[green]✓[/green] Server restarting on http://{bind_host}:{port}")
+        uvicorn.run("remote_dev_ctrl.server.app:app", host=bind_host, port=port)
 
 
 # =============================================================================
@@ -1875,6 +1880,129 @@ def wrapper_instructions(
         print(json.dumps(info, indent=2))
     else:
         rprint(Panel(info["agent_prompt"], title="Wrapper Self-Registration Prompt", border_style="cyan"))
+
+
+# =============================================================================
+# Remote connectivity (Tailscale Serve, Cloudflare Tunnel + Caddy, LAN)
+# =============================================================================
+
+remote_app = typer.Typer(help="Manage remote access providers (Tailscale, Cloudflare, LAN)")
+app.add_typer(remote_app, name="remote")
+
+
+@remote_app.command("enable")
+def remote_enable(
+    provider: Annotated[
+        str,
+        typer.Option("--provider", "-p", help="Connectivity provider: tailscale, cloudflare, or lan"),
+    ] = "tailscale",
+    port: Annotated[int, typer.Option("--port", help="Local RDC server port")] = 8420,
+    previews: Annotated[
+        bool,
+        typer.Option("--previews/--no-previews", help="For Tailscale: expose running dev servers via --https=<port>"),
+    ] = True,
+    domain: Annotated[
+        Optional[str],
+        typer.Option("--domain", help="For Cloudflare+Caddy: base preview domain (e.g. yourdomain.com)"),
+    ] = None,
+    rdc_domain: Annotated[
+        Optional[str],
+        typer.Option("--rdc-domain", help="For Cloudflare+Caddy: dashboard hostname (e.g. rdc.yourdomain.com)"),
+    ] = None,
+):
+    """Enable remote access via Tailscale Serve, Cloudflare Tunnel, or LAN."""
+    from .server.remote import enable_remote
+
+    result = enable_remote(
+        provider,
+        port=port,
+        previews=previews,
+        base_domain=domain,
+        rdc_domain=rdc_domain,
+    )
+    if not result.get("success"):
+        rprint(f"[red]✗[/red] {result.get('error', 'Failed to enable remote access')}")
+        raise typer.Exit(1)
+
+    rprint(f"[green]✓[/green] {result['message']}")
+    if result.get("url"):
+        rprint(f"   URL: [bold cyan]{result['url']}[/bold cyan]")
+    rprint(f"   Bind host: [dim]{result.get('bind_host', '127.0.0.1')}[/dim]")
+    if provider == "tailscale":
+        preview_note = "enabled (`https://<node>:<port>`)" if previews else "disabled"
+        rprint(f"   Tailnet dev previews: {preview_note}")
+        if result.get("caddy_enabled"):
+            rprint("   Cloudflare+Caddy wildcard previews: [green]also active[/green]")
+    for note in result.get("notes") or []:
+        rprint(f"   [yellow]•[/yellow] {note}")
+
+
+@remote_app.command("status")
+def remote_status(
+    as_json: Annotated[bool, typer.Option("--json", help="Output raw JSON")] = False,
+):
+    """Show current remote connectivity status across Tailscale, Cloudflare, and LAN."""
+    from .server.remote import get_remote_status
+
+    status = get_remote_status()
+    if as_json:
+        print(json.dumps(status, indent=2))
+        return
+
+    table = Table(title="RDC Remote Connectivity", show_header=True)
+    table.add_column("Layer", style="cyan")
+    table.add_column("Status")
+    table.add_column("Details", style="dim")
+
+    table.add_row(
+        "Active Provider",
+        f"[bold green]{status['provider']}[/bold green]",
+        f"Dashboard: {status['dashboard_url']} (bind {status['bind_host']}:{status['port']})",
+    )
+    ts = status["tailscale"]
+    ts_state = (
+        "[green]running[/green]"
+        if ts["running"]
+        else ("[yellow]installed (stopped)[/yellow]" if ts["installed"] else "[dim]not installed[/dim]")
+    )
+    ts_detail = (
+        f"https://{ts['dns_name']} · serve={'on' if ts['serve_active'] else 'off'} · previews={'on' if ts['previews_enabled'] else 'off'}"
+        if ts.get("dns_name")
+        else "Run `rdc remote enable --provider tailscale`"
+    )
+    table.add_row("Tailscale Serve", ts_state, ts_detail)
+
+    cf = status["cloudflare"]
+    cf_state = (
+        "[green]running[/green]"
+        if cf["running"]
+        else ("[yellow]installed (stopped)[/yellow]" if cf["installed"] else "[dim]not installed[/dim]")
+    )
+    cf_detail = (
+        f"Caddy: https://{cf['rdc_domain']} (*.{cf['base_domain']})"
+        if cf["caddy_enabled"]
+        else "Caddy wildcard previews disabled"
+    )
+    table.add_row("Cloudflare + Caddy", cf_state, cf_detail)
+
+    lan = status["lan"]
+    table.add_row(
+        "LAN",
+        "[green]active[/green]" if status["provider"] == "lan" else "[dim]local-only[/dim]",
+        lan.get("url") or "No LAN IP detected",
+    )
+    console.print(table)
+
+
+@remote_app.command("disable")
+def remote_disable():
+    """Disable remote access and lock server bind host back to 127.0.0.1."""
+    from .server.remote import disable_remote
+
+    result = disable_remote()
+    rprint(f"[green]✓[/green] {result['message']}")
+    if result.get("tailscale_reset"):
+        rprint("   Tailscale Serve rules cleared.")
 
 
 if __name__ == "__main__":

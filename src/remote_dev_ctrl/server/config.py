@@ -261,6 +261,13 @@ class CaddyConfig(BaseModel):
     listen_port: int = 8888
 
 
+class RemoteConfig(BaseModel):
+    """Remote access connectivity layer configuration."""
+    provider: str = "local"  # local | tailscale | cloudflare | lan
+    tailscale_hostname: str | None = None
+    tailscale_previews: bool = True  # expose running service ports via `tailscale serve --https=<port>`
+
+
 class KnowledgeConfig(BaseModel):
     """Configuration for collection knowledge corpora."""
     enabled: bool = False
@@ -279,6 +286,7 @@ class Config(BaseModel):
     agents: AgentsConfig = Field(default_factory=AgentsConfig)
     projects: dict[str, ProjectOverride] = Field(default_factory=dict)
     caddy: CaddyConfig = Field(default_factory=CaddyConfig)
+    remote: RemoteConfig = Field(default_factory=RemoteConfig)
     knowledge: KnowledgeConfig = Field(default_factory=KnowledgeConfig)
 
     @classmethod

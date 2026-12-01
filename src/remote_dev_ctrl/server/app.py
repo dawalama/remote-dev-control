@@ -218,6 +218,42 @@ async def lifespan(app: FastAPI):
             caddy_manager = None
             set_caddy_manager(None)
 
+    # Initialize Tailscale Serve per-port dev previews if enabled (works alongside or without Caddy)
+    if config.remote.tailscale_previews and (
+        config.remote.provider == "tailscale" or config.remote.tailscale_hostname
+    ):
+        from .remote import TailscalePreviewManager, get_tailscale_status, set_tailscale_preview_manager
+
+        ts_host = config.remote.tailscale_hostname
+        if not ts_host:
+            ts_info = get_tailscale_status()
+            if ts_info.get("running") and ts_info.get("dns_name"):
+                ts_host = ts_info["dns_name"]
+        if ts_host:
+            ts_preview_mgr = TailscalePreviewManager(hostname=ts_host)
+            if ts_preview_mgr.available:
+                set_tailscale_preview_manager(ts_preview_mgr)
+                for p in process_manager.list():
+                    if p.status.value == "running" and p.port:
+                        await ts_preview_mgr.add_route(p.id, p.port)
+
+                def _schedule_ts(coro):
+                    if main_loop.is_running():
+                        main_loop.call_soon_threadsafe(asyncio.ensure_future, coro)
+                    else:
+                        coro.close()
+
+                def on_ts_started(process_id: str, state):
+                    if state.port:
+                        _schedule_ts(ts_preview_mgr.add_route(process_id, state.port))
+
+                def on_ts_stopped(process_id: str, *args):
+                    _schedule_ts(ts_preview_mgr.remove_route(process_id))
+
+                process_manager.on("started", on_ts_started)
+                process_manager.on("stopped", on_ts_stopped)
+                process_manager.on("exited", on_ts_stopped)
+
     # Initialize orchestrator
     orchestrator = Orchestrator(
         config=config,
@@ -458,6 +494,16 @@ async def lifespan(app: FastAPI):
                 raise
             except Exception:
                 logger.exception("Caddy stop error")
+        try:
+            from .remote import get_tailscale_preview_manager, set_tailscale_preview_manager
+            ts_preview_mgr = get_tailscale_preview_manager()
+            if ts_preview_mgr:
+                await ts_preview_mgr.stop()
+                set_tailscale_preview_manager(None)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("Tailscale preview cleanup error")
         if vnc_manager:
             vnc_manager.stop_all()
         try:
@@ -9781,6 +9827,13 @@ async def caddy_status():
         "listen_port": cm._config.listen_port,
         "routes": cm.list_routes(),
     }
+
+
+@app.get("/remote/status")
+async def remote_connectivity_status():
+    """Get unified remote connectivity status (Tailscale Serve, Cloudflare+Caddy, LAN)."""
+    from .remote import get_remote_status
+    return get_remote_status()
 
 
 @app.get("/config/caddy")

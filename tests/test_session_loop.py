@@ -1085,3 +1085,86 @@ def test_terminal_waiting_for_input_ignores_idle_prompts_and_clears_on_write():
     # Sending user input clears Needs Input immediately
     sess._last_input_at = time.monotonic()
     assert tm.is_waiting_for_input(sess.id) is False
+
+
+def test_remote_connectivity_tailscale_cloudflare_lan_and_dual_previews(tmp_path, monkeypatch):
+    """rdc remote supports Tailscale Serve, Cloudflare+Caddy, and LAN, plus dual preview URLs."""
+    from types import SimpleNamespace
+    from remote_dev_ctrl.server import remote as remote_mod
+    from remote_dev_ctrl.server.config import Config
+    from remote_dev_ctrl.server.state_machine import ServerStateMachine
+
+    monkeypatch.setattr("remote_dev_ctrl.server.config.get_rdc_home", lambda: tmp_path)
+    calls: list[list[str]] = []
+
+    def fake_run(cmd, **_kwargs):
+        calls.append(cmd)
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr(remote_mod.subprocess, "run", fake_run)
+    monkeypatch.setattr(
+        remote_mod,
+        "get_tailscale_status",
+        lambda: {
+            "installed": True,
+            "binary": "/usr/local/bin/tailscale",
+            "running": True,
+            "backend_state": "Running",
+            "dns_name": "mac.tailnet.ts.net",
+            "ips": ["100.64.0.1"],
+            "serve_active": True,
+        },
+    )
+    monkeypatch.setattr(remote_mod, "find_tailscale_bin", lambda: "/usr/local/bin/tailscale")
+    monkeypatch.setattr(remote_mod, "detect_lan_ip", lambda: "192.168.1.42")
+
+    # 1. Enable Tailscale Serve -> locks bind host to 127.0.0.1 and configures serve
+    res_ts = remote_mod.enable_remote("tailscale", port=8420, previews=True)
+    assert res_ts["success"] is True
+    assert res_ts["url"] == "https://mac.tailnet.ts.net"
+    assert res_ts["bind_host"] == "127.0.0.1"
+    assert ["/usr/local/bin/tailscale", "serve", "--bg", "http://127.0.0.1:8420"] in calls
+
+    # 2. TailscalePreviewManager exposes port via --https=<port> and enriches process state
+    ts_mgr = remote_mod.TailscalePreviewManager(hostname="mac.tailnet.ts.net", binary="/usr/local/bin/tailscale")
+    url = asyncio.run(ts_mgr.add_route("proc-web", 5174))
+    assert url == "https://mac.tailnet.ts.net:5174"
+    assert ["/usr/local/bin/tailscale", "serve", "--bg", "--https=5174", "http://127.0.0.1:5174"] in calls
+
+    fake_proc = SimpleNamespace(
+        id="proc-web",
+        kind="service",
+        model_dump=lambda mode="json": {"id": "proc-web", "name": "Frontend", "port": 5174},
+    )
+    remote_mod.set_tailscale_preview_manager(ts_mgr)
+    try:
+        # Tailscale-only preview URL
+        with patch("remote_dev_ctrl.server.caddy.get_caddy_manager", return_value=None):
+            enriched = ServerStateMachine._enrich_processes([fake_proc])
+            assert enriched[0]["preview_url"] == "https://mac.tailnet.ts.net:5174"
+            assert enriched[0]["tailscale_preview_url"] == "https://mac.tailnet.ts.net:5174"
+
+        # Dual mode (Caddy + Tailscale both active): Caddy subdomain is primary, Tailscale URL also exposed
+        fake_caddy = SimpleNamespace(get_preview_url=lambda _pid: "https://app-frontend.example.com")
+        with patch("remote_dev_ctrl.server.caddy.get_caddy_manager", return_value=fake_caddy):
+            enriched_dual = ServerStateMachine._enrich_processes([fake_proc])
+            assert enriched_dual[0]["preview_url"] == "https://app-frontend.example.com"
+            assert enriched_dual[0]["tailscale_preview_url"] == "https://mac.tailnet.ts.net:5174"
+    finally:
+        asyncio.run(ts_mgr.stop())
+        remote_mod.set_tailscale_preview_manager(None)
+    assert ["/usr/local/bin/tailscale", "serve", "--https=5174", "off"] in calls
+
+    # 3. Enable LAN -> binds 0.0.0.0; Disable -> resets Tailscale Serve & locks back to 127.0.0.1
+    res_lan = remote_mod.enable_remote("lan", port=8420)
+    assert res_lan["success"] is True
+    assert res_lan["bind_host"] == "0.0.0.0"
+    assert res_lan["url"] == "http://192.168.1.42:8420"
+
+    res_off = remote_mod.disable_remote()
+    assert res_off["success"] is True
+    assert res_off["provider"] == "local"
+    assert res_off["bind_host"] == "127.0.0.1"
+    loaded = Config.load()
+    assert loaded.remote.provider == "local"
+    assert loaded.server.host == "127.0.0.1"

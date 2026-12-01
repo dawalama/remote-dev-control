@@ -151,10 +151,17 @@ RDC keeps all per-project YAML configs in `~/.rdc/projects/<name>.yaml` and sess
 
 ```bash
 # Server Management
-rdc server start [-d] [--port 8420]   # Start server (foreground or daemon)
+rdc server start [-d] [--port 8420]   # Start server (foreground or daemon; binds 127.0.0.1 by default)
 rdc server status                     # Check server PID, memory, active sessions
 rdc server restart                    # Clean restart
 rdc server stop                       # Gracefully terminate running server
+
+# Remote Connectivity (Tailscale, Cloudflare, LAN)
+rdc remote enable --provider tailscale  # Private HTTPS via Tailscale Serve (+ optional tailnet dev previews)
+rdc remote enable --provider cloudflare # Cloudflare Tunnel + Caddy wildcard subdomain previews
+rdc remote enable --provider lan        # Bind 0.0.0.0 for local network access
+rdc remote status                       # Inspect active connectivity layer & preview routes
+rdc remote disable                      # Reset remote access & lock bind host to 127.0.0.1
 
 # Projects & Workstreams
 rdc add <path> [-n name]              # Register a project directory
@@ -180,9 +187,18 @@ rdc config set-secret KEY VALUE       # Store credentials in encrypted/scrubbed 
 
 ## Remote Access & Multi-Device Control
 
-Control your workstation securely from your smartphone or laptop while away from your desk.
+Control your workstation securely from your smartphone or laptop while away from your desk. RDC separates the **connectivity layer** (`tailscale`, `cloudflare`, or `lan`) from the HomeBase runtime—and supports running both Tailscale private previews and Cloudflare + Caddy wildcard previews together.
 
-### Option A: Cloudflare Tunnel + Built-in Caddy Proxy
+### Option A: Tailscale Serve (Recommended for Personal Workstations)
+
+Zero-config private HTTPS over your tailnet—RDC stays bound to `127.0.0.1:8420` (never exposed to LAN or the public internet), and running dev servers can be previewed privately at `https://<machine>.<tailnet>.ts.net:<port>`:
+
+```bash
+rdc remote enable --provider tailscale
+rdc remote status
+```
+
+### Option B: Cloudflare Tunnel + Built-in Caddy Proxy (Wildcard Previews & Sharing)
 
 ```
 Phone / Browser ──HTTPS──> Cloudflare Tunnel ──> Caddy (:8888) ──> RDC (:8420)
@@ -208,7 +224,7 @@ Phone / Browser ──HTTPS──> Cloudflare Tunnel ──> Caddy (:8888) ─�
    cloudflared tunnel run rdc-workstation
    ```
 
-### Option B: Telegram Bot Integration
+### Option C: Telegram Bot Integration
 
 Set up an interactive bot via `@BotFather` to receive instant push alerts and control missions directly from your phone chat:
 

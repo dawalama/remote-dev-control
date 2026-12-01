@@ -952,16 +952,24 @@ class ServerStateMachine:
     
     @staticmethod
     def _enrich_processes(process_list) -> list[dict]:
-        """Serialize processes/actions, injecting preview_url from CaddyManager."""
+        """Serialize processes/actions, injecting preview URLs from Caddy and/or Tailscale Serve."""
         from .caddy import get_caddy_manager
+        from .remote import get_tailscale_preview_manager
         cm = get_caddy_manager()
+        ts = get_tailscale_preview_manager()
         result = []
         for p in process_list:
             d = p.model_dump(mode="json")
             # Ensure kind is always present as a string
             d["kind"] = p.kind.value if hasattr(p.kind, "value") else (p.kind or "service")
-            if cm:
-                d["preview_url"] = cm.get_preview_url(p.id)
+            caddy_url = cm.get_preview_url(p.id) if cm else None
+            ts_url = ts.get_preview_url(p.id) if ts else None
+            if caddy_url:
+                d["preview_url"] = caddy_url
+            elif ts_url:
+                d["preview_url"] = ts_url
+            if ts_url:
+                d["tailscale_preview_url"] = ts_url
             result.append(d)
         return result
 

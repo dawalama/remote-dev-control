@@ -168,6 +168,8 @@ ENDPOINT_PERMISSIONS: dict[tuple[str, str], Permission] = {
     
     # Audit (admin only)
     ("GET", "/audit"): Permission.TOKENS_MANAGE,
+    # Remote connectivity status
+    ("GET", "/remote/status"): Permission.STATUS_READ,
 }
 
 
