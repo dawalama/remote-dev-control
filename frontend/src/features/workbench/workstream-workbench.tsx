@@ -159,6 +159,9 @@ export function WorkstreamWorkbench({
   const [spawning, setSpawning] = useState(false)
   const [selectedLaunchProject, setSelectedLaunchProject] = useState<string>("")
   const redrawRef = useRef<(() => void) | null>(null)
+  const handleRedrawReady = useCallback((fn: () => void) => {
+    redrawRef.current = fn
+  }, [])
 
   useMountEffect(() => {
     void loadPresets()
@@ -722,9 +725,7 @@ export function WorkstreamWorkbench({
               sessionId={activeTerminal.id}
               project={activeTerminal.project}
               onSendReady={onTerminalSendReady}
-              onRedrawReady={(fn) => {
-                redrawRef.current = fn
-              }}
+              onRedrawReady={handleRedrawReady}
               className="flex-1 min-h-0"
             />
           </div>

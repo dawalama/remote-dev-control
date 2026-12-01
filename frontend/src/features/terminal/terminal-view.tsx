@@ -69,6 +69,7 @@ export function TerminalView({
   const startupTimersRef = useRef<number[]>([])
   const startupRafRef = useRef<number | null>(null)
   const connectStartedRef = useRef(false)
+  const lastSentDimsRef = useRef<{ cols: number; rows: number } | null>(null)
   const onSendReadyRef = useRef(onSendReady)
   onSendReadyRef.current = onSendReady
   const [isAtBottom, setIsAtBottom] = useState(true)
@@ -111,10 +112,33 @@ export function TerminalView({
       try {
         // First ensure the server knows our current dims, then ask it to
         // force a SIGWINCH via the rows-bounce in redraw_for_client.
+        lastSentDimsRef.current = { cols: term.cols, rows: term.rows }
         ws.send(JSON.stringify({ type: "resize", cols: term.cols, rows: term.rows }))
         ws.send(JSON.stringify({ type: "redraw" }))
       } catch {
         // Best-effort repaint trigger only.
+      }
+    }
+  }, [])
+
+  // Local-only refit & repaint (never triggers a server SIGWINCH row-bounce unless dims actually changed)
+  const localRefit = useCallback(() => {
+    const container = containerRef.current
+    const term = termRef.current
+    const fit = fitRef.current
+    const ws = wsRef.current
+    if (!container || !term || !fit) return
+    if (container.clientWidth <= 0 || container.clientHeight <= 0) return
+    try { fit.fit() } catch {}
+    try { term.refresh(0, Math.max(term.rows - 1, 0)) } catch {}
+
+    if (ws?.readyState === WebSocket.OPEN && term.cols > 0 && term.rows > 0) {
+      const prev = lastSentDimsRef.current
+      if (!prev || prev.cols !== term.cols || prev.rows !== term.rows) {
+        lastSentDimsRef.current = { cols: term.cols, rows: term.rows }
+        try {
+          ws.send(JSON.stringify({ type: "resize", cols: term.cols, rows: term.rows }))
+        } catch {}
       }
     }
   }, [])
@@ -140,24 +164,28 @@ export function TerminalView({
       // the server prepends its own reset sequence on redraw, and reset()
       // would wipe xterm's local scrollback on every reconnect.
       if (term) {
+        lastSentDimsRef.current = { cols: term.cols, rows: term.rows }
         ws.send(JSON.stringify({ type: "resize", cols: term.cols, rows: term.rows }))
       }
 
-      // After replay completes, re-fit and send resize to trigger
-      // SIGWINCH so programs like Claude Code redraw their UI.
-      const sendResize = () => {
+      // After layout settles, refit locally and only send resize if dims changed
+      const sendResizeIfChanged = () => {
         if (ws.readyState !== WebSocket.OPEN) return
         const t = termRef.current
         const f = fitRef.current
         if (t && f) {
           try { f.fit() } catch {}
           if (t.cols > 0 && t.rows > 0) {
-            ws.send(JSON.stringify({ type: "resize", cols: t.cols, rows: t.rows }))
+            const prev = lastSentDimsRef.current
+            if (!prev || prev.cols !== t.cols || prev.rows !== t.rows) {
+              lastSentDimsRef.current = { cols: t.cols, rows: t.rows }
+              ws.send(JSON.stringify({ type: "resize", cols: t.cols, rows: t.rows }))
+            }
           }
         }
       }
-      setTimeout(sendResize, 300)
-      setTimeout(sendResize, 1500)
+      setTimeout(sendResizeIfChanged, 300)
+      setTimeout(sendResizeIfChanged, 1200)
 
       // Auto-focus the terminal so keystrokes go to it immediately
       setTimeout(() => { termRef.current?.focus() }, 100)
@@ -201,10 +229,9 @@ export function TerminalView({
         term.write(event.data)
       }
 
-      // Only auto-scroll if user is already at the bottom
-      if (isAtBottomRef.current) {
-        term.scrollToBottom()
-      } else {
+      // xterm.js natively stays pinned to bottom when already at bottom; calling
+      // scrollToBottom() synchronously on every chunk fights synchronized TUI repaints.
+      if (!isAtBottomRef.current) {
         setHasNewOutput(true)
       }
     }
@@ -266,7 +293,10 @@ export function TerminalView({
       fontFamily: 'Menlo, Monaco, "Courier New", monospace',
       scrollback: 10000,
       cursorBlink: true,
-      convertEol: true,
+      // Connected to a real Unix PTY — keep convertEol false so raw-mode TUIs
+      // (Claude Code, Codex, Ink, vim) can position cursors with bare LF without
+      // snapping back to column 0 and garbling typed input during streaming.
+      convertEol: false,
       theme: XTERM_THEME,
     })
 
@@ -356,10 +386,12 @@ export function TerminalView({
         try {
           fitAddon.fit()
           connectWhenReady()
-          // Guard: don't send zero dimensions to the PTY
+          // Guard: don't send zero dimensions or redundant unchanged resizes to the PTY
           if (term.cols > 0 && term.rows > 0) {
+            const prev = lastSentDimsRef.current
             const ws = wsRef.current
-            if (ws?.readyState === WebSocket.OPEN) {
+            if (ws?.readyState === WebSocket.OPEN && (!prev || prev.cols !== term.cols || prev.rows !== term.rows)) {
+              lastSentDimsRef.current = { cols: term.cols, rows: term.rows }
               ws.send(JSON.stringify({ type: "resize", cols: term.cols, rows: term.rows }))
             }
           }
@@ -376,16 +408,16 @@ export function TerminalView({
       startupRafRef.current = requestAnimationFrame(() => {
         startupRafRef.current = null
         connectWhenReady()
-        redraw()
+        localRefit()
       })
     }
 
     // Refresh reloads and BFCache restores can leave xterm mounted before the
-    // final viewport size is stable. A short recovery window removes the need
-    // for the user to toggle fullscreen just to force the first repaint.
+    // final viewport size is stable. Use localRefit (not server SIGWINCH redraw)
+    // so focusing the window never resets an active TUI prompt mid-stream.
     const queueStartupRecovery = () => {
       startupTimersRef.current.forEach(clearTimeout)
-      startupTimersRef.current = [0, 120, 400, 1200].map((delay) =>
+      startupTimersRef.current = [0, 150, 500].map((delay) =>
         window.setTimeout(runStartupRecovery, delay)
       )
     }

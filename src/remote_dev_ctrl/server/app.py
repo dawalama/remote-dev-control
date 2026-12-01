@@ -7247,13 +7247,24 @@ async def terminal_websocket(websocket: WebSocket, session_id: str):
         return
 
     try:
-        # Sender task
+        # Sender task — coalesce bursty queued PTY chunks into single WS frames
+        # so synchronized TUI updates (CSI ? 2026) arrive intact without tearing.
         async def send_output():
             import logging
             logger = logging.getLogger(__name__)
             while not _shutdown_event.is_set():
                 try:
-                    data = await asyncio.wait_for(output_queue.get(), timeout=0.1)
+                    chunk = await asyncio.wait_for(output_queue.get(), timeout=0.1)
+                    parts = [chunk]
+                    total = len(chunk)
+                    while total < 32768 and not output_queue.empty():
+                        try:
+                            nxt = output_queue.get_nowait()
+                        except asyncio.QueueEmpty:
+                            break
+                        parts.append(nxt)
+                        total += len(nxt)
+                    data = parts[0] if len(parts) == 1 else b"".join(parts)
                     logger.debug(f"Sending {len(data)} bytes to terminal WS")
                     await websocket.send_bytes(data)
                 except asyncio.TimeoutError:
