@@ -1168,3 +1168,12 @@ def test_remote_connectivity_tailscale_cloudflare_lan_and_dual_previews(tmp_path
     loaded = Config.load()
     assert loaded.remote.provider == "local"
     assert loaded.server.host == "127.0.0.1"
+
+    # 4. Cloudflare mode keeps bind_host locked to 127.0.0.1 and preserves Caddy settings
+    res_cf = remote_mod.enable_remote("cloudflare", port=8420, base_domain="example.com", rdc_domain="rdc.example.com")
+    assert res_cf["success"] is True
+    assert res_cf["bind_host"] == "127.0.0.1"
+    assert res_cf["url"] == "https://rdc.example.com"
+    loaded_cf = Config.load()
+    assert loaded_cf.remote.provider == "cloudflare"
+    assert loaded_cf.caddy.enabled is True

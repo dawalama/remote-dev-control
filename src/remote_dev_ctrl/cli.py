@@ -1909,9 +1909,25 @@ def remote_enable(
         Optional[str],
         typer.Option("--rdc-domain", help="For Cloudflare+Caddy: dashboard hostname (e.g. rdc.yourdomain.com)"),
     ] = None,
+    yes: Annotated[
+        bool,
+        typer.Option("--yes", "-y", help="Skip interactive confirmation (e.g. Tailscale tailnet check)"),
+    ] = False,
 ):
     """Enable remote access via Tailscale Serve, Cloudflare Tunnel, or LAN."""
-    from .server.remote import enable_remote
+    from .server.remote import enable_remote, get_tailscale_status
+
+    if provider.strip().lower() == "tailscale" and not yes:
+        ts = get_tailscale_status()
+        if ts.get("running") and ts.get("dns_name"):
+            tailnet_label = ts.get("tailnet") or ts["dns_name"]
+            account_label = f" ({ts['account']})" if ts.get("account") else ""
+            rprint(f"[yellow]Active Tailscale tailnet:[/yellow] [bold]{tailnet_label}[/bold]{account_label}")
+            rprint(f"   Node URL: [cyan]https://{ts['dns_name']}[/cyan]")
+            rprint("   [dim]Tip: run `tailscale switch --list` if you need a different (personal vs work) tailnet.[/dim]")
+            if not typer.confirm("Expose RDC HomeBase on this tailnet?", default=False):
+                rprint("[dim]Cancelled.[/dim]")
+                raise typer.Exit(0)
 
     result = enable_remote(
         provider,
@@ -1965,8 +1981,9 @@ def remote_status(
         if ts["running"]
         else ("[yellow]installed (stopped)[/yellow]" if ts["installed"] else "[dim]not installed[/dim]")
     )
+    ts_tailnet = f" [{ts['tailnet']}]" if ts.get("tailnet") else ""
     ts_detail = (
-        f"https://{ts['dns_name']} · serve={'on' if ts['serve_active'] else 'off'} · previews={'on' if ts['previews_enabled'] else 'off'}"
+        f"https://{ts['dns_name']}{ts_tailnet} · serve={'on' if ts['serve_active'] else 'off'} · previews={'on' if ts['previews_enabled'] else 'off'}"
         if ts.get("dns_name")
         else "Run `rdc remote enable --provider tailscale`"
     )

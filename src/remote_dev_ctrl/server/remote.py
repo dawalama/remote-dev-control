@@ -101,6 +101,8 @@ def get_tailscale_status() -> dict:
         "running": False,
         "backend_state": None,
         "dns_name": None,
+        "tailnet": None,
+        "account": None,
         "ips": [],
         "serve_active": False,
     }
@@ -117,9 +119,17 @@ def get_tailscale_status() -> dict:
             backend_state = data.get("BackendState")
             self_node = data.get("Self") or {}
             dns_name = (self_node.get("DNSName") or "").rstrip(".") or None
+            current_tailnet = data.get("CurrentTailnet") or {}
+            tailnet_name = current_tailnet.get("Name") or None
+            users = data.get("User") or {}
+            user_id = str(self_node.get("UserID") or "")
+            user_info = users.get(user_id) if isinstance(users, dict) else None
+            account = (user_info or {}).get("LoginName") if isinstance(user_info, dict) else None
             status_info["backend_state"] = backend_state
             status_info["running"] = backend_state == "Running"
             status_info["dns_name"] = dns_name
+            status_info["tailnet"] = tailnet_name
+            status_info["account"] = account
             status_info["ips"] = list(self_node.get("TailscaleIPs") or [])
     except Exception as exc:
         status_info["error"] = str(exc)
@@ -328,6 +338,8 @@ def get_remote_status(*, config: Optional[Config] = None) -> dict:
             "installed": ts["installed"],
             "running": ts["running"],
             "dns_name": ts.get("dns_name") or cfg.remote.tailscale_hostname,
+            "tailnet": ts.get("tailnet"),
+            "account": ts.get("account"),
             "serve_active": ts.get("serve_active", False),
             "previews_enabled": cfg.remote.tailscale_previews,
             "preview_routes": ts_mgr.list_routes() if ts_mgr else [],
