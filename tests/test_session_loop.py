@@ -1051,3 +1051,37 @@ def test_caddy_manager_reaps_stale_processes_and_recreates_client(tmp_path, monk
     assert cm._client.is_closed is False
     assert (tmp_path / "caddy.pid").read_text(encoding="utf-8").strip() == "42424"
     asyncio.run(cm.stop())
+
+
+def test_terminal_waiting_for_input_ignores_idle_prompts_and_clears_on_write():
+    """Generic shell/TUI prompts must not trigger stale Needs Input; real confirmations clear on write."""
+    import time
+    from remote_dev_ctrl.server.terminal import TerminalManager, TerminalSession, TerminalStatus
+
+    tm = TerminalManager()
+    sess = TerminalSession(
+        id="term-prompt-test",
+        project="demo",
+        command="agy",
+        cwd="/tmp",
+        status=TerminalStatus.RUNNING,
+    )
+    sess._last_output_at = time.monotonic() - 10.0
+    tm._sessions[sess.id] = sess
+
+    # Normal shell prompt & TUI input lines must NOT trigger Needs Input
+    for benign in (
+        b"user@mac:~/repo $ ",
+        b"\x1b[34m> lets do both 1 and 2 ?\x1b[0m\r\n? for shortcuts",
+        b"Thought for 1m 23s\r\n> ",
+    ):
+        sess._output_buffer = bytearray(benign)
+        assert tm.is_waiting_for_input(sess.id) is False
+
+    # Explicit confirmation prompt triggers Needs Input
+    sess._output_buffer = bytearray(b"\x1b[33mDo you want to proceed? (y/n)\x1b[0m")
+    assert tm.is_waiting_for_input(sess.id) is True
+
+    # Sending user input clears Needs Input immediately
+    sess._last_input_at = time.monotonic()
+    assert tm.is_waiting_for_input(sess.id) is False

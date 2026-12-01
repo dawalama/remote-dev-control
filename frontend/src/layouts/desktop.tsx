@@ -190,7 +190,11 @@ export function DesktopLayout() {
   })
 
   const terminals = useStateStore((s) => s.terminals)
-  const attentionTerminals = terminals.filter((t) => t.waiting_for_input)
+  const workbenchTab = useUIStore((s) => s.workbenchTab)
+  // Only alert in the top banner for background tabs — never cover the tab you're already viewing
+  const attentionTerminals = terminals.filter(
+    (t) => t.waiting_for_input && workbenchTab !== `term:${t.id}`,
+  )
 
   return (
     <div className="h-app flex flex-col bg-gray-900 text-gray-100 overflow-hidden">

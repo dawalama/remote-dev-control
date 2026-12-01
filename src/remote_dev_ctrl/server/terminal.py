@@ -35,7 +35,15 @@ _RESUME_PATTERN = re.compile(
     re.IGNORECASE,
 )
 # Strip ANSI escape sequences (SGR, OSC, CSI) so they don't break regex matching
-_ANSI_ESCAPE = re.compile(r'\x1b\[[0-9;]*[a-zA-Z]|\x1b\].*?\x07|\x1b\[.*?[@-~]')
+_ANSI_ESCAPE = re.compile(r'\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-Z\\-_])')
+# Genuine interactive confirmation/approval prompts (excludes generic shell/TUI prompts like "$ ", "> ", "? ")
+_WAITING_INPUT_RE = re.compile(
+    r'(\(y/n\)|\[y/n\]|\(yes/no\)|\[yes/no\]'
+    r'|do you want to (?:proceed|continue|allow|run)'
+    r'|allow once|allow always|press enter to continue'
+    r'|continue\?|confirm\?|password:\s*$)',
+    re.IGNORECASE,
+)
 
 
 class TerminalStatus(str, Enum):
@@ -66,6 +74,7 @@ class TerminalSession:
     _buffer_max: int = 256 * 1024  # 256KB — enough for ~5K lines
     _total_bytes: int = 0
     _last_output_at: float = 0.0
+    _last_input_at: float = 0.0
 
 
 # ---------------------------------------------------------------------------
@@ -835,6 +844,7 @@ class TerminalManager:
 
         try:
             written = os.write(session.fd, data)
+            session._last_input_at = time.monotonic()
             logger.debug(f"Wrote {written} bytes to {session_id}")
             return True
         except OSError as e:
@@ -1083,21 +1093,27 @@ class TerminalManager:
         return candidates[0][2]
 
     def is_waiting_for_input(self, session_id: str) -> bool:
-        """Heuristic: is this terminal waiting for user input?"""
+        """Heuristic: is this terminal blocked on an explicit confirmation/approval prompt?"""
         session = self._sessions.get(session_id)
         if not session or session.status != TerminalStatus.RUNNING or session.is_agent:
             return False
 
-        idle_seconds = time.monotonic() - session._last_output_at
-        if idle_seconds < 3 or session._last_output_at == 0.0:
+        if session._last_output_at == 0.0:
+            return False
+        # Clear immediately once the user has sent input after the last output
+        if session._last_input_at >= session._last_output_at:
             return False
 
-        # Check last line of buffer for prompt patterns
-        last_lines = bytes(session._output_buffer[-512:]).decode("utf-8", errors="replace")
-        last_line = last_lines.rstrip().split("\n")[-1].strip()
+        idle_seconds = time.monotonic() - session._last_output_at
+        if idle_seconds < 3:
+            return False
 
-        prompt_patterns = ["$ ", "> ", "? ", "(y/n)", "(Y/n)", "approve", "confirm", "Continue?"]
-        return any(p in last_line for p in prompt_patterns)
+        raw_tail = bytes(session._output_buffer[-1024:]).decode("utf-8", errors="replace")
+        clean_tail = _ANSI_ESCAPE.sub("", raw_tail).replace("\r\n", "\n").replace("\r", "\n")
+        recent_lines = [ln.strip() for ln in clean_tail.splitlines() if ln.strip()][-3:]
+        if not recent_lines:
+            return False
+        return any(_WAITING_INPUT_RE.search(line) for line in recent_lines)
 
     def check_health(self):
         """Update internal state only. Do not mark sessions stopped here — we only set
