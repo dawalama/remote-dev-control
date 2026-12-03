@@ -2,7 +2,7 @@ import { useProjectStore } from "@/stores/project-store"
 import { useChannelStore } from "@/stores/channel-store"
 import { useStateStore } from "@/stores/state-store"
 import { useUIStore } from "@/stores/ui-store"
-import { POST } from "@/lib/api"
+import { POST, extractApiError } from "@/lib/api"
 import { Sheet } from "./sheet"
 
 const THEMES = [
@@ -62,7 +62,9 @@ export function HamburgerSheet({
     try {
       await POST("/admin/restart")
       toast("Server restarting...", "info")
-    } catch { toast("Restart failed", "error") }
+    } catch (err) {
+      toast(`Restart failed: ${extractApiError(err, "unknown error")}`, "error")
+    }
   }
 
   return (

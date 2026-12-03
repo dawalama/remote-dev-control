@@ -101,6 +101,20 @@ def detect_dev_command(project_path: str, assigned_port: Optional[int] = None) -
 class ProcessManager:
     """Manages long-running processes for projects."""
 
+    # Host runtime proxy processes that forward Docker container ports on macOS/Linux.
+    # Never send kill signals to these daemons (doing so kills Docker Desktop / the VM).
+    _DOCKER_PROXY_PREFIXES = (
+        "com.docke",
+        "com.docker",
+        "vpnkit",
+        "docker-pr",
+        "docker-proxy",
+        "orbstack",
+        "limactl",
+        "colima",
+        "qemu-system",
+    )
+
     def __init__(self):
         from .db.repositories import get_process_config_repo
         self._repo = get_process_config_repo()
@@ -108,11 +122,106 @@ class ProcessManager:
         self._processes: dict[str, ProcessConfig] = {}
         self._subprocesses: dict[str, subprocess.Popen] = {}
         self._log_files: dict[str, object] = {}
+        self._docker_containers: dict[str, dict] = {}
+        self._last_attach_error: Optional[str] = None
         self._callbacks: dict[str, list[Callable]] = {}
         self._stopping: set[str] = set()  # Processes being intentionally stopped
 
         # Load existing process states from DB
         self._load_states()
+
+    def _resolve_process(self, process_id: str) -> tuple[Optional[str], Optional[ProcessConfig]]:
+        """Look up a tracked process by exact or case-insensitive ID."""
+        if process_id in self._processes:
+            return process_id, self._processes[process_id]
+        target = process_id.lower()
+        for key, state in self._processes.items():
+            if key.lower() == target or state.id.lower() == target:
+                return key, state
+        return None, None
+
+    @classmethod
+    def _is_docker_proxy_command(cls, command: str) -> bool:
+        cmd_l = (command or "").strip().lower()
+        return any(cmd_l.startswith(prefix) or prefix in cmd_l for prefix in cls._DOCKER_PROXY_PREFIXES)
+
+    @staticmethod
+    def _is_port_accepting_connections(port: int) -> bool:
+        """Check whether a local TCP listener is accepting connections on port."""
+        import socket
+
+        for family, host in ((socket.AF_INET, "127.0.0.1"), (socket.AF_INET6, "::1")):
+            try:
+                with socket.socket(family, socket.SOCK_STREAM) as sock:
+                    sock.settimeout(0.3)
+                    if sock.connect_ex((host, port)) == 0:
+                        return True
+            except OSError:
+                continue
+        return False
+
+    @staticmethod
+    def _find_binary(name: str, fallbacks: tuple[str, ...] = ()) -> Optional[str]:
+        found = shutil.which(name)
+        if found:
+            return found
+        for candidate in fallbacks:
+            if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+                return candidate
+        return None
+
+    @classmethod
+    def _docker_bin(cls) -> Optional[str]:
+        return cls._find_binary(
+            "docker",
+            (
+                "/opt/homebrew/bin/docker",
+                "/usr/local/bin/docker",
+                "/Applications/Docker.app/Contents/Resources/bin/docker",
+                "/usr/bin/docker",
+            ),
+        )
+
+    @classmethod
+    def _lsof_bin(cls) -> Optional[str]:
+        return cls._find_binary("lsof", ("/usr/sbin/lsof", "/usr/bin/lsof"))
+
+    @classmethod
+    def _find_docker_container_for_port(cls, port: int) -> Optional[dict]:
+        """Find a running Docker container publishing the given host port."""
+        import subprocess as sp
+
+        docker_bin = cls._docker_bin()
+        if not docker_bin:
+            return None
+        try:
+            result = sp.run(
+                [
+                    docker_bin,
+                    "ps",
+                    "--filter",
+                    f"publish={port}",
+                    "--format",
+                    '{{.ID}}\t{{.Names}}\t{{.Image}}\t{{.Label "com.docker.compose.project"}}',
+                ],
+                capture_output=True,
+                text=True,
+                timeout=3,
+            )
+            if result.returncode != 0 or not result.stdout.strip():
+                return None
+            first_line = result.stdout.strip().splitlines()[0]
+            parts = first_line.split("\t")
+            if not parts or not parts[0].strip():
+                return None
+            return {
+                "container_id": parts[0].strip(),
+                "container_name": parts[1].strip() if len(parts) > 1 else parts[0].strip(),
+                "image": parts[2].strip() if len(parts) > 2 else "",
+                "compose_project": parts[3].strip() if len(parts) > 3 else "",
+            }
+        except Exception:
+            return None
 
     def _load_states(self):
         """Load persisted process states from the database."""
@@ -139,12 +248,15 @@ class ProcessManager:
                         pid=state.pid,
                     )
             elif state.status == ProcessStatus.RUNNING:
-                # Running but no PID - mark as stopped
-                state.status = ProcessStatus.STOPPED
-                self._repo.update_status(
-                    state.id, state.status.value,
-                    pid=None,
-                )
+                # Attached Docker/external service (pid=None): verify port is still live
+                still_live = bool(state.port and self._is_port_accepting_connections(state.port))
+                if not still_live:
+                    state.status = ProcessStatus.STOPPED
+                    state.pid = None
+                    self._repo.update_status(
+                        state.id, state.status.value,
+                        pid=None,
+                    )
 
             self._processes[state.id] = state
 
@@ -183,6 +295,8 @@ class ProcessManager:
         port: Optional[int] = None,
         kind: ActionKind = ActionKind.SERVICE,
         force_update: bool = False,
+        description: Optional[str] = None,
+        discovered_by: Optional[str] = None,
     ) -> ProcessConfig:
         """Register a new process configuration.
 
@@ -194,7 +308,7 @@ class ProcessManager:
         project_id = resolve_project_id(project) or ""
 
         # Check if already exists and not forcing update
-        existing = self._processes.get(process_id)
+        existing_key, existing = self._resolve_process(process_id)
         if existing and not force_update:
             # Update port if changed
             if port and existing.port != port:
@@ -202,6 +316,12 @@ class ProcessManager:
                 existing.command = command
                 self._repo.upsert(existing)
             return existing
+
+        extra_fields = {}
+        if description is not None:
+            extra_fields["description"] = description
+        if discovered_by is not None:
+            extra_fields["discovered_by"] = discovered_by
 
         state = ProcessConfig(
             id=process_id,
@@ -213,9 +333,15 @@ class ProcessManager:
             command=command,
             cwd=cwd,
             port=port,
+            **extra_fields,
         )
         self._repo.upsert(state)
-        self._processes[process_id] = state
+        # Keep dict key strictly synchronized with state.id (upsert may reuse an existing legacy ID)
+        if existing_key and existing_key != state.id:
+            self._processes.pop(existing_key, None)
+        if process_id != state.id:
+            self._processes.pop(process_id, None)
+        self._processes[state.id] = state
         return state
 
     def start(self, process_id: str, force: bool = False) -> ProcessConfig:
@@ -227,9 +353,10 @@ class ProcessManager:
         """
         from .ports import get_port_manager
 
-        state = self._processes.get(process_id)
-        if not state:
+        resolved_id, state = self._resolve_process(process_id)
+        if not state or not resolved_id:
             raise ValueError(f"Process not found: {process_id}")
+        process_id = resolved_id
 
         # Force kill any process using our port
         if force and state.port:
@@ -345,10 +472,13 @@ class ProcessManager:
         return state
 
     def stop(self, process_id: str, force: bool = False) -> ProcessConfig:
-        """Stop a running process."""
-        state = self._processes.get(process_id)
-        if not state:
+        """Stop a running process (safely stops Docker containers without killing Docker Desktop)."""
+        import subprocess as sp
+
+        resolved_id, state = self._resolve_process(process_id)
+        if not state or not resolved_id:
             raise ValueError(f"Process not found: {process_id}")
+        process_id = resolved_id
 
         if state.status != ProcessStatus.RUNNING:
             return state
@@ -359,7 +489,7 @@ class ProcessManager:
         sig = signal.SIGKILL if force else signal.SIGTERM
         killed = False
 
-        # Try to kill via subprocess reference first
+        # Try to kill via subprocess reference first (processes we spawned directly)
         process = self._subprocesses.get(process_id)
         if process:
             try:
@@ -371,17 +501,42 @@ class ProcessManager:
             except Exception as e:
                 state.error = str(e)
 
-        # If we have a PID stored, try killing that too
+        # Check if this is an attached Docker container — stop the container, NEVER the Docker daemon
+        docker_info = self._docker_containers.pop(process_id, None)
+        if not docker_info and not killed and state.port and not state.pid:
+            docker_info = self._find_docker_container_for_port(state.port)
+
+        if docker_info and not killed:
+            container_id = docker_info.get("container_id")
+            docker_bin = self._docker_bin()
+            if container_id and docker_bin:
+                try:
+                    docker_cmd = [docker_bin, "kill" if force else "stop", container_id]
+                    res = sp.run(docker_cmd, capture_output=True, text=True, timeout=15)
+                    if res.returncode == 0:
+                        killed = True
+                        logging.info(f"Stopped Docker container {container_id} for {process_id}")
+                except Exception as e:
+                    state.error = str(e)
+
+        # If we have a host PID stored, verify it's not a Docker runtime proxy before signaling
         if state.pid and not killed:
+            pid_cmd = ""
             try:
-                os.killpg(os.getpgid(state.pid), sig)
-                killed = True
-            except ProcessLookupError:
-                pass
+                ps_res = sp.run(["ps", "-p", str(state.pid), "-o", "comm="], capture_output=True, text=True, timeout=3)
+                pid_cmd = ps_res.stdout.strip()
             except Exception:
                 pass
+            if not self._is_docker_proxy_command(pid_cmd):
+                try:
+                    os.killpg(os.getpgid(state.pid), sig)
+                    killed = True
+                except ProcessLookupError:
+                    pass
+                except Exception:
+                    pass
 
-        # Last resort: find and kill any process using our port
+        # Last resort: find and kill any process using our port (Docker-safe)
         if state.port and not killed:
             self._kill_port_process(state.port, sig)
 
@@ -395,91 +550,173 @@ class ProcessManager:
         return state
 
     def get_port_process_info(self, port: int) -> dict | None:
-        """Get information about process running on a port.
+        """Get information about process or Docker container running on a port.
 
         Returns:
-            Dict with pid, command, user info or None if port is free
+            Dict with pid, command, user info (and Docker container metadata when applicable)
+            or None if port is free.
         """
         import subprocess as sp
-        try:
-            # Use lsof to find process info
-            result = sp.run(
-                ["lsof", "-i", f":{port}", "-P", "-n"],
-                capture_output=True,
-                text=True,
-                timeout=5
-            )
-            if result.stdout.strip():
-                lines = result.stdout.strip().split('\n')
-                if len(lines) > 1:  # Skip header
-                    # Prefer the LISTEN line (actual server) over clients/tunnels
-                    data_lines = lines[1:]
-                    chosen = next(
-                        (l for l in data_lines if '(LISTEN)' in l),
-                        data_lines[0]
-                    )
-                    # Parse lsof output: COMMAND PID USER FD TYPE DEVICE SIZE/OFF NODE NAME
-                    parts = chosen.split()
-                    if len(parts) >= 3:
-                        pid = int(parts[1])
-                        # Get full command line
-                        cmd_result = sp.run(
-                            ["ps", "-p", str(pid), "-o", "args="],
-                            capture_output=True,
-                            text=True,
-                            timeout=5
+
+        lsof_info: dict | None = None
+        lsof_bin = self._lsof_bin()
+        if lsof_bin:
+            try:
+                # Use lsof to find process info
+                result = sp.run(
+                    [lsof_bin, "-i", f":{port}", "-P", "-n"],
+                    capture_output=True,
+                    text=True,
+                    timeout=5
+                )
+                if result.stdout.strip():
+                    lines = result.stdout.strip().split('\n')
+                    if len(lines) > 1:  # Skip header
+                        # Prefer the LISTEN line (actual server) over clients/tunnels
+                        data_lines = lines[1:]
+                        chosen = next(
+                            (l for l in data_lines if '(LISTEN)' in l),
+                            data_lines[0]
                         )
-                        return {
-                            "pid": pid,
-                            "command": parts[0],
-                            "full_command": cmd_result.stdout.strip() if cmd_result.returncode == 0 else parts[0],
-                            "user": parts[2] if len(parts) > 2 else "unknown",
-                            "port": port
-                        }
-            return None
-        except Exception as e:
-            logging.error(f"Error getting port process info: {e}")
-            return None
+                        # Parse lsof output: COMMAND PID USER FD TYPE DEVICE SIZE/OFF NODE NAME
+                        parts = chosen.split()
+                        if len(parts) >= 3:
+                            pid = int(parts[1])
+                            full_cmd = parts[0]
+                            # Isolate `ps` lookup so failures never discard lsof's listener match
+                            try:
+                                cmd_result = sp.run(
+                                    ["ps", "-p", str(pid), "-o", "args="],
+                                    capture_output=True,
+                                    text=True,
+                                    timeout=5
+                                )
+                                if cmd_result.returncode == 0 and cmd_result.stdout.strip():
+                                    full_cmd = cmd_result.stdout.strip()
+                            except Exception:
+                                pass
+                            lsof_info = {
+                                "pid": pid,
+                                "command": parts[0],
+                                "full_command": full_cmd,
+                                "user": parts[2] if len(parts) > 2 else "unknown",
+                                "port": port,
+                            }
+            except Exception as e:
+                logging.error(f"Error getting port process info via lsof: {e}")
+
+        is_proxy = bool(
+            lsof_info
+            and (
+                self._is_docker_proxy_command(lsof_info["command"])
+                or self._is_docker_proxy_command(lsof_info["full_command"])
+            )
+        )
+
+        # If lsof saw a Docker runtime proxy (e.g. com.docker.backend on macOS / docker-proxy on Linux)
+        # or lsof returned nothing (e.g. root-owned proxy), inspect Docker containers publishing this port.
+        if is_proxy or lsof_info is None:
+            docker_info = self._find_docker_container_for_port(port)
+            if docker_info:
+                cname = docker_info["container_name"]
+                image = docker_info.get("image") or ""
+                return {
+                    "pid": None,  # Do not expose/kill host Docker daemon PID
+                    "proxy_pid": lsof_info["pid"] if lsof_info else None,
+                    "command": f"docker:{cname}",
+                    "full_command": f"docker container {cname}" + (f" ({image})" if image else ""),
+                    "user": lsof_info["user"] if lsof_info else "docker",
+                    "port": port,
+                    "is_docker": True,
+                    "docker_container_id": docker_info["container_id"],
+                    "docker_container_name": cname,
+                    "compose_project": docker_info.get("compose_project", ""),
+                }
+
+        if is_proxy and lsof_info:
+            # Docker Desktop / OrbStack / Lima proxy is listening even if `docker ps` was unavailable
+            return {
+                **lsof_info,
+                "pid": None,
+                "proxy_pid": lsof_info["pid"],
+                "is_docker": True,
+            }
+
+        if lsof_info:
+            return lsof_info
+
+        # Final fallback: TCP connect probe catches root-owned or VM-forwarded listeners invisible to lsof
+        if self._is_port_accepting_connections(port):
+            return {
+                "pid": None,
+                "command": "external",
+                "full_command": f"Listening service on port {port}",
+                "user": "unknown",
+                "port": port,
+                "is_external": True,
+            }
+
+        return None
 
     def attach_to_port(self, process_id: str, port: int) -> tuple[ProcessConfig | None, bool]:
-        """Attach to an existing process running on a port.
+        """Attach to an existing process or Docker container running on a port.
 
         Args:
             process_id: Our internal process ID to associate with
             port: Port the process is running on
 
         Returns:
-            Tuple of (Updated ProcessConfig or None, verified: True if PID found on port)
+            Tuple of (Updated ProcessConfig or None, verified: True if listener found on port)
         """
-        state = self._processes.get(process_id)
-        if not state:
+        self._last_attach_error = None
+        resolved_id, state = self._resolve_process(process_id)
+        if not state or not resolved_id:
+            self._last_attach_error = f"Action '{process_id}' is not registered (click Sync to refresh actions)"
             logging.warning(f"Process {process_id} not found in our records (known: {list(self._processes.keys())})")
             return None, False
+        process_id = resolved_id
 
         info = self.get_port_process_info(port)
         if not info:
-            logging.warning(f"No process found listening on port {port} (lsof found nothing)")
+            self._last_attach_error = f"No process or Docker container listening on port {port}"
+            logging.warning(f"No process or container found listening on port {port}")
             return None, False
 
-        # Verify the PID is alive
-        try:
-            os.kill(info["pid"], 0)
-        except (ProcessLookupError, PermissionError):
-            logging.warning(f"PID {info['pid']} found on port {port} but process is not alive/accessible")
-            return None, False
+        is_docker_or_external = bool(info.get("is_docker") or info.get("is_external") or info.get("pid") is None)
+        if not is_docker_or_external:
+            # Verify the host PID is alive (PermissionError means alive but owned by another user)
+            try:
+                os.kill(info["pid"], 0)
+            except ProcessLookupError:
+                self._last_attach_error = f"PID {info['pid']} on port {port} exited before attach completed"
+                logging.warning(f"PID {info['pid']} found on port {port} but process is no longer alive")
+                return None, False
+            except PermissionError:
+                pass
 
-        # Update state to track this external process
-        state.pid = info["pid"]
+        if info.get("is_docker") and info.get("docker_container_id"):
+            self._docker_containers[process_id] = {
+                "container_id": info["docker_container_id"],
+                "container_name": info.get("docker_container_name", ""),
+                "compose_project": info.get("compose_project", ""),
+            }
+
+        # Update state to track this external/Docker process
+        state.pid = None if is_docker_or_external else info["pid"]
         state.port = port
         state.status = ProcessStatus.RUNNING
         state.started_at = datetime.now()
+        state.error = None
         self._repo.upsert(state)
 
-        logging.info(f"Attached to existing process: {process_id} -> PID {info['pid']} on port {port}")
+        target_desc = (
+            f"Docker container {info.get('docker_container_name') or info.get('command')}"
+            if info.get("is_docker")
+            else (f"PID {info['pid']}" if info.get("pid") else "external listener")
+        )
+        logging.info(f"Attached to existing process: {process_id} -> {target_desc} on port {port}")
         self._emit("started", process_id, state)
 
-        # Note: We can't capture stdout/stderr of an already-running process,
-        # but we can monitor if it's still alive
         return state, True
 
     def attach_to_command(self, process_id: str) -> tuple[ProcessConfig | None, bool]:
@@ -491,16 +728,21 @@ class ProcessManager:
         Returns:
             Tuple of (Updated ProcessConfig or None, verified: True if match found)
         """
-        state = self._processes.get(process_id)
-        if not state:
+        self._last_attach_error = None
+        resolved_id, state = self._resolve_process(process_id)
+        if not state or not resolved_id:
+            self._last_attach_error = f"Action '{process_id}' is not registered (click Sync to refresh actions)"
             logging.warning(f"Process {process_id} not found")
             return None, False
+        process_id = resolved_id
 
         if not state.command:
+            self._last_attach_error = f"Action '{state.name}' has no command configured"
             return None, False
 
         info = self._find_process_by_command(state.command, state.cwd)
         if not info:
+            self._last_attach_error = f"No running process found matching '{state.command}'"
             logging.warning(
                 f"No running process found matching command={state.command!r} cwd={state.cwd!r}"
             )
@@ -645,23 +887,47 @@ class ProcessManager:
         return {"port": port, "killed_pids": killed_pids, "success": len(killed_pids) > 0}
 
     def _kill_port_process(self, port: int, sig: int = signal.SIGTERM) -> list[int]:
-        """Find and kill any process using the given port, including children."""
+        """Find and kill any process using the given port (stops Docker containers safely)."""
         import subprocess as sp
-        killed_pids = []
+        killed_pids: list[int] = []
+
+        # If a Docker container is publishing this port, stop the container instead of killing Docker Desktop
+        docker_info = self._find_docker_container_for_port(port)
+        docker_bin = self._docker_bin()
+        if docker_info and docker_bin:
+            try:
+                docker_cmd = [docker_bin, "kill" if sig == signal.SIGKILL else "stop", docker_info["container_id"]]
+                sp.run(docker_cmd, capture_output=True, text=True, timeout=15)
+                return killed_pids
+            except Exception:
+                pass
+
+        lsof_bin = self._lsof_bin()
+        if not lsof_bin:
+            return killed_pids
+
         try:
-            # Use lsof to find PIDs using this port
+            # Use lsof to find LISTEN PIDs using this port
             result = sp.run(
-                ["lsof", "-t", "-i", f":{port}"],
+                [lsof_bin, "-i", f":{port}", "-P", "-n"],
                 capture_output=True,
                 text=True,
                 timeout=5
             )
             if result.stdout.strip():
                 pids_to_kill = []
-                for pid_str in result.stdout.strip().split('\n'):
+                for line in result.stdout.strip().split('\n')[1:]:
+                    parts = line.split()
+                    if len(parts) < 2:
+                        continue
+                    cmd_name = parts[0]
+                    if self._is_docker_proxy_command(cmd_name):
+                        # Never signal Docker Desktop / OrbStack / Lima runtime daemons
+                        continue
                     try:
-                        pid = int(pid_str.strip())
-                        pids_to_kill.append(pid)
+                        pid = int(parts[1])
+                        if pid not in pids_to_kill:
+                            pids_to_kill.append(pid)
                         # Also find child processes using pgrep
                         child_result = sp.run(
                             ["pgrep", "-P", str(pid)],
@@ -672,7 +938,9 @@ class ProcessManager:
                         if child_result.stdout.strip():
                             for child_pid_str in child_result.stdout.strip().split('\n'):
                                 try:
-                                    pids_to_kill.append(int(child_pid_str.strip()))
+                                    child_pid = int(child_pid_str.strip())
+                                    if child_pid not in pids_to_kill:
+                                        pids_to_kill.append(child_pid)
                                 except ValueError:
                                     pass
                     except ValueError:
@@ -683,7 +951,7 @@ class ProcessManager:
                     try:
                         os.kill(pid, sig)
                         killed_pids.append(pid)
-                    except ProcessLookupError:
+                    except (ProcessLookupError, PermissionError):
                         pass
         except Exception:
             pass
@@ -765,14 +1033,16 @@ class ProcessManager:
         return "\n".join(logs.split("\n")[-10:])
 
     def get(self, process_id: str) -> Optional[ProcessConfig]:
-        """Get a process by ID."""
-        return self._processes.get(process_id)
+        """Get a process by ID (case-insensitive fallback)."""
+        _, state = self._resolve_process(process_id)
+        return state
 
     def remove(self, process_id: str) -> None:
         """Remove a non-running process from tracking."""
-        state = self._processes.get(process_id)
-        if state and state.status != ProcessStatus.RUNNING:
-            self._processes.pop(process_id, None)
+        resolved_id, state = self._resolve_process(process_id)
+        if state and resolved_id and state.status != ProcessStatus.RUNNING:
+            self._processes.pop(resolved_id, None)
+            self._docker_containers.pop(resolved_id, None)
 
     def list(self, project: Optional[str] = None) -> list[ProcessConfig]:
         """List all processes, optionally filtered by project."""
@@ -786,10 +1056,32 @@ class ProcessManager:
         return [p for p in self._processes.values() if p.status == ProcessStatus.RUNNING]
 
     def get_logs(self, process_id: str, lines: int = 100) -> str:
-        """Get recent log lines for a process."""
-        state = self._processes.get(process_id)
-        if not state:
+        """Get recent log lines for a process (or attached Docker container)."""
+        import subprocess as sp
+
+        resolved_id, state = self._resolve_process(process_id)
+        if not state or not resolved_id:
             return ""
+
+        # If attached to a Docker container (no local subprocess log), read `docker logs`
+        docker_info = self._docker_containers.get(resolved_id)
+        if not docker_info and state.status == ProcessStatus.RUNNING and state.port and not state.pid:
+            docker_info = self._find_docker_container_for_port(state.port)
+
+        docker_bin = self._docker_bin()
+        if docker_info and docker_bin and resolved_id not in self._subprocesses:
+            try:
+                res = sp.run(
+                    [docker_bin, "logs", "--tail", str(lines), docker_info["container_id"]],
+                    capture_output=True,
+                    text=True,
+                    timeout=5,
+                )
+                combined = "\n".join(part for part in (res.stdout, res.stderr) if part)
+                if combined.strip():
+                    return combined
+            except Exception:
+                pass
 
         log_path = state.log_path()
         if not log_path.exists():
@@ -899,34 +1191,41 @@ class ProcessManager:
         # Fallback: heuristics for discovered commands
         # (kept simple - for imported projects without rdc.yml)
 
-        # npm/pnpm wrappers do not identify the underlying framework. Preserve
+        # Makefile & Docker Compose commands: pass PORT via env so compose
+        # "${PORT:-3000}:3000" and Makefile targets automatically honor it.
+        if re.match(r"^(?:make|docker\s+compose|docker-compose)\b", cmd):
+            return f"PORT={port} {cmd}"
+
+        # npm/pnpm/yarn/bun wrappers do not identify the underlying framework. Preserve
         # the project script and pass the assigned port through the environment.
-        if cmd in ("npm run dev", "pnpm dev"):
+        if re.match(
+            r"^(?:npm\s+(?:run\s+)?|pnpm\s+(?:run\s+)?|yarn\s+(?:run\s+)?|bun\s+(?:run\s+)?)(?:dev|start|serve|preview)\b",
+            cmd,
+        ):
             return f"PORT={port} {cmd}"
 
-        if cmd in ("npm start", "pnpm start"):
-            return f"PORT={port} {cmd}"
-
-        # Direct tool invocations
-        if "uvicorn" in cmd:
-            cmd = re.sub(r'--port\s*\d+', '', cmd).strip()
+        # Direct tool invocations (word boundaries prevent false matches on target/service names)
+        if re.search(r"\buvicorn\b", cmd):
+            cmd = re.sub(r'--port[=\s]+\d+', '', cmd).strip()
             return f"{cmd} --port {port}"
 
-        if "vite" in cmd:
-            cmd = re.sub(r'--port\s*\d+', '', cmd).strip()
+        if re.search(r"\bvite\b", cmd):
+            cmd = re.sub(r'--port[=\s]+\d+', '', cmd).strip()
             return f"{cmd} --port {port}"
 
-        if "next" in cmd:
-            cmd = re.sub(r'-p\s*\d+', '', cmd).strip()
+        if re.search(r"\bnext\b", cmd):
+            cmd = re.sub(r'(?:^|\s)-p[=\s]+\d+', '', cmd).strip()
             return f"{cmd} -p {port}"
 
-        if "flask" in cmd:
-            cmd = re.sub(r'--port\s*\d+', '', cmd).strip()
+        if re.search(r"\bflask\b", cmd):
+            cmd = re.sub(r'--port[=\s]+\d+', '', cmd).strip()
             return f"{cmd} --port {port}"
 
-        if "runserver" in cmd:
-            cmd = re.sub(r'runserver\s*\d*', 'runserver', cmd).strip()
-            return f"{cmd} {port}"
+        if re.search(r"\brunserver\b", cmd):
+            host_match = re.search(r"\brunserver\s+([\d.]+):\d+\b", cmd)
+            host_prefix = f"{host_match.group(1)}:" if host_match else ""
+            cmd = re.sub(r'\brunserver(?:\s+(?:[\d.]+:)?\d+)?', 'runserver', cmd).strip()
+            return f"{cmd} {host_prefix}{port}"
 
         # Generic fallback: PORT env var
         return f"PORT={port} {cmd}"
@@ -967,7 +1266,7 @@ class ProcessManager:
             updated = re.sub(rf'--port[=\s]+{old_port}\b', f'--port {new_port}', updated)
             updated = re.sub(rf'-p[=\s]+{old_port}\b', f'-p {new_port}', updated)
             updated = re.sub(rf'\bPORT={old_port}\b', f'PORT={new_port}', updated)
-            updated = re.sub(rf'runserver\s+{old_port}\b', f'runserver {new_port}', updated)
+            updated = re.sub(rf'(runserver\s+(?:[\d.]+:)?){old_port}\b', rf'\g<1>{new_port}', updated)
             if updated != cmd:
                 return updated
 

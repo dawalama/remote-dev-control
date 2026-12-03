@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import logging
+import re
 from pathlib import Path
 from typing import Optional
 
@@ -10,6 +12,8 @@ from pydantic import BaseModel
 
 from ..project_detection import detect_node_framework, detect_script_port
 from ..llm import ollama_generate
+
+logger = logging.getLogger(__name__)
 
 
 class DiscoveredProcess(BaseModel):
@@ -57,9 +61,41 @@ def read_project_files(project_path: str) -> dict[str, str]:
     return files
 
 
+def _validate_config_processes(
+    raw_processes: list[DiscoveredProcess],
+    project_path: Path,
+    config_path: Path,
+) -> list[DiscoveredProcess]:
+    """Filter out invalid/stale entries (empty commands or non-existent cwd directories)."""
+    valid: list[DiscoveredProcess] = []
+    for proc in raw_processes:
+        if not (proc.command or "").strip():
+            logger.warning(
+                "Skipping action '%s' from %s: empty command",
+                proc.name,
+                config_path,
+            )
+            continue
+        if proc.cwd:
+            resolved_cwd = Path(proc.cwd) if Path(proc.cwd).is_absolute() else (project_path / proc.cwd)
+            if not resolved_cwd.is_dir():
+                logger.warning(
+                    "Skipping action '%s' from %s: cwd '%s' does not exist (%s)",
+                    proc.name,
+                    config_path,
+                    proc.cwd,
+                    resolved_cwd,
+                )
+                continue
+        valid.append(proc)
+    return valid
+
+
 def load_adt_config(
     project_path: str,
     project_name: str | None = None,
+    *,
+    skip_scaffold_defaults: bool = False,
 ) -> list[DiscoveredProcess] | None:
     """Load processes/actions from centralized ~/.rdc/projects/<name>.yaml or repo-local rdc.yaml.
 
@@ -71,6 +107,10 @@ def load_adt_config(
     1. ``actions:`` array — new format with ``kind`` per entry (service/command)
     2. ``processes:`` array — legacy format, all entries become kind=service
     3. ``dev:`` flat section — single dev server shorthand
+
+    Entries with empty commands or non-existent ``cwd`` directories are skipped
+    with a warning; if no valid entries remain, returns ``None`` so live discovery
+    can take over.
     """
     from .config import project_config_path
 
@@ -88,18 +128,27 @@ def load_adt_config(
                 import yaml
                 config = yaml.safe_load(config_path.read_text())
 
-                if not config:
+                if not isinstance(config, dict):
                     continue
 
-                processes = []
+                if skip_scaffold_defaults and config.get("generated_by") == "scaffold":
+                    logger.info(
+                        "Skipping scaffold-generated config %s during forced rediscovery",
+                        config_path,
+                    )
+                    continue
+
+                raw_processes: list[DiscoveredProcess] = []
 
                 # Format 1: actions array (new — supports kind)
-                if "actions" in config:
+                if "actions" in config and isinstance(config["actions"], list):
                     for entry in config["actions"]:
+                        if not isinstance(entry, dict):
+                            continue
                         kind = entry.get("kind", "service")
                         if kind not in ("service", "command"):
                             continue  # skip unknown kinds (e.g. future workflow)
-                        processes.append(DiscoveredProcess(
+                        raw_processes.append(DiscoveredProcess(
                             name=entry.get("name", "unnamed"),
                             command=entry.get("command", ""),
                             description=entry.get("description", ""),
@@ -109,9 +158,11 @@ def load_adt_config(
                         ))
 
                 # Format 2: explicit processes array (legacy — all service)
-                elif "processes" in config:
+                elif "processes" in config and isinstance(config["processes"], list):
                     for proc in config["processes"]:
-                        processes.append(DiscoveredProcess(
+                        if not isinstance(proc, dict):
+                            continue
+                        raw_processes.append(DiscoveredProcess(
                             name=proc.get("name", "unnamed"),
                             command=proc.get("command", ""),
                             description=proc.get("description", ""),
@@ -124,21 +175,28 @@ def load_adt_config(
                 elif "dev" in config and isinstance(config["dev"], dict):
                     dev = config["dev"]
                     if dev.get("command"):
-                        project_name = config.get("name", "dev")
-                        processes.append(DiscoveredProcess(
-                            name=project_name,
+                        dev_name = config.get("name", "dev")
+                        raw_processes.append(DiscoveredProcess(
+                            name=dev_name,
                             command=dev["command"],
-                            description=config.get("description", f"Dev server for {project_name}"),
+                            description=config.get("description", f"Dev server for {dev_name}"),
                             default_port=dev.get("port"),
                             cwd=dev.get("cwd"),
                             kind="service",
                         ))
 
+                processes = _validate_config_processes(raw_processes, path, config_path)
                 if processes:
-                    print(f"Loaded {len(processes)} actions from {config_name}")
+                    print(f"Loaded {len(processes)} actions from {config_path}")
                     return processes
+                if raw_processes:
+                    logger.warning(
+                        "All %d action(s) in %s were invalid; falling back to live discovery",
+                        len(raw_processes),
+                        config_path,
+                    )
             except Exception as e:
-                print(f"Failed to load {config_name}: {e}")
+                print(f"Failed to load {config_path}: {e}")
 
     return None
 
@@ -243,12 +301,13 @@ def deduplicate_processes(processes: list[DiscoveredProcess]) -> list[Discovered
         if cmd_normalized in seen_commands:
             continue
         
-        # Skip obvious non-dev scripts that slipped through
-        skip_patterns = ['test', 'lint', 'build', 'seed', 'migrate', 'generate', 'typecheck', 'format', 'clean']
-        if any(pattern in name for pattern in skip_patterns):
-            continue
-        if any(pattern in cmd for pattern in skip_patterns):
-            continue
+        # Skip obvious non-dev scripts that slipped through as services
+        if p.kind == "service":
+            skip_patterns = ['test', 'lint', 'build', 'seed', 'migrate', 'generate', 'typecheck', 'format', 'clean']
+            if any(pattern in name for pattern in skip_patterns):
+                continue
+            if any(pattern in cmd for pattern in skip_patterns):
+                continue
         
         # Skip if name is just a tool name that's redundant with another entry
         # e.g., "uvicorn" when we already have "api" or "backend"
@@ -312,12 +371,62 @@ def _node_process_from_package(
     return None
 
 
+def _detect_compose_app_port(compose_text: str, default: int = 3000) -> int:
+    """Extract the first non-database host/container port from docker-compose.yml."""
+    db_ports = {5432, 3306, 6379, 27017, 9200}
+    # Match patterns like "${PORT:-3000}:3000", "3000:3000", "8000:8000"
+    for match in re.finditer(r'(?:\$\{[^:}]+:-(\d+)\}|"?(\d+)):(\d+)', compose_text):
+        port = int(match.group(1) or match.group(2) or match.group(3))
+        if port not in db_ports:
+            return port
+    return default
+
+
+def _parse_makefile_targets_from_text(makefile_text: str) -> set[str]:
+    targets: set[str] = set()
+    for line in makefile_text.splitlines():
+        match = re.match(r"^([A-Za-z0-9][A-Za-z0-9_.-]*)\s*:(?!=)", line)
+        if match and not match.group(1).startswith("."):
+            targets.add(match.group(1))
+    return targets
+
+
 def analyze_with_heuristics(project_path: str, files: dict[str, str]) -> list[DiscoveredProcess]:
     """Fallback heuristic-based discovery without LLM."""
     processes = []
     path = Path(project_path)
-    
-    # Check root package.json
+
+    compose_text = files.get("docker-compose.yml") or files.get("docker-compose.yaml") or ""
+    makefile_text = files.get("Makefile") or ""
+    makefile_targets = _parse_makefile_targets_from_text(makefile_text) if makefile_text else set()
+    has_docker_makefile_dev = bool(
+        compose_text and "dev" in makefile_targets and "docker" in makefile_text.lower()
+    )
+
+    # Check Makefile + Docker Compose dev workflow first when Makefile drives docker compose
+    if has_docker_makefile_dev:
+        fallback_port = 3000 if "package.json" in files else 8000
+        docker_port = _detect_compose_app_port(compose_text, default=fallback_port)
+        processes.append(DiscoveredProcess(
+            name="dev",
+            command="PORT=${PORT} make dev",
+            description="Dev server (Docker / Makefile)",
+            default_port=docker_port,
+            kind="service",
+        ))
+        for target_name, desc in (
+            ("db-migrate", "Run database migrations"),
+            ("db-seed", "Seed database"),
+        ):
+            if target_name in makefile_targets:
+                processes.append(DiscoveredProcess(
+                    name=target_name,
+                    command=f"make {target_name}",
+                    description=desc,
+                    kind="command",
+                ))
+
+    # Check root package.json (skip duplicate root app server if Makefile+Docker already handles dev)
     if "package.json" in files:
         try:
             pkg = json.loads(files["package.json"])
@@ -327,14 +436,15 @@ def analyze_with_heuristics(project_path: str, files: dict[str, str]) -> list[Di
                 **pkg.get("devDependencies", {}),
             }
 
-            node_process = _node_process_from_package(
-                name="app",
-                scripts=scripts,
-                dependencies=dependencies,
-            )
-            if node_process:
-                processes.append(node_process)
-            
+            if not has_docker_makefile_dev:
+                node_process = _node_process_from_package(
+                    name="app",
+                    scripts=scripts,
+                    dependencies=dependencies,
+                )
+                if node_process:
+                    processes.append(node_process)
+
             # Look for worker scripts
             for script_name, script_cmd in scripts.items():
                 if "worker" in script_name.lower():
@@ -345,7 +455,34 @@ def analyze_with_heuristics(project_path: str, files: dict[str, str]) -> list[Di
                     ))
         except json.JSONDecodeError:
             pass
-    
+
+    # Check root Python servers (FastAPI / Django) when no root server was discovered yet
+    if not processes:
+        if (path / "manage.py").is_file():
+            dj_cmd = (
+                "uv run python manage.py runserver 0.0.0.0:${PORT}"
+                if "pyproject.toml" in files
+                else "python manage.py runserver 0.0.0.0:${PORT}"
+            )
+            processes.append(DiscoveredProcess(
+                name="server",
+                command=dj_cmd,
+                description="Django dev server",
+                default_port=8000,
+                kind="service",
+            ))
+        elif "pyproject.toml" in files and (
+            (path / "app" / "main.py").is_file() or (path / "main.py").is_file()
+        ):
+            target_mod = "app.main:app" if (path / "app" / "main.py").is_file() else "main:app"
+            processes.append(DiscoveredProcess(
+                name="server",
+                command=f"uv run uvicorn {target_mod} --reload --port ${{PORT}}",
+                description="API server",
+                default_port=8000,
+                kind="service",
+            ))
+
     # Check subdirectories
     for subdir in ["frontend", "backend", "client", "server", "api", "web", "app", "worker", "workers"]:
         pkg_key = f"{subdir}/package.json"
@@ -366,7 +503,7 @@ def analyze_with_heuristics(project_path: str, files: dict[str, str]) -> list[Di
                 )
                 if node_process:
                     processes.append(node_process)
-                
+
                 # Check for worker scripts in subdirs
                 for script_name in scripts:
                     if "worker" in script_name.lower():
@@ -378,10 +515,13 @@ def analyze_with_heuristics(project_path: str, files: dict[str, str]) -> list[Di
                         ))
             except json.JSONDecodeError:
                 pass
-        
+
         # Check for Python
         pyproject_key = f"{subdir}/pyproject.toml"
         if pyproject_key in files or (path / subdir / "main.py").exists():
+            # Skip app/main.py when root pyproject.toml already registered it as root server
+            if subdir == "app" and any(p.name == "server" and not p.cwd for p in processes):
+                continue
             port = 8000 if subdir in ["backend", "server", "api"] else 8080
             processes.append(DiscoveredProcess(
                 name=subdir,
@@ -390,7 +530,28 @@ def analyze_with_heuristics(project_path: str, files: dict[str, str]) -> list[Di
                 default_port=port,
                 cwd=subdir,
             ))
-    
+
+    # Fallback: standalone Makefile dev target or docker-compose.yml when nothing else matched
+    if not processes:
+        if "dev" in makefile_targets:
+            port = _detect_compose_app_port(compose_text, default=3000) if compose_text else 3000
+            processes.append(DiscoveredProcess(
+                name="dev",
+                command="PORT=${PORT} make dev",
+                description="Dev server (Makefile)",
+                default_port=port,
+                kind="service",
+            ))
+        elif compose_text:
+            port = _detect_compose_app_port(compose_text, default=3000)
+            processes.append(DiscoveredProcess(
+                name="dev",
+                command="PORT=${PORT} docker compose up --build",
+                description="Docker Compose dev stack",
+                default_port=port,
+                kind="service",
+            ))
+
     return processes
 
 
@@ -533,11 +694,18 @@ def detect_stack(project_path: str) -> dict:
     }
 
 
-def discover_processes(project_name: str, project_path: str, use_llm: bool = True) -> list[DiscoveredProcess]:
+def discover_processes(
+    project_name: str,
+    project_path: str,
+    use_llm: bool = True,
+    *,
+    ignore_config: bool = False,
+    skip_scaffold_defaults: bool = False,
+) -> list[DiscoveredProcess]:
     """Discover all runnable processes for a project.
     
     Priority:
-    1. rdc.yml config file (explicit, user-defined)
+    1. rdc.yml config file (explicit, user-defined) — unless ``ignore_config=True``
     2. LLM analysis (smart discovery)
     3. Heuristics (fallback, merged with LLM results)
     
@@ -545,14 +713,21 @@ def discover_processes(project_name: str, project_path: str, use_llm: bool = Tru
         project_name: Name of the project
         project_path: Path to project root
         use_llm: Whether to use LLM for smart discovery (falls back to heuristics if fails)
+        ignore_config: Skip centralized and repo-local YAML configs altogether
+        skip_scaffold_defaults: Skip YAML configs marked ``generated_by: scaffold``
     
     Returns:
         List of discovered processes
     """
     # First priority: check for centralized ~/.rdc/projects/<name>.yaml or repo-local rdc.yml
-    rdc_processes = load_adt_config(project_path, project_name=project_name)
-    if rdc_processes:
-        return rdc_processes
+    if not ignore_config:
+        rdc_processes = load_adt_config(
+            project_path,
+            project_name=project_name,
+            skip_scaffold_defaults=skip_scaffold_defaults,
+        )
+        if rdc_processes:
+            return rdc_processes
     
     # Second priority: LLM + heuristics discovery
     files = read_project_files(project_path)

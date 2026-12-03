@@ -124,14 +124,6 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         logger.warning(f"Failed to reconcile agent runs on startup: {e}")
 
-    try:
-        from .session_manager import get_session_manager
-        recovered_sessions = get_session_manager().reconcile_orphaned_sessions()
-        if recovered_sessions:
-            logger.info(f"Reconciled {recovered_sessions} orphaned running session(s) on startup")
-    except Exception as e:
-        logger.warning(f"Failed to reconcile sessions on startup: {e}")
-
     # Ensure the #system workstream exists — control-plane intent routing
     # depends on it. Migration seeds it on fresh DBs; this is a belt-and-
     # braces check for older DBs or post-deletion recovery.
@@ -444,6 +436,16 @@ async def lifespan(app: FastAPI):
     from .terminal import get_terminal_manager as _get_tm
     from .state_machine import get_state_machine
     await _get_tm().rediscover_sessions()
+
+    # Reconcile orphaned sessions AFTER relay rediscovery so sessions whose
+    # terminal relays survived the restart stay in 'running' state.
+    try:
+        from .session_manager import get_session_manager
+        recovered_sessions = get_session_manager().reconcile_orphaned_sessions()
+        if recovered_sessions:
+            logger.info(f"Reconciled {recovered_sessions} orphaned running session(s) on startup")
+    except Exception as e:
+        logger.warning(f"Failed to reconcile sessions on startup: {e}")
 
     def _schedule_broadcast_on_stop(_session_id: str):
         try:
@@ -3195,21 +3197,24 @@ async def attach_to_process(process_id: str, port: int | None = None):
     if port is not None:
         state, verified = process_manager.attach_to_port(process_id, port)
         if not state or not verified:
-            raise HTTPException(
-                status_code=400,
-                detail=f"No running process found on port {port} — nothing to attach to",
+            detail = (
+                getattr(process_manager, "_last_attach_error", None)
+                or f"No running process found on port {port} — nothing to attach to"
             )
+            raise HTTPException(status_code=400, detail=detail)
+        target_label = f"PID {state.pid}" if state.pid else "Docker/external listener"
         event_repo.log(
             "process.attached",
-            message=f"Attached {process_id} to PID {state.pid} on port {port}",
+            message=f"Attached {state.id} to {target_label} on port {port}",
         )
     else:
         state, verified = process_manager.attach_to_command(process_id)
         if not state or not verified:
-            raise HTTPException(
-                status_code=400,
-                detail="No running process found matching this action's command — nothing to attach to",
+            detail = (
+                getattr(process_manager, "_last_attach_error", None)
+                or "No running process found matching this action's command — nothing to attach to"
             )
+            raise HTTPException(status_code=400, detail=detail)
         event_repo.log(
             "process.attached",
             message=f"Attached {process_id} to PID {state.pid} by command match",
@@ -3309,16 +3314,32 @@ Recent logs:
 
 
 @app.post("/projects/{project}/detect-actions")
-async def detect_project_processes(project: str, use_llm: bool = True, force_rediscover: bool = False):
-    """Auto-detect and register dev processes for a project.
-    
-    Uses cached discovery if available, or LLM (Ollama) for fresh discovery.
-    Set force_rediscover=True to bypass cache and re-run LLM.
+async def detect_project_processes(
+    project: str,
+    use_llm: bool = True,
+    force_rediscover: bool = False,
+    ignore_config: bool = False,
+):
+    """Auto-detect and register dev processes/actions for a project.
+
+    Priority:
+      1. Centralized ``~/.rdc/projects/<name>.yaml`` or repo-local ``rdc.yaml``
+         (validated against on-disk ``cwd`` directories; scaffold defaults marked
+         ``generated_by: scaffold`` are bypassed when ``force_rediscover=True``
+         so live discovery can refresh them, unless live discovery finds nothing).
+      2. DB cache (unless ``force_rediscover=True``).
+      3. Live LLM + heuristic discovery.
+
+    Set ``ignore_config=True`` to bypass YAML config files completely.
     """
-    from .process_discovery import discover_processes, DiscoveredProcess
+    from .process_discovery import (
+        discover_processes,
+        DiscoveredProcess,
+        load_adt_config as load_project_rdc_config,
+    )
     from .ports import get_port_manager
     from .db.repositories import get_process_config_repo, get_project_repo
-    from .db.models import ProcessConfig
+    from .db.models import ActionKind as AK
 
     # Look up project in DB
     db_proj = get_project_repo().get(project)
@@ -3331,44 +3352,29 @@ async def detect_project_processes(project: str, use_llm: bool = True, force_red
     # Resolve project name to UUID for DB operations
     proj_uuid = resolve_project_id(project) or _ensure_project_in_db(project)
 
-    # If forcing rediscovery, clear old cached configs for this project
+    # Snapshot existing configs so stale entries & port assignments can be cleaned up
+    previous_configs = process_config_repo.list(proj_uuid)
+
+    # If forcing rediscovery, clear old cached configs and in-memory entries for this project
     if force_rediscover:
         process_config_repo.delete_by_project(proj_uuid)
-
-        # Also remove in-memory entries for this project
         for proc in list(process_manager.list(project=project)):
             process_manager.remove(proc.id)
 
-    # Priority 1: Check centralized ~/.rdc/projects/<name>.yaml or repo-local rdc.yaml first
-    from .process_discovery import load_adt_config as load_project_rdc_config
-    discovered = load_project_rdc_config(project_path, project_name=project) or []
-    from_cache = False
+    # Priority 1: Check centralized ~/.rdc/projects/<name>.yaml or repo-local rdc.yaml
+    discovered: list[DiscoveredProcess] = []
+    method = "rdc.yaml"
+    if not ignore_config:
+        discovered = (
+            load_project_rdc_config(
+                project_path,
+                project_name=project,
+                skip_scaffold_defaults=force_rediscover,
+            )
+            or []
+        )
 
-    if discovered:
-        # rdc.yaml found — update DB cache and remove stale entries
-        rdc_ids = {f"{project}-{proc.name}".lower().replace(" ", "-") for proc in discovered}
-
-        # Remove DB configs, in-memory processes, and port assignments not in rdc.yaml
-        existing_configs = process_config_repo.list(proj_uuid)
-        for cfg in existing_configs:
-            if cfg.id not in rdc_ids:
-                process_config_repo.delete(cfg.id)
-                process_manager.remove(cfg.id)
-                # Clean up stale port assignment
-                port_manager.release_port(project, cfg.name)
-
-        for proc in discovered:
-            process_config_repo.upsert(ProcessConfig(
-                id=f"{project}-{proc.name}",
-                project_id=proj_uuid,
-                name=proc.name,
-                command=proc.command,
-                cwd=proc.cwd,
-                port=proc.default_port,
-                description=proc.description,
-                discovered_by="rdc.yaml",
-            ))
-    else:
+    if not discovered:
         # Priority 2: Check DB cache (unless forcing rediscovery)
         if not force_rediscover:
             configs = process_config_repo.list(proj_uuid)
@@ -3380,67 +3386,89 @@ async def detect_project_processes(project: str, use_llm: bool = True, force_red
                         description=cfg.description or "",
                         default_port=cfg.port,
                         cwd=cfg.cwd,
+                        kind=cfg.kind.value if hasattr(cfg.kind, "value") else (cfg.kind or "service"),
                     )
                     for cfg in configs
                 ]
-                from_cache = True
+                method = "cache"
 
-        # Priority 3: LLM / heuristic discovery
+        # Priority 3: Live LLM / heuristic discovery (bypass config since we already checked it)
         if not discovered:
-            discovered = discover_processes(project, project_path, use_llm=use_llm)
+            discovered = discover_processes(
+                project,
+                project_path,
+                use_llm=use_llm,
+                ignore_config=True,
+            )
+            method = "llm" if use_llm else "heuristics"
 
-            # Save to DB cache
-            if discovered:
-                for proc in discovered:
-                    process_config_repo.upsert(ProcessConfig(
-                        id=f"{project}-{proc.name}",
-                        project_id=proj_uuid,
-                        name=proc.name,
-                        command=proc.command,
-                        cwd=proc.cwd,
-                        port=proc.default_port,
-                        description=proc.description,
-                        discovered_by="llm" if use_llm else "heuristics",
-                    ))
-    
+            # If forced rediscovery bypassed a scaffold YAML and live discovery found nothing,
+            # fall back to the validated scaffold config rather than leaving 0 actions.
+            if not discovered and force_rediscover and not ignore_config:
+                discovered = (
+                    load_project_rdc_config(
+                        project_path,
+                        project_name=project,
+                        skip_scaffold_defaults=False,
+                    )
+                    or []
+                )
+                if discovered:
+                    method = "rdc.yaml"
+
+    # Remove stale DB configs, in-memory entries, and port assignments no longer present
+    new_ids = {f"{project}-{proc.name}".lower().replace(" ", "-") for proc in discovered}
+    new_names = {proc.name for proc in discovered}
+    for cfg in previous_configs:
+        if cfg.id.lower() not in new_ids and cfg.name not in new_names:
+            process_config_repo.delete(cfg.id)
+            process_manager.remove(cfg.id)
+            port_manager.release_port(project, cfg.name)
+
     registered = []
     for proc in discovered:
         # Determine the working directory
         if proc.cwd:
-            cwd = str(Path(project_path) / proc.cwd)
+            cwd = str(Path(proc.cwd) if Path(proc.cwd).is_absolute() else (Path(project_path) / proc.cwd))
         else:
             cwd = project_path
-        
-        # Assign port if this is a server
+
+        proc_kind = AK.COMMAND if proc.kind == "command" else AK.SERVICE
+
+        # Assign port if this is a service with a default port
         port = None
-        if proc.default_port:
+        if proc.default_port and proc_kind == AK.SERVICE:
             port = port_manager.assign_port(project, proc.name, preferred=proc.default_port)
             # Adjust command with assigned port
             cmd = process_manager._adjust_command_port(proc.command, port)
         else:
             cmd = proc.command
-        
-        # Register the process
+
+        # Register the process/action (single canonical upsert with kind + description)
         state = process_manager.register(
             project=project,
             name=proc.name,
             command=cmd,
             cwd=cwd,
             port=port,
+            kind=proc_kind,
+            description=proc.description,
+            discovered_by=method,
             force_update=True,
         )
         registered.append({
             "id": state.id,
             "name": proc.name,
+            "kind": proc_kind.value,
             "command": cmd,
             "port": port,
             "description": proc.description,
         })
-    
+
     return {
         "success": True,
         "detected": registered,
-        "method": "cache" if from_cache else ("llm" if use_llm else "heuristics"),
+        "method": method,
     }
 
 
@@ -8351,31 +8379,28 @@ async def _run_project_setup(task_id: str, project_name: str, project_path: str)
         await emit("Discovering processes...")
         try:
             from .ports import get_port_manager
-            proj_uuid = resolve_project_id(project_name) or ""
+            from .db.models import ActionKind as AK
             discovered = await asyncio.to_thread(discover_processes, project_name, project_path, True)
             if discovered:
                 port_manager = get_port_manager()
-                process_config_repo = get_process_config_repo()
                 for proc in discovered:
-                    process_config_repo.upsert(ProcessConfig(
-                        id=f"{project_name}-{proc.name}",
-                        project_id=proj_uuid,
-                        name=proc.name,
-                        command=proc.command,
-                        cwd=proc.cwd,
-                        port=proc.default_port,
-                        description=proc.description,
-                        discovered_by="setup",
-                    ))
                     cwd = str(Path(project_path) / proc.cwd) if proc.cwd else project_path
+                    proc_kind = AK.COMMAND if proc.kind == "command" else AK.SERVICE
                     port = None
                     cmd = proc.command
-                    if proc.default_port:
+                    if proc.default_port and proc_kind == AK.SERVICE:
                         port = port_manager.assign_port(project_name, proc.name, preferred=proc.default_port)
                         cmd = process_manager._adjust_command_port(proc.command, port)
                     process_manager.register(
-                        project=project_name, name=proc.name,
-                        command=cmd, cwd=cwd, port=port, force_update=True,
+                        project=project_name,
+                        name=proc.name,
+                        command=cmd,
+                        cwd=cwd,
+                        port=port,
+                        kind=proc_kind,
+                        description=proc.description,
+                        discovered_by="setup",
+                        force_update=True,
                     )
                 await emit(f"Discovered {len(discovered)} process(es)")
                 for proc in discovered:
@@ -9790,21 +9815,44 @@ async def restart_server():
     """Trigger a graceful server reload (or full respawn if not running with --reload)."""
     event_repo.log("server.restart", message="Server reload triggered via dashboard")
 
-    # Rebuild frontend if the source directory exists
+    # Rebuild frontend off the event loop if the source directory exists
     frontend_dir = Path(__file__).resolve().parent.parent.parent.parent / "frontend"
     if (frontend_dir / "package.json").exists():
+        import shutil
         import subprocess
-        try:
+
+        def _rebuild_frontend() -> None:
+            use_pnpm = (frontend_dir / "pnpm-lock.yaml").exists()
+            bin_name = "pnpm" if use_pnpm else "npm"
+            bin_path = shutil.which(bin_name)
+            if not bin_path:
+                for candidate in (f"/opt/homebrew/bin/{bin_name}", f"/usr/local/bin/{bin_name}"):
+                    if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+                        bin_path = candidate
+                        break
+            if not bin_path and use_pnpm:
+                bin_path = shutil.which("npm") or "/opt/homebrew/bin/npm"
+            if not bin_path:
+                return
             subprocess.run(
-                ["npm", "run", "build"],
+                [bin_path, "run", "build"],
                 cwd=str(frontend_dir),
                 capture_output=True,
                 timeout=60,
             )
-        except Exception:
-            pass  # non-fatal — server still restarts with stale assets
 
-    mode = trigger_server_restart()
+        try:
+            await asyncio.to_thread(_rebuild_frontend)
+        except Exception:
+            pass  # non-fatal — server still restarts with existing assets
+
+    mode = "reload" if _is_reloader_active() else "respawn"
+    # Delay the actual reload/respawn slightly so this HTTP response flushes cleanly to the client
+    # before watchfiles/uvicorn tears down the connection.
+    try:
+        asyncio.get_running_loop().call_later(0.35, trigger_server_restart)
+    except RuntimeError:
+        trigger_server_restart()
     return {"success": True, "mode": mode, "message": "Server restarting..."}
 
 

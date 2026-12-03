@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback } from "react"
 import { useMountEffect } from "@/hooks/use-mount-effect"
-import { GET, POST, PATCH, DELETE } from "@/lib/api"
+import { GET, POST, PATCH, DELETE, extractApiError } from "@/lib/api"
 import { useUIStore } from "@/stores/ui-store"
 import { useTerminalPresetsStore, type TerminalPreset } from "@/stores/terminal-presets-store"
 import { useModels, fetchModels, ModelSelector } from "@/features/tasks/create-task-form"
@@ -1261,8 +1261,8 @@ function CaddySection({ toast }: { toast: (msg: string, type?: "info" | "success
     try {
       await POST("/admin/restart")
       toast("Server restarting...", "info")
-    } catch {
-      toast("Failed to restart server", "error")
+    } catch (err) {
+      toast(`Failed to restart server: ${extractApiError(err, "unknown error")}`, "error")
     }
   }
 

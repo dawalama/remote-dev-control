@@ -2,7 +2,7 @@ import { useStateStore } from "@/stores/state-store"
 import { useProjectStore } from "@/stores/project-store"
 import { useChannelStore } from "@/stores/channel-store"
 import { useUIStore } from "@/stores/ui-store"
-import { POST } from "@/lib/api"
+import { POST, extractApiError } from "@/lib/api"
 import { AddActionForm } from "@/features/processes/add-action-form"
 import type { Action } from "@/types"
 
@@ -164,8 +164,7 @@ function ServiceItem({
                   await POST(url)
                   toast("Attached to running process", "success")
                 } catch (err: unknown) {
-                  const msg = err instanceof Error ? err.message : "Failed to attach"
-                  toast(msg, "error")
+                  toast(`Failed to attach: ${extractApiError(err, "unknown error")}`, "error")
                 }
               }}>Attach</button>
           </>

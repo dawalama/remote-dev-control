@@ -292,6 +292,7 @@ def _save_session_meta(sessions: dict[str, TerminalSession]) -> None:
             "command": s.command,
             "cwd": s.cwd,
             "relay_name": s.relay_name,
+            "is_agent": s.is_agent,
         }
     try:
         path.write_text(json.dumps(data, indent=2))
@@ -1332,7 +1333,7 @@ class TerminalManager:
                     command = os.environ.get("SHELL", "/bin/bash")
 
             try:
-                self._reconnect_relay(
+                reconnected = self._reconnect_relay(
                     session_id=session_id,
                     project=project,
                     relay_name=relay_name,
@@ -1341,6 +1342,9 @@ class TerminalManager:
                     cols=120,
                     rows=30,
                 )
+                if meta.get("is_agent"):
+                    reconnected.is_agent = True
+                    _save_session_meta(self._sessions)
             except Exception as e:
                 logger.warning(f"Failed to reconnect relay {relay_name}: {e}")
                 _relay_cleanup_stale(relay_name)

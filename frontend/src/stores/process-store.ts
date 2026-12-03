@@ -1,5 +1,5 @@
 import { create } from "zustand"
-import { GET, POST } from "@/lib/api"
+import { GET, POST, extractApiError } from "@/lib/api"
 import type { Action } from "@/types"
 
 type ToastFn = (msg: string, type?: "success" | "error" | "warning" | "info") => void
@@ -17,12 +17,7 @@ interface ProcessState {
 }
 
 function extractErrorMessage(err: unknown): string {
-  if (err instanceof Error) {
-    const match = err.message.match(/API \d+: (.+)/)
-    if (match) return match[1]
-    return err.message
-  }
-  return String(err)
+  return extractApiError(err, "unknown error")
 }
 
 export const useProcessStore = create<ProcessState>((set, get) => ({

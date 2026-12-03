@@ -645,32 +645,29 @@ class TaskWorker:
         # Step 3: Discover processes
         await emit("Discovering processes...")
         try:
-            proj_uuid = resolve_project_id(project_name) or ""
+            from .db.models import ActionKind as AK
             discovered = await asyncio.to_thread(discover_processes, project_name, project_path, True)
             if discovered:
                 port_manager = get_port_manager()
-                process_config_repo = get_process_config_repo()
                 process_manager = get_process_manager()
                 for proc in discovered:
-                    process_config_repo.upsert(ProcessConfig(
-                        id=f"{project_name}-{proc.name}",
-                        project_id=proj_uuid,
-                        name=proc.name,
-                        command=proc.command,
-                        cwd=proc.cwd,
-                        port=proc.default_port,
-                        description=proc.description,
-                        discovered_by="setup",
-                    ))
                     cwd = str(Path(project_path) / proc.cwd) if proc.cwd else project_path
+                    proc_kind = AK.COMMAND if proc.kind == "command" else AK.SERVICE
                     port = None
                     cmd = proc.command
-                    if proc.default_port:
+                    if proc.default_port and proc_kind == AK.SERVICE:
                         port = port_manager.assign_port(project_name, proc.name, preferred=proc.default_port)
                         cmd = process_manager._adjust_command_port(proc.command, port)
                     process_manager.register(
-                        project=project_name, name=proc.name,
-                        command=cmd, cwd=cwd, port=port, force_update=True,
+                        project=project_name,
+                        name=proc.name,
+                        command=cmd,
+                        cwd=cwd,
+                        port=port,
+                        kind=proc_kind,
+                        description=proc.description,
+                        discovered_by="setup",
+                        force_update=True,
                     )
                 lines.append(f"Discovered {len(discovered)} process(es)")
                 for proc in discovered:

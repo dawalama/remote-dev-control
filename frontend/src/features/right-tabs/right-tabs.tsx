@@ -5,7 +5,7 @@ import { useChannelStore } from "@/stores/channel-store"
 import { useUIStore } from "@/stores/ui-store"
 import { useLogsStore } from "@/stores/logs-store"
 import { useDictationStore } from "@/stores/dictation-store"
-import { GET, POST, DELETE, api } from "@/lib/api"
+import { GET, POST, DELETE, api, extractApiError } from "@/lib/api"
 import { ManagedWebSocket } from "@/lib/ws"
 import { TaskOutputOverlay } from "@/features/mobile/task-output-overlay"
 import { PortAssignmentsModal } from "@/features/modals/port-assignments"
@@ -279,7 +279,9 @@ function ProcessesTab() {
   const handleAction = async (action: string, id: string) => {
     try {
       await POST(`/actions/${encodeURIComponent(id)}/${action}`)
-    } catch { /* */ }
+    } catch (err) {
+      toast(`${action.charAt(0).toUpperCase() + action.slice(1)} failed: ${extractApiError(err, "unknown error")}`, "error")
+    }
   }
 
   const handleExecute = async (id: string, name: string) => {
@@ -288,7 +290,9 @@ function ProcessesTab() {
       toast("Running...", "success")
       // Auto-open logs for commands so user sees output
       openProcessLog(id, name)
-    } catch { toast("Execute failed", "error") }
+    } catch (err) {
+      toast(`Execute failed: ${extractApiError(err, "unknown error")}`, "error")
+    }
   }
 
   const handleSync = async () => {
@@ -301,7 +305,9 @@ function ProcessesTab() {
         )
       )
       toast("Sync complete", "success")
-    } catch { toast("Sync failed", "error") }
+    } catch (err) {
+      toast(`Sync failed: ${extractApiError(err, "unknown error")}`, "error")
+    }
     setDetecting(false)
   }
 
@@ -309,8 +315,8 @@ function ProcessesTab() {
     try {
       await POST(`/browser/start/${encodeURIComponent(processId)}`)
       toast("Preview started — switch to Browser tab", "success")
-    } catch {
-      toast("Failed to start preview", "error")
+    } catch (err) {
+      toast(`Failed to start preview: ${extractApiError(err, "unknown error")}`, "error")
     }
   }
 
@@ -348,7 +354,9 @@ function ProcessesTab() {
                   : `/actions/${encodeURIComponent(p.id)}/attach`
                 await POST(url)
                 toast("Attached to running process", "success")
-              } catch { toast("Failed to attach", "error") }
+              } catch (err) {
+                toast(`Failed to attach: ${extractApiError(err, "unknown error")}`, "error")
+              }
             }}>Attach</Btn>
           </>
         )}
@@ -488,7 +496,9 @@ function SystemTab() {
     try {
       await POST("/admin/restart")
       toast("Server restarting...", "info")
-    } catch { toast("Restart failed", "error") }
+    } catch (err) {
+      toast(`Restart failed: ${extractApiError(err, "unknown error")}`, "error")
+    }
   }
 
   const uptime = status?.uptime_seconds as number | undefined

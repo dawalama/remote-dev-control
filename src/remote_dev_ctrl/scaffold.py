@@ -82,63 +82,270 @@ def create_project(
     }
 
 
+def _detect_package_manager(dir_path: Path, default: str = "npm") -> str:
+    """Detect Node package manager from lockfiles or package.json packageManager field."""
+    import json
+
+    if (dir_path / "pnpm-lock.yaml").exists():
+        return "pnpm"
+    if (dir_path / "yarn.lock").exists():
+        return "yarn"
+    if (dir_path / "bun.lockb").exists() or (dir_path / "bun.lock").exists():
+        return "bun"
+    if (dir_path / "package-lock.json").exists():
+        return "npm"
+
+    pkg_path = dir_path / "package.json"
+    if pkg_path.exists():
+        try:
+            pkg = json.loads(pkg_path.read_text(errors="ignore"))
+            pm_field = str(pkg.get("packageManager") or "").lower()
+            for pm in ("pnpm", "yarn", "bun", "npm"):
+                if pm_field.startswith(f"{pm}@") or pm_field == pm:
+                    return pm
+        except (json.JSONDecodeError, OSError):
+            pass
+
+    return default
+
+
+def _pm_dev_command(pm: str) -> str:
+    """Return the dev script invocation for a given Node package manager."""
+    if pm == "pnpm":
+        return "pnpm dev"
+    if pm == "yarn":
+        return "yarn dev"
+    if pm == "bun":
+        return "bun run dev"
+    return "npm run dev"
+
+
+def _parse_makefile_targets(makefile_path: Path) -> set[str]:
+    """Return top-level target names declared in a Makefile."""
+    import re
+
+    if not makefile_path.is_file():
+        return set()
+    try:
+        content = makefile_path.read_text(errors="ignore")
+    except OSError:
+        return set()
+    targets: set[str] = set()
+    for line in content.splitlines():
+        match = re.match(r"^([A-Za-z0-9][A-Za-z0-9_.-]*)\s*:(?!=)", line)
+        if match:
+            target = match.group(1)
+            if not target.startswith("."):
+                targets.add(target)
+    return targets
+
+
+def _frontend_default_port(frontend: str, frontend_dir: Path | None = None) -> int:
+    """Infer default dev server port for a frontend stack/directory."""
+    from .project_detection import detect_node_framework, detect_script_port, load_package_json
+
+    if frontend_dir and frontend_dir.is_dir():
+        pkg = load_package_json(frontend_dir)
+        if pkg:
+            scripts = pkg.get("scripts", {})
+            dev_script = str(scripts.get("dev") or scripts.get("start") or "")
+            framework = detect_node_framework(project_path=frontend_dir, pkg=pkg, script=dev_script)
+            if framework:
+                return detect_script_port(dev_script, framework.default_port)
+
+    fw = (frontend or "").strip().lower()
+    if fw in ("nextjs", "next"):
+        return 3000
+    if fw in ("react", "vite", "svelte"):
+        return 5173
+    if fw == "vue":
+        return 8080
+    if fw == "angular":
+        return 4200
+    return 3000
+
+
+def _docker_app_port(proj_type: str, backend: str, frontend: str) -> int:
+    """Determine the primary application container port for Docker templates/actions."""
+    if proj_type == "frontend":
+        return _frontend_default_port(frontend)
+    if backend == "express":
+        return 3000
+    if backend == "flask":
+        return 5000
+    if backend in ("fastapi", "django"):
+        return 8000
+    if frontend in ("nextjs", "next"):
+        return 3000
+    if frontend:
+        return _frontend_default_port(frontend)
+    return 8000
+
+
 def create_rdc_yaml(path: Path, name: str, config: dict, *, centralized: bool = True) -> str:
-    """Create project process config YAML (centralized in ~/.rdc/projects/ by default)."""
+    """Create project action config YAML (centralized in ~/.rdc/projects/ by default).
+
+    Emits the modern ``actions:`` format (with ``kind: service`` / ``kind: command``
+    and explicit ``${PORT}`` placeholders) aligned with the project's actual stack,
+    deployment mode, and on-disk directories.
+    """
+    import yaml
     from .server.config import project_config_path
 
-    proj_type = config.get("type", "backend")
-    stack = config.get("stack", {})
-    backend = stack.get("backend", "fastapi")
-    frontend = stack.get("frontend", "")
-    processes = []
+    proj_type = (config.get("type") or "backend").strip().lower()
+    stack = config.get("stack") or {}
+    raw_backend = (stack.get("backend") or "").strip().lower()
+    backend = "" if raw_backend in ("", "none", "n/a") else raw_backend
+    raw_frontend = (stack.get("frontend") or "").strip().lower()
+    frontend = "" if raw_frontend in ("", "none", "n/a") else raw_frontend
+    deployment = (config.get("deployment") or "").strip().lower()
 
-    if proj_type in ("backend", "fullstack"):
+    has_compose = (path / "docker-compose.yml").exists() or (path / "docker-compose.yaml").exists()
+    makefile_targets = _parse_makefile_targets(path / "Makefile")
+
+    actions: list[dict] = []
+
+    if proj_type in ("backend", "fullstack") and backend:
         if backend == "fastapi":
-            processes.append({
+            actions.append({
                 "name": "server",
-                "command": "uv run uvicorn app.main:app --reload --port 8000",
+                "kind": "service",
+                "command": "uv run uvicorn app.main:app --reload --port ${PORT}",
                 "description": f"{name} API server",
                 "port": 8000,
             })
         elif backend == "express":
-            processes.append({
+            pm = _detect_package_manager(path, default="pnpm" if (path / "package.json").exists() else "npm")
+            actions.append({
                 "name": "server",
-                "command": "pnpm dev",
+                "kind": "service",
+                "command": f"PORT=${{PORT}} {_pm_dev_command(pm)}",
                 "description": f"{name} API server",
                 "port": 3000,
             })
+        elif backend == "django":
+            dj_cmd = (
+                "uv run python manage.py runserver 0.0.0.0:${PORT}"
+                if (path / "pyproject.toml").exists()
+                else "python manage.py runserver 0.0.0.0:${PORT}"
+            )
+            actions.append({
+                "name": "server",
+                "kind": "service",
+                "command": dj_cmd,
+                "description": f"{name} Django server",
+                "port": 8000,
+            })
+        elif backend == "flask":
+            actions.append({
+                "name": "server",
+                "kind": "service",
+                "command": "uv run flask run --debug --port ${PORT}",
+                "description": f"{name} Flask server",
+                "port": 5000,
+            })
 
     if proj_type in ("frontend", "fullstack"):
+        fe_dir: Path | None = None
+        fe_cwd: str | None = None
+        fe_action_name = "dev"
+
         if proj_type == "fullstack":
-            processes.append({
-                "name": "frontend",
-                "command": "pnpm dev",
-                "description": f"{name} frontend dev server",
-                "port": 5173,
-                "cwd": "frontend",
+            if (path / "frontend").is_dir():
+                fe_dir = path / "frontend"
+                fe_cwd = "frontend"
+                fe_action_name = "frontend"
+            elif (path / "web").is_dir():
+                fe_dir = path / "web"
+                fe_cwd = "web"
+                fe_action_name = "web"
+            elif not backend and (path / "package.json").exists():
+                fe_dir = path
+                fe_cwd = None
+                fe_action_name = "dev"
+            elif not backend and frontend in ("nextjs", "next") and deployment != "docker" and not has_compose:
+                fe_dir = path
+                fe_cwd = None
+                fe_action_name = "dev"
+        else:
+            # Pure frontend project: run from project root unless Docker-only without package.json
+            if not (deployment == "docker" and (has_compose or "dev" in makefile_targets) and not (path / "package.json").exists()):
+                fe_dir = path
+                fe_cwd = None
+                fe_action_name = "dev"
+
+        # If Docker Compose + Makefile dev is the primary runner for a non-split project
+        # (e.g., Next.js + Docker with no frontend/ subdir), defer to the Docker dev action below.
+        docker_primary = (
+            (deployment == "docker" or has_compose)
+            and fe_cwd is None
+            and not backend
+            and ("dev" in makefile_targets or has_compose)
+        )
+
+        if fe_dir is not None and not docker_primary:
+            pm = _detect_package_manager(fe_dir, default="npm")
+            fe_port = _frontend_default_port(frontend, fe_dir)
+            entry: dict = {
+                "name": fe_action_name,
+                "kind": "service",
+                "command": f"PORT=${{PORT}} {_pm_dev_command(pm)}",
+                "description": f"{name} frontend dev server" if fe_cwd else f"{name} dev server",
+                "port": fe_port,
+            }
+            if fe_cwd:
+                entry["cwd"] = fe_cwd
+            actions.append(entry)
+
+    # Docker deployment / Compose fallback when no local service actions apply
+    has_service = any(a.get("kind") == "service" for a in actions)
+    if (deployment == "docker" or has_compose) and not has_service:
+        docker_port = _docker_app_port(proj_type, backend, frontend)
+        if "dev" in makefile_targets:
+            actions.append({
+                "name": "dev",
+                "kind": "service",
+                "command": "PORT=${PORT} make dev",
+                "description": f"{name} dev server (Docker / Makefile)",
+                "port": docker_port,
             })
         else:
-            processes.append({
+            actions.append({
                 "name": "dev",
-                "command": "pnpm dev",
-                "description": f"{name} dev server",
-                "port": 5173,
+                "kind": "service",
+                "command": "PORT=${PORT} docker compose up --build",
+                "description": f"{name} Docker Compose dev stack",
+                "port": docker_port,
             })
 
-    # Build YAML by hand to keep it clean (no PyYAML dependency needed)
-    lines = [f"# RDC process configuration for {name}", "processes:"]
-    for proc in processes:
-        lines.append(f"  - name: {proc['name']}")
-        lines.append(f"    command: {proc['command']}")
-        lines.append(f"    description: {proc['description']}")
-        if proc.get("port"):
-            lines.append(f"    port: {proc['port']}")
-        if proc.get("cwd"):
-            lines.append(f"    cwd: {proc['cwd']}")
+    # Discover standard one-shot command actions from Makefile if present
+    makefile_commands = (
+        ("db-migrate", "Run database migrations"),
+        ("db-seed", "Seed database"),
+        ("test", "Run tests"),
+        ("lint", "Run linter"),
+    )
+    existing_names = {a["name"] for a in actions}
+    for target_name, desc in makefile_commands:
+        if target_name in makefile_targets and target_name not in existing_names:
+            actions.append({
+                "name": target_name,
+                "kind": "command",
+                "command": f"make {target_name}",
+                "description": desc,
+            })
+            existing_names.add(target_name)
+
+    yaml_doc: dict = {
+        "name": name,
+        "generated_by": "scaffold",
+        "actions": actions,
+    }
 
     target = project_config_path(name) if centralized else (path / "rdc.yaml")
     target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text("\n".join(lines) + "\n")
+    header = f"# RDC action configuration for {name}\n"
+    target.write_text(header + yaml.safe_dump(yaml_doc, sort_keys=False))
     return str(target) if centralized else "rdc.yaml"
 
 
@@ -650,7 +857,7 @@ install:
 \tuv sync
 
 dev:
-\tuv run uvicorn app.main:app --reload --port 8000
+\tuv run uvicorn app.main:app --reload --port $${PORT:-8000}
 
 test:
 \tuv run pytest -v
@@ -988,12 +1195,18 @@ CMD ["uv", "run", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "800
     (path / "Dockerfile").write_text(dockerfile)
     files.append("Dockerfile")
     
-    # docker-compose.yml
+    # docker-compose.yml (parameterized ports so PORT=... / PGPORT=... give RDC full control)
+    raw_backend = (stack.get("backend") or "").strip().lower()
+    backend_norm = "" if raw_backend in ("", "none", "n/a") else raw_backend
+    raw_frontend = (stack.get("frontend") or "").strip().lower()
+    frontend_norm = "" if raw_frontend in ("", "none", "n/a") else raw_frontend
+    app_port = _docker_app_port(proj_type, backend_norm, frontend_norm)
+
     compose = f'''services:
   app:
     build: .
     ports:
-      - "8000:8000"
+      - "${{PORT:-{app_port}}}:{app_port}"
     environment:
       - DATABASE_URL=postgresql+asyncpg://user:password@db:5432/{name}
     depends_on:
@@ -1008,7 +1221,7 @@ CMD ["uv", "run", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "800
     volumes:
       - postgres_data:/var/lib/postgresql/data
     ports:
-      - "5432:5432"
+      - "${{PGPORT:-5432}}:5432"
 
 volumes:
   postgres_data:

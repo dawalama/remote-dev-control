@@ -79,3 +79,20 @@ export async function BLOB(path: string): Promise<Blob> {
   if (!res.ok) throw new Error(`API ${res.status}: ${await res.text().catch(() => res.statusText)}`)
   return res.blob()
 }
+
+/** Extract a human-readable error message from API errors (unwrapping FastAPI `{"detail": "..."}`). */
+export function extractApiError(err: unknown, fallback = "Request failed"): string {
+  const raw = err instanceof Error ? err.message : typeof err === "string" ? err : ""
+  if (!raw) return fallback
+  const stripped = raw.replace(/^API\s+\d+:\s*/, "").trim()
+  if (stripped.startsWith("{")) {
+    try {
+      const parsed = JSON.parse(stripped) as { detail?: unknown; error?: unknown; message?: unknown }
+      const detail = parsed.detail ?? parsed.error ?? parsed.message
+      if (typeof detail === "string" && detail.trim()) return detail.trim()
+    } catch {
+      // Not valid JSON; fall through to stripped text
+    }
+  }
+  return stripped || fallback
+}

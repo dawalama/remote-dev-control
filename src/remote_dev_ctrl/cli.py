@@ -708,8 +708,10 @@ def server_restart(
             pass
         pid_path.unlink(missing_ok=True)
 
-    sp.run(["pkill", "-TERM" if graceful else "-9", "-f", "uvicorn.*remote_dev_ctrl"], capture_output=True)
-    sp.run(["pkill", "-TERM" if graceful else "-9", "-f", "python.*remote_dev_ctrl.server"], capture_output=True)
+    # Kill only the FastAPI/uvicorn server processes — NEVER pty_relay.py!
+    # (Note: an unescaped "." in "remote_dev_ctrl.server" matches "/" in ".../remote_dev_ctrl/server/pty_relay.py")
+    sp.run(["pkill", "-TERM" if graceful else "-9", "-f", r"uvicorn.*remote_dev_ctrl\.server\.app"], capture_output=True)
+    sp.run(["pkill", "-TERM" if graceful else "-9", "-f", r"python.*-m +remote_dev_ctrl\.server"], capture_output=True)
 
     # Also terminate any orphaned uvicorn reload worker still listening on the target port
     try:
