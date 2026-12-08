@@ -238,6 +238,7 @@ def add(
     name: Annotated[Optional[str], typer.Option("--name", "-n", help="Project name")] = None,
     description: Annotated[Optional[str], typer.Option("--desc", "-d", help="Project description")] = None,
     tags: Annotated[Optional[str], typer.Option("--tags", "-t", help="Comma-separated tags")] = None,
+    collection: Annotated[Optional[str], typer.Option("--collection", "-c", help="Collection ID or name")] = None,
 ):
     """Register a project with the knowledge system."""
     path = path.expanduser().resolve()
@@ -332,17 +333,46 @@ def add(
     # Register in DB
     from .server.db import init_databases, ProjectRepository
     from .server.db.models import Project as DBProject
+    from .server.channel_manager import get_channel_manager
     init_databases()
     repo = ProjectRepository()
-    if repo.get(project_name):
+    existing = repo.get(project_name)
+    if existing:
+        # Still ensure its default workstream channel exists so it shows in the sidebar
+        try:
+            get_channel_manager().ensure_project_channel(existing.id, existing.name)
+        except Exception:
+            pass
         rprint(f"[yellow]Project already registered:[/yellow] {project_name}")
         raise typer.Exit(1)
-    repo.create(DBProject(
+
+    collection_id = "general"
+    if collection:
+        from .server.db.repositories import get_collection_repo
+        coll_repo = get_collection_repo()
+        match = next(
+            (c for c in coll_repo.list() if c.id == collection or c.name.lower() == collection.lower()),
+            None,
+        )
+        if match:
+            collection_id = match.id
+        else:
+            rprint(f"[yellow]Collection not found ({collection}); using 'general'[/yellow]")
+
+    db_proj = repo.create(DBProject(
         name=project_name,
         path=str(path),
         description=description,
         tags=tag_list,
+        collection_id=collection_id,
     ))
+
+    # Create default workstream channel so the project immediately appears in the dashboard sidebar
+    try:
+        ch = get_channel_manager().ensure_project_channel(db_proj.id, project_name)
+        rprint(f"[green]✓[/green] Created workstream channel: {ch.name}")
+    except Exception as e:
+        rprint(f"[yellow]Could not create workstream channel: {e}[/yellow]")
 
     rprint(f"[green]✓[/green] Registered project: {project_name}")
     rprint(f"   Path: {path}")

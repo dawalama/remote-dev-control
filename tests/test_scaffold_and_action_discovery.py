@@ -673,3 +673,30 @@ def test_attach_to_port_falls_back_to_tcp_probe_and_allows_permission_error_pid(
     _, ok_closed = pm.attach_to_port(state.id, 39999)
     assert ok_closed is False
     assert "No process or Docker container listening on port 39999" in (pm._last_attach_error or "")
+
+
+def test_cli_add_creates_project_and_default_workstream_channel(monkeypatch, tmp_path):
+    """`rdc add <path>` must create the default `#<project>` workstream channel so it shows in the sidebar."""
+    import uuid
+    from typer.testing import CliRunner
+    from remote_dev_ctrl.cli import app as cli_app
+    from remote_dev_ctrl.server.channel_manager import get_channel_manager
+    from remote_dev_ctrl.server.db.repositories import ProjectRepository
+
+    proj_name = f"family-habit-{uuid.uuid4().hex[:6]}"
+    repo_dir = tmp_path / proj_name
+    repo_dir.mkdir()
+    (repo_dir / "package.json").write_text(
+        json.dumps({"name": proj_name, "scripts": {"dev": "next dev"}, "dependencies": {"next": "^15.0.0"}})
+    )
+    monkeypatch.setattr("remote_dev_ctrl.llm.llm_generate", lambda *a, **kw: None)
+
+    runner = CliRunner()
+    result = runner.invoke(cli_app, ["add", str(repo_dir), "-n", proj_name, "-d", "Family habits"])
+    assert result.exit_code == 0, result.output
+
+    proj = ProjectRepository().get(proj_name)
+    assert proj is not None
+    ch = get_channel_manager().get_project_default_channel(proj.id)
+    assert ch is not None
+    assert ch.name == f"#{proj_name}"
