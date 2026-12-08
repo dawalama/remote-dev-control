@@ -7272,7 +7272,16 @@ async def terminal_websocket(websocket: WebSocket, session_id: str):
                         elif cmd.get("type") == "resize":
                             client_cols = cmd.get("cols", 80)
                             client_rows = cmd.get("rows", 24)
-                            tm.resize(session_id, client_cols, client_rows, client_id=client_id)
+                            # Register dims now, but defer the actual TIOCSWINSZ resize until
+                            # after on_output is attached so the TUI's SIGWINCH repaint is
+                            # delivered live to this client (e.g. switching mobile -> desktop).
+                            tm.resize(
+                                session_id,
+                                client_cols,
+                                client_rows,
+                                client_id=client_id,
+                                apply_resize=False,
+                            )
                             break  # resize is always last in handshake
                 except (ValueError, _json.JSONDecodeError):
                     pass
@@ -7311,8 +7320,12 @@ async def terminal_websocket(websocket: WebSocket, session_id: str):
     tm.on_output(session_id, on_output)
 
     if live_repaint:
-        # Also trigger a SIGWINCH repaint so full-screen TUIs re-sync dimensions.
+        # Apply deferred resize (if switching e.g. mobile -> desktop) or force a
+        # SIGWINCH repaint now that on_output is attached to stream the redraw live.
         tm.redraw_for_client(session_id, client_id)
+    elif not is_stopped and client_cols > 0 and client_rows > 0:
+        # Even when skip_replay=True, still sync PTY dimensions to the connecting viewer.
+        tm.resize(session_id, client_cols, client_rows, client_id=client_id)
 
     # If terminal is stopped, send a marker and close
     if is_stopped:

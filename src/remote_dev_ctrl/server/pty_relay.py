@@ -157,6 +157,15 @@ class PtyRelay:
         if not user_shell or not os.path.exists(user_shell) or not os.access(user_shell, os.X_OK):
             user_shell = shutil.which("zsh") or shutil.which("bash") or "/bin/sh"
 
+        def _setup_child_pty():
+            os.setsid()
+            # Acquire slave_fd as the controlling terminal so TIOCSWINSZ on
+            # master_fd delivers SIGWINCH to the foreground process group (required on macOS/BSD).
+            try:
+                fcntl.ioctl(slave_fd, termios.TIOCSCTTY, 0)
+            except OSError:
+                pass
+
         proc = subprocess.Popen(
             self.cmd,
             shell=True,
@@ -166,7 +175,7 @@ class PtyRelay:
             stderr=slave_fd,
             cwd=self.cwd,
             env=env,
-            preexec_fn=os.setsid,
+            preexec_fn=_setup_child_pty,
         )
         os.close(slave_fd)
 
@@ -398,6 +407,18 @@ class PtyRelay:
                 fcntl.ioctl(self.master_fd, termios.TIOCSWINSZ, winsize)
                 self.cols = cols
                 self.rows = rows
+                # Guarantee SIGWINCH reaches the foreground process group even if
+                # TIOCSCTTY was unavailable or the size didn't differ at the kernel level.
+                if self._child_alive and self.child_pid > 0:
+                    try:
+                        fg_pgid = os.tcgetpgrp(self.master_fd)
+                    except OSError:
+                        fg_pgid = -1
+                    target_pgid = fg_pgid if fg_pgid > 0 else self.child_pid
+                    try:
+                        os.killpg(os.getpgid(target_pgid), signal.SIGWINCH)
+                    except (ProcessLookupError, PermissionError, OSError):
+                        pass
                 self._ctrl_respond(conn, {"ok": True})
             except Exception as e:
                 self._ctrl_respond(conn, {"error": str(e)})

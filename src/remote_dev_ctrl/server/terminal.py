@@ -611,6 +611,13 @@ class TerminalManager:
             if not user_shell or not os.path.exists(user_shell) or not os.access(user_shell, os.X_OK):
                 user_shell = shutil.which("zsh") or shutil.which("bash") or "/bin/sh"
 
+            def _setup_child_pty():
+                os.setsid()
+                try:
+                    fcntl.ioctl(slave_fd, termios.TIOCSCTTY, 0)
+                except OSError:
+                    pass
+
             process = subprocess.Popen(
                 command,
                 shell=True,
@@ -620,7 +627,7 @@ class TerminalManager:
                 stderr=slave_fd,
                 cwd=cwd,
                 env=env,
-                preexec_fn=os.setsid,
+                preexec_fn=_setup_child_pty,
             )
 
             os.close(slave_fd)
@@ -859,33 +866,40 @@ class TerminalManager:
                 logger.error(f"Write error to {session_id}: {e}")
             return False
 
-    def register_client(self, session_id: str, client_id: str, cols: int, rows: int) -> None:
+    def register_client(
+        self,
+        session_id: str,
+        client_id: str,
+        cols: int,
+        rows: int,
+        *,
+        apply_resize: bool = True,
+    ) -> None:
         """Register a connected client's viewport dimensions.
 
-        Each client renders independently via xterm.js reflow. The PTY
-        is only resized when there's exactly one client (single-user mode)
-        or when a client explicitly sends input (active-user mode).
-        When multiple clients are connected, the PTY stays at the first
-        client's dimensions — other clients get xterm.js-level reflow.
+        Uses last-active-viewer-wins sizing: when a client connects (e.g. switching
+        from mobile to desktop) or resizes its viewport, the PTY resizes to match
+        that viewer even if another device still has a background WebSocket open.
+        When a client sends input, ``resize_for_active_client`` switches the PTY
+        back to that client's dimensions.
         """
         if session_id not in self._client_dims:
             self._client_dims[session_id] = {}
 
-        is_first = len(self._client_dims[session_id]) == 0
-        self._client_dims[session_id][client_id] = (cols, rows)
+        clients = self._client_dims[session_id]
+        # Move client to the end so dict order tracks most-recently-active viewer
+        clients.pop(client_id, None)
+        clients[client_id] = (cols, rows)
 
-        if is_first or len(self._client_dims[session_id]) == 1:
-            # Single client — resize PTY to match
+        if apply_resize and cols > 0 and rows > 0:
             self._resize_pty(session_id, cols, rows)
-        # Multiple clients: don't resize, each client's xterm.js handles reflow
 
     def unregister_client(self, session_id: str, client_id: str) -> None:
-        """Remove a disconnected client. If one remains, resize PTY to match it."""
+        """Remove a disconnected client and resize PTY to the most recent remaining viewer."""
         clients = self._client_dims.get(session_id, {})
         clients.pop(client_id, None)
-        if len(clients) == 1:
-            # Single client left — resize PTY to match it
-            remaining = list(clients.values())[0]
+        if clients:
+            remaining = list(clients.values())[-1]
             self._resize_pty(session_id, remaining[0], remaining[1])
 
     def resize_for_active_client(self, session_id: str, client_id: str) -> None:
@@ -893,37 +907,48 @@ class TerminalManager:
         clients = self._client_dims.get(session_id, {})
         dims = clients.get(client_id)
         if dims:
+            clients.pop(client_id, None)
+            clients[client_id] = dims
             self._resize_pty(session_id, dims[0], dims[1])
 
     def redraw_for_client(self, session_id: str, client_id: str) -> bool:
-        """Force a repaint for a specific client without changing its final dimensions.
+        """Force a repaint for a specific client at its registered dimensions.
 
-        The kernel (and the relay) only deliver SIGWINCH when TIOCSWINSZ
-        dimensions actually change, so an ioctl at the current size is a
-        no-op at the signal level — the foreground program (claude, codex,
-        vim, …) never gets nudged to repaint. We briefly shrink rows by 1
-        and restore; both resizes happen back-to-back and most TUIs handle
-        the final SIGWINCH at the restored size.
+        If the PTY is currently at different dimensions (e.g. switching from
+        mobile to desktop), a single resize delivers a genuine SIGWINCH at the
+        target size. If the PTY is already at the client's dimensions, briefly
+        bounces rows by 1 so the kernel/relay delivers SIGWINCH.
         """
         clients = self._client_dims.get(session_id, {})
         dims = clients.get(client_id)
         if not dims:
             return False
         cols, rows = dims
+        session = self._sessions.get(session_id)
+        if session and (session.cols != cols or session.rows != rows):
+            return self._resize_pty(session_id, cols, rows, force=True)
         if rows <= 1:
             return self._resize_pty(session_id, cols, rows, force=True)
         self._resize_pty(session_id, cols, rows - 1, force=True)
         return self._resize_pty(session_id, cols, rows, force=True)
 
-    def resize(self, session_id: str, cols: int, rows: int, client_id: str | None = None) -> bool:
+    def resize(
+        self,
+        session_id: str,
+        cols: int,
+        rows: int,
+        client_id: str | None = None,
+        *,
+        apply_resize: bool = True,
+    ) -> bool:
         """Resize terminal.
 
         If client_id is provided, registers the client's dimensions and
-        resizes to the max across all clients. Without client_id, resizes
-        directly (backward compat).
+        resizes the PTY to match that active viewer (unless apply_resize=False).
+        Without client_id, resizes directly (backward compat).
         """
         if client_id:
-            self.register_client(session_id, client_id, cols, rows)
+            self.register_client(session_id, client_id, cols, rows, apply_resize=apply_resize)
             return True
         return self._resize_pty(session_id, cols, rows)
 
@@ -948,9 +973,21 @@ class TerminalManager:
         try:
             if session.relay_name and session._ctrl_sock:
                 _relay_resize(session._ctrl_sock, cols, rows)
+                # Also signal the child process group directly so pre-existing relays
+                # spawned before TIOCSCTTY was set still receive SIGWINCH on resize.
+                if session.pid:
+                    try:
+                        os.killpg(os.getpgid(session.pid), signal.SIGWINCH)
+                    except (ProcessLookupError, PermissionError, OSError):
+                        pass
             else:
                 winsize = struct.pack("HHHH", rows, cols, 0, 0)
                 fcntl.ioctl(session.fd, termios.TIOCSWINSZ, winsize)
+                if session.pid:
+                    try:
+                        os.killpg(os.getpgid(session.pid), signal.SIGWINCH)
+                    except (ProcessLookupError, PermissionError, OSError):
+                        pass
             session.cols = cols
             session.rows = rows
             return True
@@ -1073,10 +1110,11 @@ class TerminalManager:
         return self._snapshots.get((session_id, cols, rows))
 
     def get_best_snapshot(self, session_id: str, cols: int, rows: int) -> str | None:
-        """Get the best available snapshot for a session.
+        """Get the best dimension-compatible snapshot for a session.
 
-        Prefer exact dimensions. Otherwise, use the closest stored dimensions
-        for the same session rather than falling back straight to raw byte replay.
+        Prefer exact dimensions. Otherwise, only reuse a nearby snapshot within
+        a small tolerance (±4 cols / ±4 rows) so a narrow mobile snapshot (e.g.
+        48x30) is never replayed onto a wide desktop terminal (e.g. 140x40).
         """
         exact = self.get_snapshot(session_id, cols, rows)
         if exact:
@@ -1086,6 +1124,8 @@ class TerminalManager:
             (snap_cols, snap_rows, data)
             for (snap_session_id, snap_cols, snap_rows), data in self._snapshots.items()
             if snap_session_id == session_id
+            and abs(snap_cols - cols) <= 4
+            and abs(snap_rows - rows) <= 4
         ]
         if not candidates:
             return None

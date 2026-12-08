@@ -78,3 +78,129 @@ def test_server_restart_pkill_patterns_never_match_pty_relay():
 
     assert any(re.search(pat, uvicorn_cmd) for pat in patterns)
     assert any(re.search(pat, module_cmd) for pat in patterns)
+
+
+def test_terminal_resize_mobile_to_desktop_and_snapshot_filtering():
+    """Switching from a narrow mobile client to a wide desktop client resizes PTY and skips stale mobile snapshots."""
+    from remote_dev_ctrl.server.terminal import TerminalManager, TerminalSession, TerminalStatus
+
+    tm = TerminalManager()
+    resizes: list[tuple[int, int, bool]] = []
+
+    sess = TerminalSession(
+        id="term-demo",
+        project="demo",
+        command="agy",
+        cwd="/tmp",
+        cols=48,
+        rows=30,
+        status=TerminalStatus.RUNNING,
+    )
+    sess.fd = 99
+    tm._sessions["term-demo"] = sess
+
+    def fake_resize(session_id: str, cols: int, rows: int, force: bool = False) -> bool:
+        resizes.append((cols, rows, force))
+        sess.cols = cols
+        sess.rows = rows
+        return True
+
+    tm._resize_pty = fake_resize  # type: ignore[method-assign]
+
+    # 1. Mobile connects at 48x30 and stores a narrow 48x30 snapshot
+    tm.resize("term-demo", 48, 30, client_id="mobile-1")
+    tm.store_snapshot("term-demo", cols=48, rows=30, data="MOBILE-48-COL-FRAME")
+    assert (sess.cols, sess.rows) == (48, 30)
+
+    # 2. Desktop connects at 140x40 while mobile is still connected (handshake defers resize until on_output)
+    tm.resize("term-demo", 140, 40, client_id="desktop-1", apply_resize=False)
+    # Narrow 48x30 mobile snapshot must NOT be replayed onto wide 140x40 desktop
+    assert tm.get_best_snapshot("term-demo", 140, 40) is None
+    # Nearby mobile snapshot (e.g. 50x30) IS still compatible for mobile
+    assert tm.get_best_snapshot("term-demo", 50, 30) == "MOBILE-48-COL-FRAME"
+
+    # 3. redraw_for_client transitions PTY cleanly from 48x30 -> 140x40 with a single genuine resize
+    resizes.clear()
+    tm.redraw_for_client("term-demo", "desktop-1")
+    assert resizes == [(140, 40, True)]
+    assert (sess.cols, sess.rows) == (140, 40)
+
+    # 4. Subsequent desktop layout settle resize (148x42) ALSO resizes PTY even with mobile still connected
+    resizes.clear()
+    tm.resize("term-demo", 148, 42, client_id="desktop-1")
+    assert resizes == [(148, 42, False)]
+    assert (sess.cols, sess.rows) == (148, 42)
+
+    # 5. When desktop disconnects, remaining mobile client gets its 48x30 size restored
+    resizes.clear()
+    tm.unregister_client("term-demo", "desktop-1")
+    assert resizes == [(48, 30, False)]
+    assert (sess.cols, sess.rows) == (48, 30)
+
+
+def test_pty_relay_delivers_sigwinch_to_child_on_resize(tmp_path):
+    """Regression (macOS/BSD): pty_relay must acquire TIOCSCTTY and deliver SIGWINCH on resize."""
+    import json
+    import sys
+    import time
+
+    from remote_dev_ctrl.server.pty_relay import PtyRelay
+
+    marker = tmp_path / "sigwinch_out.txt"
+    child_py = tmp_path / "child.py"
+    child_py.write_text(
+        "import os, signal, sys, time\n"
+        f"marker = {str(marker)!r}\n"
+        "def on_winch(signum, frame):\n"
+        "    sz = os.get_terminal_size()\n"
+        "    with open(marker, 'w') as f:\n"
+        "        f.write(f'{sz.columns}x{sz.lines}')\n"
+        "signal.signal(signal.SIGWINCH, on_winch)\n"
+        "print('READY', flush=True)\n"
+        "time.sleep(5)\n"
+    )
+
+    class _DummyConn:
+        def __init__(self):
+            self.sent: list[bytes] = []
+
+        def sendall(self, data: bytes) -> None:
+            self.sent.append(data)
+
+    relay = PtyRelay(
+        name="rdc-winch",
+        cmd=f"{sys.executable} {child_py}",
+        cwd=str(tmp_path),
+        cols=48,
+        rows=30,
+        socket_dir=str(tmp_path),
+    )
+    relay._spawn_child()
+    try:
+        # Wait briefly for child Python process to install its SIGWINCH handler
+        time.sleep(0.25)
+
+        conn = _DummyConn()
+        relay._handle_ctrl_message(
+            conn,  # type: ignore[arg-type]
+            json.dumps({"type": "resize", "cols": 140, "rows": 40}).encode(),
+        )
+        assert conn.sent and json.loads(conn.sent[0].decode())["ok"] is True
+
+        for _ in range(30):
+            if marker.exists() and marker.read_text() == "140x40":
+                break
+            time.sleep(0.05)
+        assert marker.exists() and marker.read_text() == "140x40"
+    finally:
+        relay._kill_child()
+        try:
+            relay.sel.close()
+        except Exception:
+            pass
+        if relay.master_fd >= 0:
+            import os
+            try:
+                os.close(relay.master_fd)
+            except OSError:
+                pass

@@ -122,8 +122,10 @@ export function TerminalView({
     }
   }, [])
 
-  // Local-only refit & repaint (never triggers a server SIGWINCH row-bounce unless dims actually changed)
-  const localRefit = useCallback(() => {
+    // Local-only refit & repaint (never triggers a server SIGWINCH row-bounce unless dims actually changed
+    // on the server — when syncServer=true, sends current dims so returning to desktop after mobile resizes
+    // the PTY back, while remaining a server-side no-op if the PTY already matches).
+    const localRefit = useCallback((syncServer = false) => {
     const container = containerRef.current
     const term = termRef.current
     const fit = fitRef.current
@@ -136,7 +138,7 @@ export function TerminalView({
     if (ws?.readyState === WebSocket.OPEN && term.cols > 0 && term.rows > 0) {
       useTerminalStore.getState().setViewportDims(term.cols, term.rows)
       const prev = lastSentDimsRef.current
-      if (!prev || prev.cols !== term.cols || prev.rows !== term.rows) {
+      if (syncServer || !prev || prev.cols !== term.cols || prev.rows !== term.rows) {
         lastSentDimsRef.current = { cols: term.cols, rows: term.rows }
         try {
           ws.send(JSON.stringify({ type: "resize", cols: term.cols, rows: term.rows }))
@@ -161,12 +163,20 @@ export function TerminalView({
       reconnectRef.current.attempts = 0
 
       const term = termRef.current
+      const fit = fitRef.current
+
+      // Fit to the current container before the handshake so we send the real
+      // viewport dimensions (not xterm's default 80x24) immediately on connect.
+      if (term && fit) {
+        try { fit.fit() } catch {}
+      }
 
       // Handshake: send current dimensions. Do NOT call term.reset() here —
       // the server prepends its own reset sequence on redraw, and reset()
       // would wipe xterm's local scrollback on every reconnect.
-      if (term) {
+      if (term && term.cols > 0 && term.rows > 0) {
         lastSentDimsRef.current = { cols: term.cols, rows: term.rows }
+        useTerminalStore.getState().setViewportDims(term.cols, term.rows)
         ws.send(JSON.stringify({ type: "resize", cols: term.cols, rows: term.rows }))
       }
 
@@ -406,22 +416,22 @@ export function TerminalView({
     const observer = new ResizeObserver(debouncedFit)
     observer.observe(containerRef.current)
 
-    const runStartupRecovery = () => {
+    const runStartupRecovery = (syncServer = false) => {
       if (startupRafRef.current) cancelAnimationFrame(startupRafRef.current)
       startupRafRef.current = requestAnimationFrame(() => {
         startupRafRef.current = null
         connectWhenReady()
-        localRefit()
+        localRefit(syncServer)
       })
     }
 
     // Refresh reloads and BFCache restores can leave xterm mounted before the
     // final viewport size is stable. Use localRefit (not server SIGWINCH redraw)
     // so focusing the window never resets an active TUI prompt mid-stream.
-    const queueStartupRecovery = () => {
+    const queueStartupRecovery = (syncServer = false) => {
       startupTimersRef.current.forEach(clearTimeout)
       startupTimersRef.current = [0, 150, 500].map((delay) =>
-        window.setTimeout(runStartupRecovery, delay)
+        window.setTimeout(() => runStartupRecovery(syncServer), delay)
       )
     }
     queueStartupRecovery()
@@ -433,15 +443,17 @@ export function TerminalView({
     if (vv) vv.addEventListener("resize", debouncedFit)
 
     const onVisibilityChange = () => {
-      if (document.visibilityState === "visible") queueStartupRecovery()
+      if (document.visibilityState === "visible") queueStartupRecovery(true)
     }
-    const onPageShow = () => queueStartupRecovery()
+    const onPageShow = () => queueStartupRecovery(true)
+    const onWindowFocus = () => runStartupRecovery(true)
+    const onFontsReady = () => runStartupRecovery(false)
     window.addEventListener("pageshow", onPageShow)
     document.addEventListener("visibilitychange", onVisibilityChange)
-    window.addEventListener("focus", runStartupRecovery)
+    window.addEventListener("focus", onWindowFocus)
 
     if ("fonts" in document) {
-      void (document.fonts as FontFaceSet).ready.then(runStartupRecovery).catch(() => {})
+      void (document.fonts as FontFaceSet).ready.then(onFontsReady).catch(() => {})
     }
 
     // Post-layout verification — on slow devices (Tesla kiosk, low-end
@@ -523,7 +535,7 @@ export function TerminalView({
       if (vv) vv.removeEventListener("resize", debouncedFit)
       window.removeEventListener("pageshow", onPageShow)
       document.removeEventListener("visibilitychange", onVisibilityChange)
-      window.removeEventListener("focus", runStartupRecovery)
+      window.removeEventListener("focus", onWindowFocus)
       verifyTimers.forEach(clearTimeout)
       if (screenEl) {
         screenEl.removeEventListener("touchstart", onTouchStart)
