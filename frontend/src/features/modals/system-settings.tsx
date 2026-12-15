@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from "react"
 import { useMountEffect } from "@/hooks/use-mount-effect"
 import { GET, POST, PATCH, DELETE, extractApiError } from "@/lib/api"
+import { useAuthStore } from "@/stores/auth-store"
 import { useUIStore } from "@/stores/ui-store"
 import { useTerminalPresetsStore, type TerminalPreset } from "@/stores/terminal-presets-store"
 import { useModels, fetchModels, ModelSelector } from "@/features/tasks/create-task-form"
@@ -51,33 +52,40 @@ interface PairedSession {
 
 type Section = "voice" | "terminal" | "nanobot" | "providers" | "recipes" | "email" | "caddy" | "keys" | "sessions" | "info"
 
-const SECTION_GROUPS: { label: string; sections: { id: Section; label: string }[] }[] = [
+const SECTION_GROUPS: { label: string; sections: { id: Section; label: string; permission: string }[] }[] = [
   {
     label: "Assistant",
     sections: [
-      { id: "providers", label: "Agent CLIs" },
-      { id: "nanobot", label: "Orchestrator" },
-      { id: "keys", label: "API Keys" },
-      { id: "voice", label: "Voice" },
-      { id: "recipes", label: "Task recipes" },
+      { id: "providers", label: "Agent CLIs", permission: "config.write" },
+      { id: "nanobot", label: "Orchestrator", permission: "config.write" },
+      { id: "keys", label: "API Keys", permission: "system.control" },
+      { id: "voice", label: "Voice", permission: "voice.control" },
+      { id: "recipes", label: "Task recipes", permission: "projects.control" },
     ],
   },
   {
     label: "This machine",
     sections: [
-      { id: "terminal", label: "Terminal" },
-      { id: "caddy", label: "Previews" },
-      { id: "info", label: "Server" },
+      { id: "terminal", label: "Terminal", permission: "config.write" },
+      { id: "caddy", label: "Previews", permission: "system.control" },
+      { id: "info", label: "Server", permission: "system.control" },
     ],
   },
   {
     label: "Reach me",
     sections: [
-      { id: "sessions", label: "Paired devices" },
-      { id: "email", label: "Email" },
+      { id: "sessions", label: "Paired devices", permission: "status.read" },
+      { id: "email", label: "Email", permission: "config.write" },
     ],
   },
 ]
+
+const ROLE_BADGE_STYLES: Record<string, string> = {
+  admin: "bg-emerald-500/15 text-emerald-300 border-emerald-500/30",
+  operator: "bg-blue-500/15 text-blue-300 border-blue-500/30",
+  viewer: "bg-gray-600/30 text-gray-300 border-gray-500/30",
+  agent: "bg-purple-500/15 text-purple-300 border-purple-500/30",
+}
 
 const LAYOUTS = [
   { id: "desktop", label: "Desktop" },
@@ -89,6 +97,8 @@ export function SystemSettingsModal({ onClose }: { onClose: () => void }) {
   const toast = useUIStore((s) => s.toast)
   const layout = useUIStore((s) => s.layout)
   const setLayout = useUIStore((s) => s.setLayout)
+  const role = useAuthStore((s) => s.role)
+  const permissions = useAuthStore((s) => s.permissions)
   const [section, setSection] = useState<Section>("voice")
 
   const [ttsConfig, setTtsConfig] = useState<TTSConfig | null>(null)
@@ -98,33 +108,68 @@ export function SystemSettingsModal({ onClose }: { onClose: () => void }) {
   const [adminSettings, setAdminSettings] = useState<AdminSettings | null>(null)
   const [loading, setLoading] = useState(true)
 
+  const can = (perm: string) => role === "admin" || permissions.includes(perm)
+  const visibleGroups = SECTION_GROUPS
+    .map((group) => ({
+      ...group,
+      sections: group.sections.filter((s) => can(s.permission)),
+    }))
+    .filter((group) => group.sections.length > 0)
+  const visibleSectionIds = visibleGroups.flatMap((g) => g.sections.map((s) => s.id))
+  const activeSection: Section = visibleSectionIds.includes(section)
+    ? section
+    : (visibleSectionIds[0] ?? "sessions")
+
   const loadAll = useCallback(async () => {
     setLoading(true)
-    try {
-      const [tts, admin] = await Promise.all([
-        GET<{ config: TTSConfig; available_voices: Record<string, string[]> }>("/tts/config"),
-        GET<AdminSettings>("/admin/settings"),
-      ])
-      if (tts) {
-        setTtsConfig(tts.config)
-        setAvailableVoices(tts.available_voices || {})
-      }
-      if (admin) setAdminSettings(admin)
-    } catch { /* */ }
+    if (!useAuthStore.getState().identityLoaded) {
+      await useAuthStore.getState().loadIdentity()
+    }
+    const { hasPermission } = useAuthStore.getState()
 
-    // Nanobot loaded separately (may not exist)
-    try {
-      const nb = await GET<{ config: NanobotConfig; available_models: NanobotModel[] }>("/config/nanobot")
-      if (nb) {
-        setNanobotConfig(nb.config)
-        setNanobotModels(nb.available_models || [])
-      }
-    } catch { /* */ }
+    const tasks: Promise<void>[] = []
 
+    if (hasPermission("voice.control")) {
+      tasks.push(
+        GET<{ config: TTSConfig; available_voices: Record<string, string[]> }>("/tts/config")
+          .then((tts) => {
+            if (tts) {
+              setTtsConfig(tts.config)
+              setAvailableVoices(tts.available_voices || {})
+            }
+          })
+          .catch(() => {})
+      )
+    }
+
+    if (hasPermission("system.control")) {
+      tasks.push(
+        GET<AdminSettings>("/admin/settings")
+          .then((admin) => {
+            if (admin) setAdminSettings(admin)
+          })
+          .catch(() => {})
+      )
+    }
+
+    if (hasPermission("config.write")) {
+      tasks.push(
+        GET<{ config: NanobotConfig; available_models: NanobotModel[] }>("/config/nanobot")
+          .then((nb) => {
+            if (nb) {
+              setNanobotConfig(nb.config)
+              setNanobotModels(nb.available_models || [])
+            }
+          })
+          .catch(() => {})
+      )
+    }
+
+    await Promise.allSettled(tasks)
     setLoading(false)
   }, [])
 
-  useEffect(() => { loadAll() }, [loadAll])
+  useMountEffect(() => { void loadAll() })
 
   const saveTTS = async (key: string, value: unknown) => {
     try {
@@ -190,6 +235,16 @@ export function SystemSettingsModal({ onClose }: { onClose: () => void }) {
             ← Back
           </button>
           <h3 className="text-sm font-semibold">System Settings</h3>
+          {role && (
+            <span
+              className={`px-2 py-0.5 text-[10px] font-medium uppercase tracking-wider rounded-full border ${
+                ROLE_BADGE_STYLES[role] || ROLE_BADGE_STYLES.viewer
+              }`}
+              title={`Signed in with ${role} role`}
+            >
+              {role}
+            </span>
+          )}
         </div>
         <div className="flex items-center gap-3">
           <span className="text-xs text-gray-400">Layout</span>
@@ -211,16 +266,16 @@ export function SystemSettingsModal({ onClose }: { onClose: () => void }) {
         </div>
       </div>
 
-      {/* Section tabs, grouped */}
+      {/* Section tabs, grouped (filtered by current token permissions) */}
       <div className="flex border-b border-gray-700 flex-shrink-0 px-2 overflow-x-auto">
-        {SECTION_GROUPS.map((group) => (
+        {visibleGroups.map((group) => (
           <div key={group.label} className="flex items-end gap-0.5 pr-3 mr-1 border-r border-gray-800 last:border-r-0">
             <span className="px-1 pb-2 text-[10px] uppercase tracking-wide text-gray-600 whitespace-nowrap">{group.label}</span>
             {group.sections.map((s) => (
               <button
                 key={s.id}
                 className={`px-2.5 py-2 text-xs whitespace-nowrap transition-colors ${
-                  section === s.id
+                  activeSection === s.id
                     ? "text-white border-b-2 border-blue-500"
                     : "text-gray-400 hover:text-gray-200"
                 }`}
@@ -239,7 +294,7 @@ export function SystemSettingsModal({ onClose }: { onClose: () => void }) {
           <p className="text-xs text-gray-500 animate-pulse">Loading...</p>
         ) : (
           <>
-            {section === "voice" && ttsConfig && (
+            {activeSection === "voice" && ttsConfig && (
               <VoiceSection
                 config={ttsConfig}
                 voices={availableVoices}
@@ -247,10 +302,10 @@ export function SystemSettingsModal({ onClose }: { onClose: () => void }) {
                 onTest={testVoice}
               />
             )}
-            {section === "terminal" && (
+            {activeSection === "terminal" && (
               <TerminalSectionGlobal />
             )}
-            {section === "providers" && (
+            {activeSection === "providers" && (
               <div className="space-y-3">
                 <p className="text-xs text-gray-400">
                   Configure the local coding agents (Claude Code, Codex, Cursor, Antigravity, or custom wrappers) that run Goals.
@@ -258,7 +313,7 @@ export function SystemSettingsModal({ onClose }: { onClose: () => void }) {
                 <ProviderSetup />
               </div>
             )}
-            {section === "nanobot" && (
+            {activeSection === "nanobot" && (
               <NanobotSection
                 config={nanobotConfig}
                 models={nanobotModels}
@@ -266,22 +321,22 @@ export function SystemSettingsModal({ onClose }: { onClose: () => void }) {
                 onReload={loadAll}
               />
             )}
-            {section === "recipes" && (
+            {activeSection === "recipes" && (
               <RecipesSection toast={toast} />
             )}
-            {section === "email" && (
+            {activeSection === "email" && (
               <EmailSection toast={toast} />
             )}
-            {section === "caddy" && (
+            {activeSection === "caddy" && (
               <CaddySection toast={toast} />
             )}
-            {section === "keys" && adminSettings && (
+            {activeSection === "keys" && adminSettings && (
               <APIKeysSection secrets={adminSettings.secrets} />
             )}
-            {section === "sessions" && (
+            {activeSection === "sessions" && (
               <SessionsSection toast={toast} />
             )}
-            {section === "info" && adminSettings && (
+            {activeSection === "info" && adminSettings && (
               <ServerInfoSection settings={adminSettings.settings} />
             )}
           </>
@@ -1231,6 +1286,7 @@ function CaddySection({ toast }: { toast: (msg: string, type?: "info" | "success
   const [status, setStatus] = useState<CaddyStatus | null>(null)
   const [cfg, setCfg] = useState<CaddyConfigData | null>(null)
   const [loading, setLoading] = useState(true)
+  const [restartingCaddy, setRestartingCaddy] = useState(false)
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -1245,7 +1301,7 @@ function CaddySection({ toast }: { toast: (msg: string, type?: "info" | "success
     setLoading(false)
   }, [])
 
-  useEffect(() => { load() }, [load])
+  useMountEffect(() => { load() })
 
   const save = async (patch: Partial<CaddyConfigData>) => {
     try {
@@ -1254,6 +1310,19 @@ function CaddySection({ toast }: { toast: (msg: string, type?: "info" | "success
       toast("Saved", "success")
     } catch {
       toast("Failed to save", "error")
+    }
+  }
+
+  const restartCaddy = async () => {
+    setRestartingCaddy(true)
+    try {
+      await POST("/caddy/restart")
+      toast("Caddy restarted", "success")
+      await load()
+    } catch (err) {
+      toast(`Failed to restart Caddy: ${extractApiError(err, "unknown error")}`, "error")
+    } finally {
+      setRestartingCaddy(false)
     }
   }
 
@@ -1286,7 +1355,7 @@ function CaddySection({ toast }: { toast: (msg: string, type?: "info" | "success
           }}
         />
         <span>Enabled</span>
-        <span className={`text-[10px] ml-auto ${cfg.enabled ? "text-green-400" : "text-yellow-400"}`}>
+        <span className={`text-[10px] ml-auto ${cfg.enabled ? (status?.running ? "text-green-400" : "text-red-400") : "text-yellow-400"}`}>
           {cfg.enabled ? (status?.running ? "Running" : "Enabled (not running)") : "Disabled"}
         </span>
       </label>
@@ -1370,7 +1439,16 @@ function CaddySection({ toast }: { toast: (msg: string, type?: "info" | "success
         } Caddy binary is auto-downloaded to <code className="bg-gray-700 px-1 rounded">~/.rdc/bin/</code> if not in PATH.
       </p>
 
-      <div className="flex justify-end">
+      <div className="flex items-center justify-end gap-2">
+        {cfg.enabled && (
+          <button
+            className="px-3 py-1.5 text-xs rounded bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white"
+            disabled={restartingCaddy}
+            onClick={restartCaddy}
+          >
+            {restartingCaddy ? "Restarting Caddy..." : "Restart Caddy"}
+          </button>
+        )}
         <button
           className="px-3 py-1.5 text-xs rounded bg-yellow-600 hover:bg-yellow-700 text-white"
           onClick={restartServer}

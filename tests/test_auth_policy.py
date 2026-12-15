@@ -123,3 +123,33 @@ def test_ticket_endpoint_requires_auth_and_returns_bound_ticket():
     )
     assert response.status_code == 200
     assert validate_websocket_ticket(response.json()["ticket"], "/ws/state")
+
+
+def test_auth_me_returns_effective_permissions_per_role():
+    client = TestClient(app)
+    manager = get_auth_manager()
+
+    admin_tok, _ = manager.create_token("me-admin", Role.ADMIN)
+    op_tok, _ = manager.create_token("me-operator", Role.OPERATOR)
+    viewer_tok, _ = manager.create_token("me-viewer", Role.VIEWER)
+
+    admin_me = client.get("/auth/me", headers={"Authorization": f"Bearer {admin_tok}"})
+    assert admin_me.status_code == 200
+    assert admin_me.json()["role"] == "admin"
+    assert "system.control" in admin_me.json()["permissions"]
+    assert "config.write" in admin_me.json()["permissions"]
+
+    op_me = client.get("/auth/me", headers={"Authorization": f"Bearer {op_tok}"})
+    assert op_me.status_code == 200
+    assert op_me.json()["role"] == "operator"
+    assert "system.control" not in op_me.json()["permissions"]
+    assert "config.write" not in op_me.json()["permissions"]
+    assert "voice.control" in op_me.json()["permissions"]
+    assert "projects.control" in op_me.json()["permissions"]
+
+    viewer_me = client.get("/auth/me", headers={"Authorization": f"Bearer {viewer_tok}"})
+    assert viewer_me.status_code == 200
+    assert viewer_me.json()["role"] == "viewer"
+    assert "system.control" not in viewer_me.json()["permissions"]
+    assert "projects.control" not in viewer_me.json()["permissions"]
+    assert "status.read" in viewer_me.json()["permissions"]

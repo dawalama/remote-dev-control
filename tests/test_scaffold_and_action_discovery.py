@@ -700,3 +700,21 @@ def test_cli_add_creates_project_and_default_workstream_channel(monkeypatch, tmp
     ch = get_channel_manager().get_project_default_channel(proj.id)
     assert ch is not None
     assert ch.name == f"#{proj_name}"
+
+
+def test_cli_add_signals_running_server_worker_pid(monkeypatch, tmp_path):
+    """`_notify_running_server_projects_changed` sends SIGUSR1 to worker.pid (preferred over server.pid)."""
+    import signal
+    from remote_dev_ctrl.cli import _notify_running_server_projects_changed
+
+    rdc_home = tmp_path / "rdc_home"
+    rdc_home.mkdir()
+    monkeypatch.setenv("RDC_HOME", str(rdc_home))
+    (rdc_home / "worker.pid").write_text("42424")
+    (rdc_home / "server.pid").write_text("11111")
+
+    signaled: list[tuple[int, int]] = []
+    monkeypatch.setattr("os.kill", lambda pid, sig: signaled.append((pid, sig)))
+
+    assert _notify_running_server_projects_changed() is True
+    assert signaled == [(42424, signal.SIGUSR1)]

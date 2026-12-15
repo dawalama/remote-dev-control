@@ -1,5 +1,7 @@
 import { useState, useEffect, useRef, useCallback } from "react"
+import { useMountEffect } from "@/hooks/use-mount-effect"
 import { useStateStore } from "@/stores/state-store"
+import { useAuthStore } from "@/stores/auth-store"
 import { useProjectStore } from "@/stores/project-store"
 import { useChannelStore } from "@/stores/channel-store"
 import { useUIStore } from "@/stores/ui-store"
@@ -484,12 +486,21 @@ function SystemTab() {
   const toast = useUIStore((s) => s.toast)
   const setWorkstreamSettingsOpen = useUIStore((s) => s.setWorkstreamSettingsOpen)
   const openSystemLog = useLogsStore((s) => s.openSystemLog)
+  const role = useAuthStore((s) => s.role)
+  const permissions = useAuthStore((s) => s.permissions)
+  const canSystemControl = role === "admin" || permissions.includes("system.control")
+  const canControlProjects = role === "admin" || permissions.includes("projects.control")
+  const canControlSessions = role === "admin" || permissions.includes("sessions.control")
 
-  const fetchAll = useCallback(() => {
+  const fetchAll = useCallback(async () => {
+    if (!useAuthStore.getState().identityLoaded) {
+      await useAuthStore.getState().loadIdentity()
+    }
+    if (!useAuthStore.getState().hasPermission("system.control")) return
     GET<Record<string, unknown>>("/admin/status").then(setStatus).catch(() => {})
   }, [])
 
-  useEffect(() => { fetchAll() }, [fetchAll])
+  useMountEffect(() => { void fetchAll() })
 
   const handleRestart = async () => {
     if (!confirm("Restart the server?")) return
@@ -519,8 +530,17 @@ function SystemTab() {
       {/* Live stats */}
       <div className="bg-gray-700 rounded-lg p-3">
         <div className="flex items-center justify-between mb-2">
-          <span className="text-xs font-medium text-gray-300">Live</span>
-          <button className="text-xs text-blue-400" onClick={fetchAll}>Refresh</button>
+          <div className="flex items-center gap-2">
+            <span className="text-xs font-medium text-gray-300">Live</span>
+            {role && (
+              <span className="px-1.5 py-0.5 text-[10px] uppercase tracking-wider rounded bg-gray-800 text-gray-400 border border-gray-600">
+                {role}
+              </span>
+            )}
+          </div>
+          {canSystemControl && (
+            <button className="text-xs text-blue-400" onClick={fetchAll}>Refresh</button>
+          )}
         </div>
         <div className="grid grid-cols-3 gap-2 text-center">
           <div>
@@ -564,12 +584,14 @@ function SystemTab() {
 
       {/* Actions */}
       <div className="flex gap-1 flex-wrap">
-        <Btn color="blue" onClick={handleRestart}>Restart Server</Btn>
+        {canSystemControl && (
+          <Btn color="blue" onClick={handleRestart}>Restart Server</Btn>
+        )}
         <Btn color="gray" onClick={openSystemLog}>Server Logs</Btn>
-        {currentProject && (
+        {currentProject && canControlProjects && (
           <Btn color="gray" onClick={() => setShowSettings(true)}>Project Settings</Btn>
         )}
-        {activeWorkstream && (
+        {activeWorkstream && canControlSessions && (
           <Btn color="gray" onClick={() => setWorkstreamSettingsOpen(true)}>Workstream Settings</Btn>
         )}
         <Btn color="gray" onClick={() => setShowSystemSettings(true)}>System Settings</Btn>

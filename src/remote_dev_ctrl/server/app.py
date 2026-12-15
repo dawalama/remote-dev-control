@@ -456,6 +456,35 @@ async def lifespan(app: FastAPI):
 
     _get_tm()._on_session_stopped = _schedule_broadcast_on_stop
 
+    # Register SIGUSR1 handler so CLI commands (e.g. `rdc add .`) can trigger an
+    # immediate dashboard channel/project refresh without needing an HTTP token.
+    try:
+        import signal as _signal
+
+        _loop = asyncio.get_running_loop()
+
+        def _on_sigusr1():
+            async def _refresh_dashboards():
+                try:
+                    sm = get_state_machine()
+                    await sm._broadcast({"type": "projects_changed"})
+                    await sm._broadcast_state()
+                except Exception:
+                    logger.debug("SIGUSR1 dashboard refresh failed", exc_info=True)
+
+            asyncio.ensure_future(_refresh_dashboards())
+
+        _loop.add_signal_handler(_signal.SIGUSR1, _on_sigusr1)
+        # Record active worker PID so CLI commands can signal the worker even under --reload
+        try:
+            worker_pid_path = get_rdc_home() / "worker.pid"
+            worker_pid_path.parent.mkdir(parents=True, exist_ok=True)
+            worker_pid_path.write_text(str(os.getpid()))
+        except OSError:
+            pass
+    except (NotImplementedError, AttributeError, ValueError, RuntimeError):
+        pass
+
     # Emit server started event
     event_bus.emit(EventType.SERVER_STARTED)
 
@@ -1995,14 +2024,18 @@ async def approve_pair_session(session_id: str, request: Request):
 
 @app.get("/auth/me")
 async def get_auth_me(request: Request):
-    """Return identity info for the current token."""
+    """Return identity info and effective permissions for the current token."""
+    from .auth import ROLE_PERMISSIONS
+
     token_info = getattr(request.state, "token_info", None)
     if not token_info:
         raise HTTPException(401, "Not authenticated")
+    perms = sorted(p.value for p in ROLE_PERMISSIONS.get(token_info.role, set()))
     return {
         "id": token_info.id,
         "name": token_info.name,
         "role": token_info.role.value,
+        "permissions": perms,
         "device_name": token_info.device_name,
         "parent_token_id": token_info.parent_token_id,
         "is_parent": token_info.parent_token_id is None,
@@ -8286,6 +8319,13 @@ async def create_project(req: CreateProjectRequest):
         get_channel_manager().ensure_project_channel(db_proj.id, project_name)
     except Exception:
         pass  # Don't fail project creation if channel creation fails
+
+    # Notify connected dashboards so the new project & channel appear live
+    try:
+        sm = get_state_machine()
+        await sm._broadcast({"type": "projects_changed"})
+    except Exception:
+        pass
 
     # Create and run setup task in-process (stack detection, process discovery, profile)
     try:

@@ -276,6 +276,12 @@ export const useStateStore = create<StateStoreData>((set) => ({
       }
     })
 
+    // Live sidebar sync when a project is added/removed (via another client or `rdc add .` CLI)
+    ws.on("projects_changed", () => {
+      void useChannelStore.getState().loadChannels()
+      void useProjectStore.getState().loadProjects()
+    })
+
     // Client-side nav actions from async orchestrator (voice, background runs).
     // Server routes these to a specific client_id to avoid broadcasting UI
     // changes to every connected device.

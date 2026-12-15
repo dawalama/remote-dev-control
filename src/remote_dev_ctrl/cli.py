@@ -232,6 +232,28 @@ def _init_global():
     rprint("  pip install dotai && dotai init")
 
 
+def _notify_running_server_projects_changed() -> bool:
+    """Signal the running RDC server worker (if any) to broadcast project/channel updates live."""
+    import signal
+
+    if not hasattr(signal, "SIGUSR1"):
+        return False
+
+    rdc_home = get_rdc_home()
+    for filename in ("worker.pid", "server.pid"):
+        pid_path = rdc_home / filename
+        if not pid_path.exists():
+            continue
+        try:
+            pid = int(pid_path.read_text().strip())
+            if pid > 0 and pid != os.getpid():
+                os.kill(pid, signal.SIGUSR1)
+                return True
+        except (ValueError, OSError):
+            continue
+    return False
+
+
 @app.command()
 def add(
     path: Annotated[Path, typer.Argument(help="Path to the project directory")],
@@ -341,6 +363,7 @@ def add(
         # Still ensure its default workstream channel exists so it shows in the sidebar
         try:
             get_channel_manager().ensure_project_channel(existing.id, existing.name)
+            _notify_running_server_projects_changed()
         except Exception:
             pass
         rprint(f"[yellow]Project already registered:[/yellow] {project_name}")
@@ -373,6 +396,10 @@ def add(
         rprint(f"[green]✓[/green] Created workstream channel: {ch.name}")
     except Exception as e:
         rprint(f"[yellow]Could not create workstream channel: {e}[/yellow]")
+
+    # Notify running server so open dashboards update immediately without a manual refresh
+    if _notify_running_server_projects_changed():
+        rprint("[dim]Notified running RDC server to sync dashboards[/dim]")
 
     rprint(f"[green]✓[/green] Registered project: {project_name}")
     rprint(f"   Path: {path}")

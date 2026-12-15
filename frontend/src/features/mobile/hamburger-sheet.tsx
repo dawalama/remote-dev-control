@@ -1,4 +1,5 @@
 import { useProjectStore } from "@/stores/project-store"
+import { useAuthStore } from "@/stores/auth-store"
 import { useChannelStore } from "@/stores/channel-store"
 import { useStateStore } from "@/stores/state-store"
 import { useUIStore } from "@/stores/ui-store"
@@ -54,6 +55,11 @@ export function HamburgerSheet({
   const layout = useUIStore((s) => s.layout)
   const setLayout = useUIStore((s) => s.setLayout)
   const serverVersion = useStateStore((s) => s.serverVersion)
+  const role = useAuthStore((s) => s.role)
+  const permissions = useAuthStore((s) => s.permissions)
+  const canSystemControl = role === "admin" || permissions.includes("system.control")
+  const canControlProjects = role === "admin" || permissions.includes("projects.control")
+  const canControlSessions = role === "admin" || permissions.includes("sessions.control")
   const displayVersion = serverVersion || __APP_VERSION__
   const versionMismatch = Boolean(serverVersion && serverVersion !== __APP_VERSION__)
 
@@ -68,22 +74,24 @@ export function HamburgerSheet({
   }
 
   return (
-    <Sheet onClose={onClose} title={`REMOTE CTRL v${displayVersion}`}>
+    <Sheet onClose={onClose} title={`REMOTE CTRL v${displayVersion}${role ? ` · ${role}` : ""}`}>
       <div className="space-y-1">
         {versionMismatch && (
           <div className="mb-2 flex items-center justify-between gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
             <span>UI v{__APP_VERSION__} · Server v{serverVersion}</span>
-            <button
-              type="button"
-              onClick={handleRestart}
-              className="rounded bg-amber-600 px-2 py-1 text-[11px] font-semibold text-white hover:bg-amber-500"
-            >
-              Restart
-            </button>
+            {canSystemControl && (
+              <button
+                type="button"
+                onClick={handleRestart}
+                className="rounded bg-amber-600 px-2 py-1 text-[11px] font-semibold text-white hover:bg-amber-500"
+              >
+                Restart
+              </button>
+            )}
           </div>
         )}
-        <MenuItem onClick={onAddProject}>Add Project</MenuItem>
-        <MenuItem onClick={onCreateTask}>New Goal</MenuItem>
+        {canControlProjects && <MenuItem onClick={onAddProject}>Add Project</MenuItem>}
+        {canControlSessions && <MenuItem onClick={onCreateTask}>New Goal</MenuItem>}
         {onTerminals && (
           <MenuItem onClick={onTerminals}>
             <span className="flex items-center justify-between">
@@ -109,20 +117,22 @@ export function HamburgerSheet({
         <MenuItem onClick={onActivity}>Activity Log</MenuItem>
         <MenuItem onClick={onPairedDevices}>Paired Devices</MenuItem>
         <hr className="border-gray-700 my-2" />
-        {currentProject && (
+        {currentProject && canControlProjects && (
           <MenuItem onClick={onProjectSettings}>Project Settings</MenuItem>
         )}
-        {activeWorkstream && (
+        {activeWorkstream && canControlSessions && (
           <MenuItem onClick={onWorkstreamSettings}>
             Workstream Settings
             <span className="ml-1 text-[10px] text-gray-500">{activeWorkstream.name.replace(/^#/, "")}</span>
           </MenuItem>
         )}
-        {onCollections && (
+        {onCollections && canControlProjects && (
           <MenuItem onClick={onCollections}>Collections & Clients</MenuItem>
         )}
         <MenuItem onClick={onSystemSettings}>System Settings</MenuItem>
-        <MenuItem onClick={handleRestart} danger>Restart Server</MenuItem>
+        {canSystemControl && (
+          <MenuItem onClick={handleRestart} danger>Restart Server</MenuItem>
+        )}
         <hr className="border-gray-700 my-2" />
         {/* Theme picker */}
         <div className="px-3 py-2">

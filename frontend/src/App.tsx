@@ -78,8 +78,9 @@ function LoginPage() {
 function AuthGuard({ children }: { children: React.ReactNode }) {
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated)
   const login = useAuthStore((s) => s.login)
+  const loadIdentity = useAuthStore((s) => s.loadIdentity)
 
-  // Auto-login from ?token= query param (used by direct share links)
+  // Auto-login from ?token= query param (used by direct share links) or fetch current identity
   useMountEffect(() => {
     const params = new URLSearchParams(window.location.search)
     const token = params.get("token")
@@ -89,6 +90,8 @@ function AuthGuard({ children }: { children: React.ReactNode }) {
       const url = new URL(window.location.href)
       url.searchParams.delete("token")
       window.history.replaceState({}, "", url.pathname + url.hash)
+    } else if (useAuthStore.getState().isAuthenticated) {
+      void loadIdentity()
     }
   })
 
