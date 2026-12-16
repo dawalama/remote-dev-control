@@ -86,9 +86,11 @@ gwd = "gwd.__main__:main"
 requires = ["hatchling"]
 build-backend = "hatchling.build"
 
+[tool.hatch.build]
+artifacts = ["src/remote_dev_ctrl/server/frontend_dist"]
+
 [tool.hatch.build.targets.wheel]
 packages = ["src/remote_dev_ctrl", "src/gwd"]
-artifacts = ["src/remote_dev_ctrl/server/frontend_dist"]
 
 [tool.uv.sources]
 corpusnote = { git = "https://github.com/dawalama/corpusnote.git" }

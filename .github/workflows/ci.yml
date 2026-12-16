@@ -47,7 +47,7 @@ jobs:
         run: |
           rm -rf src/remote_dev_ctrl/server/frontend_dist
           cp -r frontend/dist src/remote_dev_ctrl/server/frontend_dist
-          uv build --wheel
+          uv build
           uv run python -c "
           import glob, zipfile
           wheels = glob.glob('dist/*.whl')
