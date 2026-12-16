@@ -262,8 +262,13 @@ class AuthManager:
         self,
         parent_token: str,
         device_name: str = "Unknown Device",
+        expires_in_days: Optional[int] = 30,
     ) -> tuple[str, TokenInfo]:
-        """Create a child token for a paired device. Returns (plain_token, token_info)."""
+        """Create a child token for a paired device. Returns (plain_token, token_info).
+
+        Child tokens always inherit an expiration bounded by their parent's expires_at
+        (defaulting to 30 days when the parent has no expiration).
+        """
         parent_info = self.validate_token(parent_token)
         if not parent_info:
             raise ValueError("Invalid parent token")
@@ -273,14 +278,31 @@ class AuthManager:
         token_hash = self._hash_token(plain_token)
 
         now = datetime.now()
+        expires_at = now + timedelta(days=expires_in_days) if expires_in_days is not None else None
+        if parent_info.expires_at is not None:
+            if expires_at is None or parent_info.expires_at < expires_at:
+                expires_at = parent_info.expires_at
+
         name = f"Paired: {device_name}"
 
         with sqlite3.connect(self.db_path) as conn:
             conn.execute("""
-                INSERT INTO tokens (id, name, token_hash, role, created_at, created_by, device_name, parent_token_id)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-            """, (token_id, name, token_hash, parent_info.role.value, now.isoformat(),
-                  parent_info.id, device_name, parent_info.id))
+                INSERT INTO tokens (
+                    id, name, token_hash, role, created_at, expires_at,
+                    created_by, device_name, parent_token_id
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """, (
+                token_id,
+                name,
+                token_hash,
+                parent_info.role.value,
+                now.isoformat(),
+                expires_at.isoformat() if expires_at else None,
+                parent_info.id,
+                device_name,
+                parent_info.id,
+            ))
             conn.commit()
 
         info = TokenInfo(
@@ -288,6 +310,7 @@ class AuthManager:
             name=name,
             role=parent_info.role,
             created_at=now,
+            expires_at=expires_at,
             device_name=device_name,
             parent_token_id=parent_info.id,
         )
@@ -360,16 +383,37 @@ class AuthManager:
             return None
         
         # Check if expired
+        now = datetime.now()
         if row["expires_at"]:
             expires = datetime.fromisoformat(row["expires_at"])
-            if expires < datetime.now():
+            if expires < now:
                 return None
-        
+
+        # Verify parent chain is still valid (not missing, revoked, or expired)
+        parent_id = row["parent_token_id"] if "parent_token_id" in row.keys() else None
+        if parent_id:
+            visited: set[str] = {row["id"]}
+            with sqlite3.connect(self.db_path) as conn:
+                conn.row_factory = sqlite3.Row
+                while parent_id:
+                    if parent_id in visited:
+                        return None
+                    visited.add(parent_id)
+                    parent_row = conn.execute(
+                        "SELECT id, revoked, expires_at, parent_token_id FROM tokens WHERE id = ?",
+                        (parent_id,),
+                    ).fetchone()
+                    if not parent_row or parent_row["revoked"]:
+                        return None
+                    if parent_row["expires_at"] and datetime.fromisoformat(parent_row["expires_at"]) < now:
+                        return None
+                    parent_id = parent_row["parent_token_id"]
+
         # Update last used
         with sqlite3.connect(self.db_path) as conn:
             conn.execute("""
                 UPDATE tokens SET last_used_at = ? WHERE id = ?
-            """, (datetime.now().isoformat(), row["id"]))
+            """, (now.isoformat(), row["id"]))
             conn.commit()
         
         info = self._row_to_token_info(row)
@@ -395,20 +439,48 @@ class AuthManager:
         return [self._row_to_token_info(row) for row in rows]
     
     def revoke_token(self, token_id: str) -> bool:
-        """Revoke a token by its ID."""
+        """Revoke a token by its ID and cascade-revoke any paired child tokens."""
         with sqlite3.connect(self.db_path) as conn:
-            cursor = conn.execute("""
-                UPDATE tokens SET revoked = TRUE WHERE id = ?
-            """, (token_id,))
+            rows = conn.execute("""
+                WITH RECURSIVE descendants(id) AS (
+                    SELECT id FROM tokens WHERE id = ?
+                    UNION ALL
+                    SELECT t.id FROM tokens t
+                    INNER JOIN descendants d ON t.parent_token_id = d.id
+                )
+                SELECT id FROM descendants
+            """, (token_id,)).fetchall()
+            ids = [r[0] for r in rows]
+            if not ids:
+                return False
+            placeholders = ",".join("?" for _ in ids)
+            cursor = conn.execute(
+                f"UPDATE tokens SET revoked = TRUE WHERE id IN ({placeholders})",
+                ids,
+            )
             conn.commit()
             return cursor.rowcount > 0
     
     def delete_token(self, token_id: str) -> bool:
-        """Permanently delete a token."""
+        """Permanently delete a token and any paired child tokens."""
         with sqlite3.connect(self.db_path) as conn:
-            cursor = conn.execute("""
-                DELETE FROM tokens WHERE id = ?
-            """, (token_id,))
+            rows = conn.execute("""
+                WITH RECURSIVE descendants(id) AS (
+                    SELECT id FROM tokens WHERE id = ?
+                    UNION ALL
+                    SELECT t.id FROM tokens t
+                    INNER JOIN descendants d ON t.parent_token_id = d.id
+                )
+                SELECT id FROM descendants
+            """, (token_id,)).fetchall()
+            ids = [r[0] for r in rows]
+            if not ids:
+                return False
+            placeholders = ",".join("?" for _ in ids)
+            cursor = conn.execute(
+                f"DELETE FROM tokens WHERE id IN ({placeholders})",
+                ids,
+            )
             conn.commit()
             return cursor.rowcount > 0
     

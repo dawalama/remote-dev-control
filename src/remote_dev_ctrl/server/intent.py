@@ -788,22 +788,7 @@ ORCHESTRATOR_TOOLS = [
             },
         },
     },
-    # ── Shell execution tools (orchestrator runs commands, gets output) ──
-    {
-        "type": "function",
-        "function": {
-            "name": "run_command",
-            "description": "Run a shell command in the project directory and return its output. Use for git status, git diff, ls, cat, test commands, build commands, etc. The output is returned to you — the user does NOT see it unless you include it in your response.",
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "command": {"type": "string", "description": "Shell command to run (e.g. 'git diff --stat', 'npm test', 'cat package.json')"},
-                    "project": {"type": "string", "description": "Project to run in (optional — uses active project if omitted)"},
-                },
-                "required": ["command"],
-            },
-        },
-    },
+    # ── Read-only inspection tools ──
     {
         "type": "function",
         "function": {
@@ -965,7 +950,7 @@ _LOCAL_TOOL_NAMES = {
     "spawn_agent", "brief_homebase", "present_options", "present_ui", "select_collection",
     "set_layout", "set_theme", "restart_server", "restart_action",
     "kill_terminal", "restart_terminal", "toggle_sidebar", "toggle_chat",
-    "run_command", "read_file", "fetch_url",
+    "read_file", "fetch_url",
     "list_sessions", "session_status", "instruct_session", "cancel_session",
     "list_workstreams", "switch_workstream", "create_workstream",
     "archive_workstream", "delete_workstream",
@@ -974,7 +959,7 @@ ORCHESTRATOR_TOOLS_LOCAL = [t for t in ORCHESTRATOR_TOOLS if t["function"]["name
 
 # Tools whose results should be fed back to the LLM (triggers follow-up call)
 TOOLS_WITH_OUTPUT = {
-    "run_command", "read_file", "fetch_url",
+    "read_file", "fetch_url",
     "open_terminal", "send_to_terminal", "read_terminal_output",
     "list_workstreams", "browser_snapshot", "browser_text",
     "browser_tabs", "browser_find", "server_status", "brief_homebase",
@@ -3482,38 +3467,15 @@ class ActionExecutor:
 
                 # --- Shell execution actions ---
                 case "run_command":
-                    command = params.get("command", "")
-                    if not command:
-                        return {"action": "run_command", "error": "No command provided", "success": False, "type": "server"}
-                    # Safety: block destructive commands
-                    _BLOCKED = {"rm -rf", "mkfs", "dd if=", "> /dev/", ":(){ :|:&", "shutdown", "reboot"}
-                    if any(b in command.lower() for b in _BLOCKED):
-                        return {"action": "run_command", "error": "Command blocked for safety", "success": False, "type": "server"}
-                    proj = _resolve_scoped_project(params.get("project"), ctx)
-                    cwd = None
-                    if proj:
-                        cwd = _resolve_project_path(proj)
-                    import asyncio
-                    try:
-                        proc = await asyncio.create_subprocess_shell(
-                            command,
-                            stdout=asyncio.subprocess.PIPE,
-                            stderr=asyncio.subprocess.STDOUT,
-                            cwd=str(cwd) if cwd else None,
-                        )
-                        stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=30)
-                        output = stdout.decode("utf-8", errors="replace")[:4000]
-                        return {
-                            "action": "run_command",
-                            "project": proj,
-                            "command": command,
-                            "output": output,
-                            "exit_code": proc.returncode,
-                            "success": proc.returncode == 0,
-                            "type": "server",
-                        }
-                    except asyncio.TimeoutError:
-                        return {"action": "run_command", "project": proj, "command": command, "error": "Command timed out (30s)", "success": False, "type": "server"}
+                    return {
+                        "action": "run_command",
+                        "error": (
+                            "Direct shell execution via the intent router is disabled for security. "
+                            "Use spawn_agent (which enforces approval gates) or an interactive terminal."
+                        ),
+                        "success": False,
+                        "type": "server",
+                    }
 
                 case "read_file":
                     path = params.get("path", "")
@@ -3524,11 +3486,12 @@ class ActionExecutor:
                     if not project_path:
                         return {"action": "read_file", "error": "No project selected", "success": False, "type": "server"}
                     from pathlib import Path as _FP
-                    file_path = _FP(project_path) / path
+                    base_path = _FP(project_path).resolve()
+                    file_path = base_path / path
                     # Safety: don't escape project directory
                     try:
                         file_path = file_path.resolve()
-                        if not str(file_path).startswith(str(_FP(project_path).resolve())):
+                        if not file_path.is_relative_to(base_path):
                             return {"action": "read_file", "project": proj, "error": "Path escapes project directory", "success": False, "type": "server"}
                     except Exception:
                         return {"action": "read_file", "project": proj, "error": "Invalid path", "success": False, "type": "server"}

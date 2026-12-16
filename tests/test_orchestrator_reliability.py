@@ -37,8 +37,8 @@ def test_orchestrator_tool_replay_strips_unsupported_sdk_fields(monkeypatch):
         id = "call_1"
 
         class function:
-            name = "run_command"
-            arguments = '{"command": "git status --short"}'
+            name = "read_file"
+            arguments = '{"path": "README.md"}'
 
     class FakeMessage1:
         role = "assistant"
@@ -54,7 +54,7 @@ def test_orchestrator_tool_replay_strips_unsupported_sdk_fields(monkeypatch):
                 "annotations": None,
                 "function_call": None,
                 "tool_calls": [
-                    {"id": "call_1", "type": "function", "function": {"name": "run_command", "arguments": '{"command": "git status --short"}'}}
+                    {"id": "call_1", "type": "function", "function": {"name": "read_file", "arguments": '{"path": "README.md"}'}}
                 ],
             }
 
@@ -109,7 +109,7 @@ def test_orchestrator_tool_replay_strips_unsupported_sdk_fields(monkeypatch):
     assert "clean" in result.response
     assert len(captured_payloads) == 2
     assert stages[0] == "Thinking…"
-    assert any("git status" in s for s in stages)
+    assert any("README.md" in s for s in stages)
     assert "Analyzing results…" in stages
 
     # Inspect round 2 messages — assistant message must NOT include `audio`, `refusal`, `annotations`, `function_call`

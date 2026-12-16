@@ -20,57 +20,90 @@ from .audit import audit, AuditAction
 
 
 class RateLimiter:
-    """Simple in-memory rate limiter."""
-    
+    """Bounded in-memory rate limiter with periodic cleanup."""
+
     def __init__(
         self,
         requests_per_minute: int = 300,
         requests_per_second: int = 50,
+        max_clients: int = 10_000,
     ):
         self.rpm = requests_per_minute
         self.rps = requests_per_second
+        self.max_clients = max_clients
         self._minute_requests: dict[str, list[float]] = defaultdict(list)
         self._second_requests: dict[str, list[float]] = defaultdict(list)
-    
-    def check(self, client_id: str) -> tuple[bool, Optional[str]]:
-        """Check if request is allowed. Returns (allowed, reason)."""
+        self._last_cleanup: float = time.time()
+
+    def _maybe_cleanup(self, now: float) -> None:
+        if now - self._last_cleanup >= 60 or len(self._minute_requests) > self.max_clients:
+            self.cleanup(now)
+
+    def is_limited(self, client_id: str) -> tuple[bool, Optional[str]]:
+        """Check whether client_id is currently over limit without recording a request."""
         now = time.time()
-        
-        # Check per-second limit
+        self._maybe_cleanup(now)
+
         second_ago = now - 1
-        self._second_requests[client_id] = [
-            t for t in self._second_requests[client_id] if t > second_ago
-        ]
-        if len(self._second_requests[client_id]) >= self.rps:
-            return False, f"Rate limit exceeded: {self.rps} requests/second"
-        
-        # Check per-minute limit
+        sec = [t for t in self._second_requests.get(client_id, ()) if t > second_ago]
+        if sec:
+            self._second_requests[client_id] = sec
+        elif client_id in self._second_requests:
+            del self._second_requests[client_id]
+        if len(sec) >= self.rps:
+            return True, f"Rate limit exceeded: {self.rps} requests/second"
+
         minute_ago = now - 60
-        self._minute_requests[client_id] = [
-            t for t in self._minute_requests[client_id] if t > minute_ago
-        ]
-        if len(self._minute_requests[client_id]) >= self.rpm:
-            return False, f"Rate limit exceeded: {self.rpm} requests/minute"
-        
-        # Record this request
+        mins = [t for t in self._minute_requests.get(client_id, ()) if t > minute_ago]
+        if mins:
+            self._minute_requests[client_id] = mins
+        elif client_id in self._minute_requests:
+            del self._minute_requests[client_id]
+        if len(mins) >= self.rpm:
+            return True, f"Rate limit exceeded: {self.rpm} requests/minute"
+
+        return False, None
+
+    def record(self, client_id: str) -> None:
+        """Record a request/event for client_id."""
+        now = time.time()
         self._second_requests[client_id].append(now)
         self._minute_requests[client_id].append(now)
-        
+        self._maybe_cleanup(now)
+
+    def check(self, client_id: str) -> tuple[bool, Optional[str]]:
+        """Check if request is allowed and record it if so. Returns (allowed, reason)."""
+        limited, reason = self.is_limited(client_id)
+        if limited:
+            return False, reason
+        self.record(client_id)
         return True, None
-    
-    def cleanup(self):
-        """Remove old entries to prevent memory bloat."""
-        now = time.time()
+
+    def cleanup(self, now: Optional[float] = None):
+        """Remove old entries and cap total tracked clients to prevent memory bloat."""
+        if now is None:
+            now = time.time()
+        self._last_cleanup = now
         minute_ago = now - 60
-        
+
         for client_id in list(self._minute_requests.keys()):
-            self._minute_requests[client_id] = [
-                t for t in self._minute_requests[client_id] if t > minute_ago
-            ]
-            if not self._minute_requests[client_id]:
+            recent = [t for t in self._minute_requests[client_id] if t > minute_ago]
+            if recent:
+                self._minute_requests[client_id] = recent
+            else:
                 del self._minute_requests[client_id]
-                if client_id in self._second_requests:
-                    del self._second_requests[client_id]
+                self._second_requests.pop(client_id, None)
+
+        if len(self._minute_requests) > self.max_clients:
+            # Evict oldest clients by most recent request timestamp
+            ordered = sorted(
+                self._minute_requests.items(),
+                key=lambda item: item[1][-1] if item[1] else 0.0,
+            )
+            excess = len(self._minute_requests) - self.max_clients
+            for client_id, _ in ordered[:excess]:
+                self._minute_requests.pop(client_id, None)
+                self._second_requests.pop(client_id, None)
 
 
 # Path patterns that don't require authentication
@@ -81,7 +114,6 @@ PUBLIC_PATHS = {
     "/pair-approve",  # Pair approval route (auth via JS)
     "/kb",         # Knowledge base SPA route (auth via JS)
     "/v1",         # Legacy dashboard (auth via JS)
-    "/debug",      # State machine debug page (auth via JS, WS requires token)
     "/health",     # Health check (minimal info, no secrets)
     "/status",     # Server status (used by CLI from localhost)
     "/favicon.ico", # Browser favicon request
@@ -100,14 +132,6 @@ PUBLIC_PATH_PREFIXES = [
     "/assets/",       # React SPA static assets
 ]
 
-# Path patterns that have optional auth (work without token but with limited access)
-OPTIONAL_AUTH_PATHS = {
-    "/ws",         # WebSocket (auth via message)
-    "/ws/state",   # State machine WebSocket (auth via query param)
-    "/ws/logs",    # Server log streaming WebSocket
-}
-
-
 def is_public_path(path: str) -> bool:
     """Return whether an HTTP path is deliberately unauthenticated."""
     if path in PUBLIC_PATHS:
@@ -117,14 +141,6 @@ def is_public_path(path: str) -> bool:
     ):
         return True
     return any(path.startswith(prefix) for prefix in PUBLIC_PATH_PREFIXES)
-
-# WebSocket path prefixes that skip auth (can't send headers, auth via query param)
-OPTIONAL_AUTH_WS_PREFIXES = [
-    "/ws/action-logs/",  # Action log streaming WebSocket
-    "/ws/task-logs/",     # Task log streaming WebSocket
-    "/stt/stream",        # Speech-to-text streaming
-    "/terminals/",        # Terminal WebSocket I/O
-]
 
 # Endpoint to permission mapping
 ENDPOINT_PERMISSIONS: dict[tuple[str, str], Permission] = {
@@ -173,22 +189,20 @@ ENDPOINT_PERMISSIONS: dict[tuple[str, str], Permission] = {
 }
 
 
-def get_client_id(request: Request) -> str:
-    """Get a unique identifier for the client."""
-    import hashlib
-    # Use token hash if available, otherwise IP
-    auth_header = request.headers.get("Authorization", "")
-    if auth_header.startswith("Bearer "):
-        token_hash = hashlib.sha256(auth_header[7:].encode()).hexdigest()[:16]
-        return f"token:{token_hash}"
-    
-    # Fall back to IP
-    forwarded = request.headers.get("X-Forwarded-For")
-    if forwarded:
-        return f"ip:{forwarded.split(',')[0].strip()}"
-    
+def get_client_ip(request: Request) -> str:
+    """Get the client IP, trusting X-Forwarded-For only when RDC_TRUST_PROXY=1."""
+    if os.environ.get("RDC_TRUST_PROXY") == "1":
+        forwarded = request.headers.get("X-Forwarded-For")
+        if forwarded:
+            return forwarded.split(",")[0].strip()
+
     client = request.client
-    return f"ip:{client.host if client else 'unknown'}"
+    return client.host if client else "unknown"
+
+
+def get_client_id(request: Request) -> str:
+    """Get a unique rate-limit identifier for the client (IP-based, unspoofable by rotating fake tokens)."""
+    return f"ip:{get_client_ip(request)}"
 
 
 def match_path_pattern(path: str, pattern: str) -> bool:
@@ -244,7 +258,7 @@ def get_required_permission(method: str, path: str) -> Optional[Permission]:
         "projects": (Permission.PROJECTS_READ, Permission.PROJECTS_CONTROL),
         "collections": (Permission.PROJECTS_READ, Permission.PROJECTS_CONTROL),
         "recipes": (Permission.PROJECTS_READ, Permission.PROJECTS_CONTROL),
-        "browse": (Permission.PROJECTS_READ, Permission.PROJECTS_READ),
+        "browse": (Permission.PROJECTS_CONTROL, Permission.PROJECTS_CONTROL),
         "activity": (Permission.LOGS_READ, Permission.LOGS_READ),
         "events": (Permission.LOGS_READ, Permission.LOGS_READ),
         "models": (Permission.SETTINGS_READ, Permission.CONFIG_WRITE),
@@ -313,24 +327,18 @@ class AuthMiddleware(BaseHTTPMiddleware):
         self.auth_enabled = auth_enabled
         self.auth_manager = get_auth_manager()
         self.rate_limiter = RateLimiter()
+        self.auth_failure_limiter = RateLimiter(requests_per_minute=20, requests_per_second=5)
 
-    @staticmethod
-    def _is_optional_auth(path: str) -> bool:
-        """Check if a path allows optional authentication (e.g. WebSocket endpoints)."""
-        if path in OPTIONAL_AUTH_PATHS:
-            return True
-        return any(path.startswith(prefix) for prefix in OPTIONAL_AUTH_WS_PREFIXES)
-    
     async def dispatch(self, request: Request, call_next: Callable):
         # Generate request ID for tracing
         request_id = secrets.token_hex(8)
         request.state.request_id = request_id
-        
+
         path = request.url.path
         method = request.method
+        client_ip = get_client_ip(request)
         client_id = get_client_id(request)
-        client_ip = request.client.host if request.client else None
-        
+
         # Rate limiting
         allowed, reason = self.rate_limiter.check(client_id)
         if not allowed:
@@ -348,7 +356,7 @@ class AuthMiddleware(BaseHTTPMiddleware):
                 status_code=status.HTTP_429_TOO_MANY_REQUESTS,
                 content={"detail": reason},
             )
-        
+
         # Skip auth for public paths
         if is_public_path(path):
             return await call_next(request)
@@ -357,47 +365,61 @@ class AuthMiddleware(BaseHTTPMiddleware):
         # but POST /auth/pair/{id}/approve requires auth
         if path == "/auth/pair" or (path.startswith("/auth/pair/") and not path.endswith("/approve")):
             return await call_next(request)
-        
+
         # Skip auth if disabled (dev mode)
         if not self.auth_enabled:
             request.state.token_info = None
             return await call_next(request)
-        
-        # Check for auth token
+
+        # Throttle repeated failed authentication attempts by client IP
+        auth_limited, auth_reason = self.auth_failure_limiter.is_limited(client_id)
+        if auth_limited:
+            audit(
+                AuditAction.SECURITY_RATE_LIMIT,
+                actor_type="client",
+                actor_id=client_id,
+                actor_ip=client_ip,
+                request_id=request_id,
+                channel="api",
+                status="denied",
+                error=f"Auth failure {auth_reason}",
+            )
+            return JSONResponse(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                content={"detail": "Too many failed authentication attempts"},
+            )
+
+        # Check for auth token (deny-by-default for all non-public HTTP routes)
         auth_header = request.headers.get("Authorization", "")
-        token_info: Optional[TokenInfo] = None
-        
-        if auth_header:
-            token_info = self.auth_manager.validate_token(auth_header)
-            if token_info:
-                request.state.token_info = token_info
-            elif not self._is_optional_auth(path):
-                audit(
-                    AuditAction.AUTH_LOGIN_FAILED,
-                    actor_type="client",
-                    actor_id=client_id,
-                    actor_ip=client_ip,
-                    request_id=request_id,
-                    channel="api",
-                    status="denied",
-                    error="Invalid or expired token",
-                )
-                return JSONResponse(
-                    status_code=status.HTTP_401_UNAUTHORIZED,
-                    content={"detail": "Invalid or expired token"},
-                    headers={"WWW-Authenticate": "Bearer"},
-                )
-        elif not self._is_optional_auth(path):
-            # No token provided for protected endpoint
+        if not auth_header:
             return JSONResponse(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 content={"detail": "Authentication required"},
                 headers={"WWW-Authenticate": "Bearer"},
             )
-        
+
+        token_info = self.auth_manager.validate_token(auth_header)
+        if not token_info:
+            self.auth_failure_limiter.record(client_id)
+            audit(
+                AuditAction.AUTH_LOGIN_FAILED,
+                actor_type="client",
+                actor_id=client_id,
+                actor_ip=client_ip,
+                request_id=request_id,
+                channel="api",
+                status="denied",
+                error="Invalid or expired token",
+            )
+            return JSONResponse(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                content={"detail": "Invalid or expired token"},
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+
         # Check permission
         required_permission = get_required_permission(method, path)
-        if required_permission and token_info:
+        if required_permission:
             if not self.auth_manager.has_permission(token_info, required_permission):
                 audit(
                     AuditAction.AUTH_DENIED,
@@ -415,11 +437,11 @@ class AuthMiddleware(BaseHTTPMiddleware):
                     status_code=status.HTTP_403_FORBIDDEN,
                     content={"detail": f"Permission denied: {required_permission.value}"},
                 )
-        
+
         # Store info in request state for handlers
         request.state.token_info = token_info
         request.state.client_ip = client_ip
-        
+
         return await call_next(request)
 
 

@@ -317,7 +317,7 @@ async def lifespan(app: FastAPI):
 
                 telegram_bot = TelegramBot(
                     token=token,
-                    allowed_users=config.channels.telegram.allowed_users or None,
+                    allowed_users=config.channels.telegram.allowed_users,
                     on_command=handle_telegram_command,
                     dashboard_url=dashboard_url,
                 )
@@ -1344,11 +1344,16 @@ async def handle_telegram_command(command: str, args: str, user_id: int) -> Any:
             if not target:
                 return "Usage: `/logs <project_or_session_id> [lines]`"
 
+            if "/" in target or "\\" in target or ".." in target:
+                return "Invalid log target"
+
             from .config import get_rdc_home
-            log_file = get_rdc_home() / "agents" / f"{target}.log"
-            if not log_file.exists():
-                session_log = get_rdc_home() / "sessions" / f"{target}.log"
-                if session_log.exists():
+            agents_dir = (get_rdc_home() / "agents").resolve()
+            sessions_dir = (get_rdc_home() / "sessions").resolve()
+            log_file = (agents_dir / f"{target}.log").resolve()
+            if not log_file.is_relative_to(agents_dir) or not log_file.exists():
+                session_log = (sessions_dir / f"{target}.log").resolve()
+                if session_log.is_relative_to(sessions_dir) and session_log.exists():
                     log_file = session_log
                 else:
                     return f"No logs found for `{target}`"
@@ -1961,6 +1966,7 @@ async def list_models(refresh: bool = False):
 
 # In-memory pairing sessions: {id: {token: str|None, created: datetime}}
 _pair_sessions: dict[str, dict] = {}
+_MAX_PAIR_SESSIONS = 100
 
 @app.post("/auth/pair")
 async def create_pair_session():
@@ -1970,6 +1976,9 @@ async def create_pair_session():
     expired = [k for k, v in _pair_sessions.items() if v["created"] < cutoff]
     for k in expired:
         del _pair_sessions[k]
+
+    if len(_pair_sessions) >= _MAX_PAIR_SESSIONS:
+        raise HTTPException(429, "Too many pending pairing sessions")
 
     session_id = secrets.token_urlsafe(16)
     _pair_sessions[session_id] = {"token": None, "created": datetime.now()}
@@ -8220,15 +8229,24 @@ async def browse_directory(path: str = "~"):
 
     entries = []
     try:
-        for child in sorted(target.iterdir()):
-            if child.name.startswith("."):
-                continue
-            if child.is_dir():
-                # Hint whether this looks like a project (has .git or .ai)
-                is_project = (child / ".git").exists() or (child / ".ai").exists()
-                entries.append({"name": child.name, "path": str(child), "is_project": is_project})
+        children = sorted(target.iterdir())
     except PermissionError:
         raise HTTPException(status_code=403, detail=f"Permission denied: {target}")
+
+    for child in children:
+        if child.name.startswith("."):
+            continue
+        try:
+            if not child.is_dir():
+                continue
+            # Hint whether this looks like a project (has .git or .ai)
+            try:
+                is_project = (child / ".git").exists() or (child / ".ai").exists()
+            except OSError:
+                is_project = False
+            entries.append({"name": child.name, "path": str(child), "is_project": is_project})
+        except OSError:
+            continue
 
     parent = str(target.parent) if target != target.parent else None
     return {"current": str(target), "parent": parent, "dirs": entries}

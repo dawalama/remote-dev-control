@@ -29,7 +29,7 @@ class TelegramBot:
         dashboard_url: str | None = None,
     ):
         self.token = token
-        self.allowed_users = set(allowed_users) if allowed_users else None
+        self.allowed_users: set[int] = set(allowed_users) if allowed_users else set()
         self.on_command = on_command
         self.dashboard_url = dashboard_url
         self._bot = None
@@ -47,6 +47,12 @@ class TelegramBot:
             logger.error("python-telegram-bot not installed. Run: pip install python-telegram-bot")
             return False
         
+        if not self.allowed_users:
+            logger.warning(
+                "Telegram bot started with empty allowed_users — all users will be rejected "
+                "until allowed_users is configured in config.yaml."
+            )
+
         self._app = Application.builder().token(self.token).build()
         self._bot = self._app.bot
         
@@ -126,10 +132,8 @@ class TelegramBot:
             logger.warning("Telegram stop: %s", e)
     
     def _is_authorized(self, user_id: int) -> bool:
-        """Check if user is authorized."""
-        if self.allowed_users is None:
-            return True
-        return user_id in self.allowed_users
+        """Check if user is authorized (fail closed when allowed_users is empty)."""
+        return bool(self.allowed_users) and user_id in self.allowed_users
     
     async def _unauthorized(self, update):
         """Send unauthorized message."""
