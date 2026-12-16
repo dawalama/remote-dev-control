@@ -5970,7 +5970,7 @@ wheels = [
 
 [[package]]
 name = "rdc"
-version = "0.6.1"
+version = "0.6.2"
 source = { editable = "." }
 dependencies = [
     { name = "aiofiles" },
@@ -6049,8 +6049,8 @@ requires-dist = [
     { name = "python-dotenv", marker = "extra == 'all'", specifier = ">=1.0.0" },
     { name = "python-dotenv", marker = "extra == 'livekit'", specifier = ">=1.0.0" },
     { name = "python-telegram-bot", specifier = ">=22.6" },
-    { name = "python-telegram-bot", marker = "extra == 'all'", specifier = ">=21.0" },
-    { name = "python-telegram-bot", marker = "extra == 'telegram'", specifier = ">=21.0" },
+    { name = "python-telegram-bot", marker = "extra == 'all'", specifier = ">=22.6" },
+    { name = "python-telegram-bot", marker = "extra == 'telegram'", specifier = ">=22.6" },
     { name = "pyyaml", specifier = ">=6.0.0" },
     { name = "rich", specifier = ">=13.7.0" },
     { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.3.0" },
