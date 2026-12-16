@@ -45,6 +45,8 @@ jobs:
         run: pnpm run build
       - name: Build wheel and verify bundled frontend
         run: |
+          rm -rf src/remote_dev_ctrl/server/frontend_dist
+          cp -r frontend/dist src/remote_dev_ctrl/server/frontend_dist
           uv build --wheel
           uv run python -c "
           import glob, zipfile

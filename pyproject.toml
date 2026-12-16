@@ -88,9 +88,7 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/remote_dev_ctrl", "src/gwd"]
-
-[tool.hatch.build.targets.wheel.force-include]
-"frontend/dist" = "remote_dev_ctrl/server/frontend_dist"
+artifacts = ["src/remote_dev_ctrl/server/frontend_dist"]
 
 [tool.uv.sources]
 corpusnote = { git = "https://github.com/dawalama/corpusnote.git" }

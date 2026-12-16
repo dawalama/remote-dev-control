@@ -49,3 +49,6 @@ Thumbs.db
 
 # Logs
 *.log
+
+# Bundled frontend assets staged for wheel builds
+src/remote_dev_ctrl/server/frontend_dist/
