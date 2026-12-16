@@ -112,11 +112,29 @@ export function GlobalTextInput() {
     return () => document.removeEventListener("pointerdown", handler, true)
   }, [layout, openTextInput])
 
-  // ── Focus, optionally seed text, and auto-start voice when opened ──
+  // Sync text state when opened with initialValue or when external appendSeq increments
+  const [prevOpen, setPrevOpen] = useState(open)
+  const [prevInitialValue, setPrevInitialValue] = useState(initialValue)
+  if (open !== prevOpen || initialValue !== prevInitialValue) {
+    setPrevOpen(open)
+    setPrevInitialValue(initialValue)
+    if (open && initialValue) setText(initialValue)
+  }
+
+  const [prevAppendSeq, setPrevAppendSeq] = useState(appendSeq)
+  if (appendSeq !== prevAppendSeq) {
+    setPrevAppendSeq(appendSeq)
+    if (open && appendText && appendSeq !== 0) {
+      setText((prev) => {
+        const sep = prev && !prev.endsWith(" ") && !prev.endsWith("\n") ? " " : ""
+        return prev + sep + appendText
+      })
+    }
+  }
+
+  // ── Focus and auto-start voice when opened ──
   useEffect(() => {
     if (open) {
-      // Only override text if an explicit initialValue was provided
-      if (initialValue) setText(initialValue)
       setTimeout(() => {
         const el = inputRef.current
         if (!el) return
@@ -134,14 +152,9 @@ export function GlobalTextInput() {
     }
   }, [open, initialValue])
 
-  // ── Append text from external source (e.g. voice dictation) ─────────
+  // ── Auto-resize after external append ─────────
   useEffect(() => {
     if (!open || !appendText || appendSeq === 0) return
-    setText((prev) => {
-      const sep = prev && !prev.endsWith(" ") && !prev.endsWith("\n") ? " " : ""
-      return prev + sep + appendText
-    })
-    // Auto-resize after append
     setTimeout(() => {
       const el = inputRef.current
       if (el) {

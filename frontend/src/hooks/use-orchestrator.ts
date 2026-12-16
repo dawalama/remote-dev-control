@@ -756,8 +756,8 @@ export function useOrchestrator(opts: {
       const executedActions = (result?.executed || result?.actions || []) as OrchestratorAction[]
       for (const action of executedActions) {
         // Normalize: executed items use "action" key, raw tool calls use "name" + "params"
-        if (!action.action && (action as any).name) {
-          const raw = action as any
+        const raw = action as OrchestratorAction & { name?: string; params?: Record<string, unknown> }
+        if (!action.action && raw.name) {
           action.action = raw.name
           if (raw.params) Object.assign(action, raw.params)
         }

@@ -64,17 +64,27 @@ export function ProjectSettingsModal({
   const [loading, setLoading] = useState(true)
   const [currentName, setCurrentName] = useState(projectName)
 
-  useEffect(() => {
+  const [prevProjectName, setPrevProjectName] = useState(projectName)
+  if (projectName !== prevProjectName) {
+    setPrevProjectName(projectName)
     setLoading(true)
+  }
+
+  useEffect(() => {
+    let cancelled = false
     Promise.all([
       GET<ProjectDetail>(`/projects/${encodeURIComponent(projectName)}`),
       GET<ProcessDef[]>(`/projects/${encodeURIComponent(projectName)}/actions`).catch(() => []),
     ]).then(([proj, procs]) => {
+      if (cancelled) return
       setProject(proj)
       setProcesses(procs || [])
     }).catch(() => {
-      toast("Failed to load project", "error")
-    }).finally(() => setLoading(false))
+      if (!cancelled) toast("Failed to load project", "error")
+    }).finally(() => {
+      if (!cancelled) setLoading(false)
+    })
+    return () => { cancelled = true }
   }, [projectName, toast])
 
   const sections: { id: Section; label: string }[] = [

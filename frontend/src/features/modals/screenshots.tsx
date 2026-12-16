@@ -18,12 +18,22 @@ export function ScreenshotsModal({ onClose }: { onClose: () => void }) {
   const [loading, setLoading] = useState(true)
   const [viewId, setViewId] = useState<string | null>(null)
 
+  const [prevProject, setPrevProject] = useState(currentProject)
+  if (currentProject !== prevProject) {
+    setPrevProject(currentProject)
+    setLoading(true)
+  }
+
+  const fetchScreenshots = async () => {
+    const params = new URLSearchParams()
+    if (currentProject) params.set("project", currentProject)
+    return GET<Screenshot[]>(`/screenshots?${params}`)
+  }
+
   const load = async () => {
     setLoading(true)
     try {
-      const params = new URLSearchParams()
-      if (currentProject) params.set("project", currentProject)
-      const data = await GET<Screenshot[]>(`/screenshots?${params}`)
+      const data = await fetchScreenshots()
       setScreenshots(data)
     } catch {
       toast("Failed to load screenshots", "error")
@@ -31,7 +41,14 @@ export function ScreenshotsModal({ onClose }: { onClose: () => void }) {
     setLoading(false)
   }
 
-  useEffect(() => { load() }, [currentProject])
+  useEffect(() => {
+    let cancelled = false
+    fetchScreenshots()
+      .then((data) => { if (!cancelled) setScreenshots(data) })
+      .catch(() => { if (!cancelled) toast("Failed to load screenshots", "error") })
+      .finally(() => { if (!cancelled) setLoading(false) })
+    return () => { cancelled = true }
+  }, [currentProject])
 
   const handleCapture = async (fullPage: boolean) => {
     try {

@@ -619,9 +619,11 @@ function NanobotSection({
   )
 
   // Sync local state when config prop updates (e.g. after save + reload)
-  useEffect(() => {
+  const [prevConfig, setPrevConfig] = useState(config)
+  if (config !== prevConfig) {
+    setPrevConfig(config)
     if (config) setLocal(config)
-  }, [config])
+  }
 
   const save = async () => {
     try {
@@ -896,7 +898,14 @@ export function RecipesSection({
     setLoading(false)
   }, [])
 
-  useEffect(() => { load() }, [load])
+  useEffect(() => {
+    let cancelled = false
+    GET<RecipeItem[]>("/recipes")
+      .then((data) => { if (!cancelled) setRecipes(data || []) })
+      .catch(() => {})
+      .finally(() => { if (!cancelled) setLoading(false) })
+    return () => { cancelled = true }
+  }, [])
 
   const resetForm = () => {
     setFormName("")
@@ -1211,7 +1220,14 @@ function SessionsSection({ toast }: { toast: (msg: string, type?: "info" | "succ
     setLoading(false)
   }, [])
 
-  useEffect(() => { load() }, [load])
+  useEffect(() => {
+    let cancelled = false
+    GET<PairedSession[]>("/auth/sessions")
+      .then((data) => { if (!cancelled) setSessions(data || []) })
+      .catch(() => {})
+      .finally(() => { if (!cancelled) setLoading(false) })
+    return () => { cancelled = true }
+  }, [])
 
   const revoke = async (id: string) => {
     try {

@@ -15,23 +15,34 @@ export function OutputPanel() {
 
   const selectedTask = tasks.find((t) => t.id === selectedTaskId)
 
-  // Fetch task output when task is selected
-  useEffect(() => {
+  // Adjust loading/output state when selected task changes
+  const [prevTaskId, setPrevTaskId] = useState(selectedTaskId)
+  if (selectedTaskId !== prevTaskId) {
+    setPrevTaskId(selectedTaskId)
     if (!selectedTaskId) {
       setOutput("")
-      return
+      setLoading(false)
+    } else {
+      setLoading(true)
     }
-    setLoading(true)
+  }
+
+  // Fetch task output when task is selected
+  useEffect(() => {
+    if (!selectedTaskId) return
+    let cancelled = false
     GET<{ output?: string; text?: string } | string>(`/tasks/${selectedTaskId}/output`)
       .then((result) => {
+        if (cancelled) return
         if (typeof result === "string") {
           setOutput(result)
         } else {
           setOutput(result?.output || result?.text || "No output available.")
         }
       })
-      .catch(() => setOutput("Failed to load output."))
-      .finally(() => setLoading(false))
+      .catch(() => { if (!cancelled) setOutput("Failed to load output.") })
+      .finally(() => { if (!cancelled) setLoading(false) })
+    return () => { cancelled = true }
   }, [selectedTaskId])
 
   // Live streaming via /ws event bus

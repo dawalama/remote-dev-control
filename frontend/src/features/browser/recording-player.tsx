@@ -29,7 +29,7 @@ export function RecordingPlayer({
   const [error, setError] = useState("")
 
   // Replayer state
-  const replayerRef = useRef<any>(null)
+  const replayerRef = useRef<import("rrweb").Replayer | null>(null)
   const [playing, setPlaying] = useState(false)
   const [currentTime, setCurrentTime] = useState(0)
   const [totalTime, setTotalTime] = useState(0)
@@ -58,7 +58,7 @@ export function RecordingPlayer({
         allEvents.push(...chunk.events)
       }
       setEvents(allEvents)
-    } catch (e) {
+    } catch {
       setError("Failed to load recording")
     }
     setLoading(false)
@@ -107,7 +107,9 @@ export function RecordingPlayer({
 
         containerRef.current!.innerHTML = ""
 
-        const replayer = new Replayer(events as any[], {
+        const replayer = new Replayer(
+          events as ConstructorParameters<typeof Replayer>[0],
+          {
           root: containerRef.current!,
           skipInactive: true,
           showWarning: false,
@@ -120,8 +122,8 @@ export function RecordingPlayer({
 
         replayerRef.current = replayer
 
-        const firstTs = (events[0] as any).timestamp
-        const lastTs = (events[events.length - 1] as any).timestamp
+        const firstTs = (events[0] as { timestamp: number }).timestamp
+        const lastTs = (events[events.length - 1] as { timestamp: number }).timestamp
         const duration = lastTs - firstTs
         setTotalTime(duration)
         totalTimeRef.current = duration

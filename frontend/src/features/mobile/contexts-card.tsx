@@ -29,9 +29,11 @@ export function ContextsCard({ defaultExpanded = false }: { defaultExpanded?: bo
   const fileInputRef = useRef<HTMLInputElement>(null)
 
   // Expand when defaultExpanded changes to true (e.g. Ctx button clicked)
-  useEffect(() => {
+  const [prevDefaultExpanded, setPrevDefaultExpanded] = useState(defaultExpanded)
+  if (defaultExpanded !== prevDefaultExpanded) {
+    setPrevDefaultExpanded(defaultExpanded)
     if (defaultExpanded) setExpanded(true)
-  }, [defaultExpanded])
+  }
 
   const load = () => {
     if (workstreamProjects.length > 1) {

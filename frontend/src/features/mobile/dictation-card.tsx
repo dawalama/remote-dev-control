@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react"
+import { useState } from "react"
 import { useStateStore } from "@/stores/state-store"
 import { useDictationStore } from "@/stores/dictation-store"
 import { useUIStore } from "@/stores/ui-store"
@@ -13,9 +13,9 @@ export function DictationCard() {
   const [editText, setEditText] = useState("")
   const [targetTerminal, setTargetTerminal] = useState("")
 
-  useEffect(() => {
-    if (!targetTerminal && terminals.length > 0) setTargetTerminal(terminals[0].id)
-  }, [terminals, targetTerminal])
+  if (!targetTerminal && terminals.length > 0) {
+    setTargetTerminal(terminals[0].id)
+  }
 
   const toggleDictation = async () => {
     setToggling(true)

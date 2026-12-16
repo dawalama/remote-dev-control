@@ -28,12 +28,16 @@ export function BottomPanel() {
   const refreshPane = useLogsStore((s) => s.refreshPane)
 
   // When a log pane opens, auto-expand and switch to it
-  useEffect(() => {
+  const [prevLogsOpen, setPrevLogsOpen] = useState(logsOpen)
+  const [prevActivePaneId, setPrevActivePaneId] = useState(activePaneId)
+  if (logsOpen !== prevLogsOpen || activePaneId !== prevActivePaneId) {
+    setPrevLogsOpen(logsOpen)
+    setPrevActivePaneId(activePaneId)
     if (logsOpen && activePaneId) {
       setActiveTab(activePaneId)
       setCollapsed(false)
     }
-  }, [logsOpen, activePaneId])
+  }
 
   const isContextsTab = activeTab === "contexts"
   const activeLogPane = logPanes.find((p) => p.id === activeTab)

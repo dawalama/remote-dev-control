@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from "react"
+import { useState } from "react"
 import type { TabId } from "@/types"
 import { useStateStore } from "@/stores/state-store"
 import { useProjectStore } from "@/stores/project-store"
@@ -29,7 +29,6 @@ export function DesktopLayout() {
   const loadProjects = useProjectStore((s) => s.loadProjects)
   const loadCollections = useProjectStore((s) => s.loadCollections)
   const currentProject = useProjectStore((s) => s.currentProject)
-  const projects = useProjectStore((s) => s.projects)
   const logout = useAuthStore((s) => s.logout)
   const connect = useStateStore((s) => s.connect)
   const disconnect = useStateStore((s) => s.disconnect)
@@ -37,17 +36,12 @@ export function DesktopLayout() {
   const serverVersion = useStateStore((s) => s.serverVersion)
   const displayVersion = serverVersion || __APP_VERSION__
   const versionMismatch = Boolean(serverVersion && serverVersion !== __APP_VERSION__)
-  const toast = useUIStore((s) => s.toast)
   const toggleCommandPalette = useUIStore((s) => s.toggleCommandPalette)
-  const setCommandPaletteOpen = useUIStore((s) => s.setCommandPaletteOpen)
   const layout = useUIStore((s) => s.layout)
   const setTab = useUIStore((s) => s.setTab)
   const setLayout = useUIStore((s) => s.setLayout)
-  const setWorkbenchTab = useUIStore((s) => s.setWorkbenchTab)
   const openTerminalTab = useUIStore((s) => s.openTerminalTab)
-  const spawnTerminal = useTerminalStore((s) => s.spawnTerminal)
   const setActiveTerminalId = useTerminalStore((s) => s.setActiveTerminalId)
-  const cycleActiveProject = useProjectStore((s) => s.cycleActiveProject)
   const systemSettingsOpen = useUIStore((s) => s.systemSettingsOpen)
   const setSystemSettingsOpen = useUIStore((s) => s.setSystemSettingsOpen)
   const projectSettingsOpen = useUIStore((s) => s.projectSettingsOpen)
@@ -65,65 +59,69 @@ export function DesktopLayout() {
     return () => disconnect()
   })
 
-  const handleKeyDown = useCallback(
-    (e: KeyboardEvent) => {
+  useMountEffect(() => {
+    const listener = (e: KeyboardEvent) => {
       const meta = e.metaKey || e.ctrlKey
+      const ui = useUIStore.getState()
+      const projectState = useProjectStore.getState()
+      const termState = useTerminalStore.getState()
 
       // ⌘K — project search
       if (meta && e.key === "k") {
         e.preventDefault()
-        toggleCommandPalette()
+        ui.toggleCommandPalette()
         return
       }
 
       // ⌘1 — Control tab
       if (meta && e.key === "1") {
         e.preventDefault()
-        setWorkbenchTab("control")
+        ui.setWorkbenchTab("control")
         return
       }
 
       // ⌘2 — Goals tab
       if (meta && e.key === "2") {
         e.preventDefault()
-        setWorkbenchTab("goals")
+        ui.setWorkbenchTab("goals")
         return
       }
 
       // ⌘/ — focus Project Control tab
       if (meta && e.key === "/") {
         e.preventDefault()
-        setWorkbenchTab("control")
+        ui.setWorkbenchTab("control")
         return
       }
 
       // ⌘J — toggle between Control and last active terminal tab
       if (meta && e.key === "j") {
         e.preventDefault()
-        const currentTab = useUIStore.getState().workbenchTab
-        if (currentTab.startsWith("term:")) {
-          setWorkbenchTab("control")
+        if (ui.workbenchTab.startsWith("term:")) {
+          ui.setWorkbenchTab("control")
         } else {
-          const activeTid = useTerminalStore.getState().activeTerminalId
+          const activeTid = termState.activeTerminalId
           const allTerms = useStateStore.getState().terminals
           const target =
             (activeTid && allTerms.find((t) => t.id === activeTid)) ||
-            allTerms.find((t) => t.project === currentProject) ||
+            allTerms.find((t) => t.project === projectState.currentProject) ||
             allTerms[0]
           if (target) {
-            setActiveTerminalId(target.id)
-            openTerminalTab(target.id)
-          } else if (currentProject) {
-            void spawnTerminal(
-              currentProject,
-              "",
-              useChannelStore.getState().activeChannelId || undefined,
-            ).then((session) => {
-              if (session?.id) {
-                setActiveTerminalId(session.id)
-                openTerminalTab(session.id)
-              }
-            })
+            termState.setActiveTerminalId(target.id)
+            ui.openTerminalTab(target.id)
+          } else if (projectState.currentProject) {
+            void termState
+              .spawnTerminal(
+                projectState.currentProject,
+                "",
+                useChannelStore.getState().activeChannelId || undefined,
+              )
+              .then((session) => {
+                if (session?.id) {
+                  termState.setActiveTerminalId(session.id)
+                  ui.openTerminalTab(session.id)
+                }
+              })
           }
         }
         return
@@ -132,20 +130,22 @@ export function DesktopLayout() {
       // ⌘T — open a new live shell tab in the active project
       if (meta && e.key === "t") {
         e.preventDefault()
-        const targetProject = currentProject || projects[0]?.name
+        const targetProject = projectState.currentProject || projectState.projects[0]?.name
         if (!targetProject) {
-          toast("Select a project first", "warning")
+          ui.toast("Select a project first", "warning")
         } else {
-          void spawnTerminal(
-            targetProject,
-            "",
-            useChannelStore.getState().activeChannelId || undefined,
-          ).then((session) => {
-            if (session?.id) {
-              setActiveTerminalId(session.id)
-              openTerminalTab(session.id)
-            }
-          })
+          void termState
+            .spawnTerminal(
+              targetProject,
+              "",
+              useChannelStore.getState().activeChannelId || undefined,
+            )
+            .then((session) => {
+              if (session?.id) {
+                termState.setActiveTerminalId(session.id)
+                ui.openTerminalTab(session.id)
+              }
+            })
         }
         return
       }
@@ -153,38 +153,19 @@ export function DesktopLayout() {
       // Ctrl+] / Ctrl+[ — cycle active project
       if (meta && e.key === "]") {
         e.preventDefault()
-        cycleActiveProject(1)
+        projectState.cycleActiveProject(1)
         return
       }
       if (meta && e.key === "[") {
         e.preventDefault()
-        cycleActiveProject(-1)
+        projectState.cycleActiveProject(-1)
         return
       }
 
       if (e.key === "Escape") {
-        setCommandPaletteOpen(false)
+        ui.setCommandPaletteOpen(false)
       }
-    },
-    [
-      currentProject,
-      projects,
-      toggleCommandPalette,
-      setCommandPaletteOpen,
-      spawnTerminal,
-      setActiveTerminalId,
-      openTerminalTab,
-      setWorkbenchTab,
-      toast,
-      cycleActiveProject,
-    ],
-  )
-
-  const keyHandlerRef = useRef(handleKeyDown)
-  keyHandlerRef.current = handleKeyDown
-
-  useMountEffect(() => {
-    const listener = (e: KeyboardEvent) => keyHandlerRef.current(e)
+    }
     window.addEventListener("keydown", listener)
     return () => window.removeEventListener("keydown", listener)
   })

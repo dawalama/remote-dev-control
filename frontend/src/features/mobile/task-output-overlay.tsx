@@ -13,12 +13,12 @@ export function TaskOutputOverlay({
   taskTitle: string
   onClose: () => void
 }) {
-  const [lines, setLines] = useState<string[]>([])
-  const [status, setStatus] = useState<string | null>(null)
-  const contentRef = useRef<HTMLPreElement>(null)
   const task = useStateStore((s) => s.tasks.find((t) => t.id === taskId))
   const isRunning = task?.status === "running" || task?.status === "in_progress"
   const isFinished = task?.status === "completed" || task?.status === "failed"
+  const [lines, setLines] = useState<string[]>(() => (isFinished ? [] : ["Connecting..."]))
+  const [status, setStatus] = useState<string | null>(null)
+  const contentRef = useRef<HTMLPreElement>(null)
 
   // For running tasks, stream via WebSocket
   useEffect(() => {
@@ -43,7 +43,6 @@ export function TaskOutputOverlay({
     }
 
     // Live streaming via WebSocket
-    setLines(["Connecting..."])
     const ws = new ManagedWebSocket(
       `/ws/task-logs/${encodeURIComponent(taskId)}`,
       { reconnect: true, reconnectInterval: 3000 }

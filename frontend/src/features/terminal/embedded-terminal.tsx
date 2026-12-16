@@ -124,11 +124,15 @@ export function EmbeddedTerminal({
     loadPresets()
   })
 
-  useEffect(() => {
+  const [prevLogsOpen, setPrevLogsOpen] = useState(logsOpen)
+  const [prevActivePaneId, setPrevActivePaneId] = useState(activePaneId)
+  if (logsOpen !== prevLogsOpen || activePaneId !== prevActivePaneId) {
+    setPrevLogsOpen(logsOpen)
+    setPrevActivePaneId(activePaneId)
     if (logsOpen && activePaneId) {
       setActiveTab(`log:${activePaneId}`)
     }
-  }, [logsOpen, activePaneId])
+  }
 
   const scopedTerminalId = scopedTerminalIds[scopeKey] || null
 

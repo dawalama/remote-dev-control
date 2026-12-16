@@ -356,10 +356,12 @@ function BrowserFullscreen({ onClose }: { onClose: () => void }) {
 
   const runningSessions = sessions.filter((s) => s.status === "running")
 
-  // Sync URL bar
-  useEffect(() => {
+  // Sync URL bar when active session target changes
+  const [prevTargetUrl, setPrevTargetUrl] = useState(activeSession?.target_url)
+  if (activeSession?.target_url !== prevTargetUrl) {
+    setPrevTargetUrl(activeSession?.target_url)
     if (activeSession?.target_url) setUrlInput(activeSession.target_url)
-  }, [activeSession?.target_url])
+  }
 
   // Load recordings for current session
   useEffect(() => {

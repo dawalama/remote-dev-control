@@ -149,9 +149,14 @@ export function CommandPalette() {
     return new Set(getActiveProjectNames())
   }, [terminals, processes, tasks, agents])
 
+  const [prevOpen, setPrevOpen] = useState(open)
+  if (open !== prevOpen) {
+    setPrevOpen(open)
+    if (open) setQuery("")
+  }
+
   useEffect(() => {
     if (open) {
-      setQuery("")
       setTimeout(() => inputRef.current?.focus(), 50)
     }
   }, [open])

@@ -1046,9 +1046,9 @@ function DictationTab() {
   const [targetTerminal, setTargetTerminal] = useState("")
 
   // Default to first terminal
-  useEffect(() => {
-    if (!targetTerminal && terminals.length > 0) setTargetTerminal(terminals[0].id)
-  }, [terminals, targetTerminal])
+  if (!targetTerminal && terminals.length > 0) {
+    setTargetTerminal(terminals[0].id)
+  }
 
   const toggleDictation = async () => {
     setToggling(true)
