@@ -1311,11 +1311,14 @@ class TerminalManager:
         # Load known project names for matching
         try:
             from .db.repositories import get_project_repo
+            repo_projects = get_project_repo().list()
+            known_project_map = {p.name: p for p in repo_projects}
             known_projects = sorted(
-                [p.name for p in get_project_repo().list()],
+                known_project_map.keys(),
                 key=len, reverse=True,  # longest first for greedy match
             )
         except Exception:
+            known_project_map = {}
             known_projects = []
 
         # Load persisted session metadata for accurate command/project info
@@ -1348,7 +1351,7 @@ class TerminalManager:
 
             # Resolve cwd from project config
             try:
-                proj = next((p for p in config.projects if p.name == project), None)
+                proj = known_project_map.get(project)
                 cwd = str(proj.path) if proj else os.getcwd()
             except Exception:
                 cwd = os.getcwd()

@@ -29,6 +29,14 @@ from ..server.config import get_rdc_home
 CONTEXTS_DIR = get_rdc_home() / "contexts"
 
 
+def _rdc_headers() -> dict[str, str]:
+    """Return Authorization header for RDC server calls when RDC_TOKEN is configured."""
+    token = os.environ.get("RDC_TOKEN") or os.environ.get("RDC_API_TOKEN")
+    if token:
+        return {"Authorization": f"Bearer {token}"}
+    return {}
+
+
 def create_server() -> Server:
     """Create and configure the MCP server."""
     server = Server("remote-dev-ctrl")
@@ -203,7 +211,7 @@ def create_server() -> Server:
 
         # Browser contexts
         try:
-            async with httpx.AsyncClient(timeout=5) as client:
+            async with httpx.AsyncClient(timeout=5, headers=_rdc_headers()) as client:
                 resp = await client.get(f"{RDC_SERVER_URL}/context")
                 if resp.status_code == 200:
                     contexts = resp.json()
@@ -325,7 +333,7 @@ def create_server() -> Server:
                 params["project"] = arguments["project"]
             if arguments.get("limit"):
                 params["limit"] = arguments["limit"]
-            async with httpx.AsyncClient(timeout=10) as client:
+            async with httpx.AsyncClient(timeout=10, headers=_rdc_headers()) as client:
                 resp = await client.get(f"{RDC_SERVER_URL}/context", params=params)
                 if resp.status_code != 200:
                     return [TextContent(type="text", text=f"Error: {resp.status_code} {resp.text}")]
@@ -350,7 +358,7 @@ def create_server() -> Server:
 
         try:
             if context_id == "latest":
-                async with httpx.AsyncClient(timeout=10) as client:
+                async with httpx.AsyncClient(timeout=10, headers=_rdc_headers()) as client:
                     resp = await client.get(f"{RDC_SERVER_URL}/context", params={"limit": 1})
                     if resp.status_code != 200:
                         return [TextContent(type="text", text=f"Error: {resp.status_code}")]
@@ -359,7 +367,7 @@ def create_server() -> Server:
                         return [TextContent(type="text", text="No contexts captured yet.")]
                     context_id = contexts[0]["id"]
 
-            async with httpx.AsyncClient(timeout=10) as client:
+            async with httpx.AsyncClient(timeout=10, headers=_rdc_headers()) as client:
                 resp = await client.get(f"{RDC_SERVER_URL}/context/{context_id}")
                 if resp.status_code == 404:
                     return [TextContent(type="text", text=f"Context '{context_id}' not found.")]
@@ -429,7 +437,7 @@ def create_server() -> Server:
             params = {}
             if arguments.get("description"):
                 params["description"] = arguments["description"]
-            async with httpx.AsyncClient(timeout=30) as client:
+            async with httpx.AsyncClient(timeout=30, headers=_rdc_headers()) as client:
                 resp = await client.post(f"{RDC_SERVER_URL}/context/capture", params=params)
                 if resp.status_code != 200:
                     return [TextContent(type="text", text=f"Error: {resp.status_code} — {resp.json().get('detail', resp.text)}")]
@@ -451,7 +459,7 @@ def create_server() -> Server:
         """Read a context as a structured text resource."""
         try:
             if context_id == "latest":
-                async with httpx.AsyncClient(timeout=10) as client:
+                async with httpx.AsyncClient(timeout=10, headers=_rdc_headers()) as client:
                     resp = await client.get(f"{RDC_SERVER_URL}/context", params={"limit": 1})
                     if resp.status_code == 200:
                         contexts = resp.json()
@@ -460,7 +468,7 @@ def create_server() -> Server:
                         else:
                             return [TextContent(type="text", text="No contexts captured yet.")]
 
-            async with httpx.AsyncClient(timeout=10) as client:
+            async with httpx.AsyncClient(timeout=10, headers=_rdc_headers()) as client:
                 resp = await client.get(f"{RDC_SERVER_URL}/context/{context_id}")
                 if resp.status_code != 200:
                     return [TextContent(type="text", text=f"Context not found: {context_id}")]

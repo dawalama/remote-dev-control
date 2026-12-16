@@ -22,6 +22,22 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+
+      - name: Build frontend
+        working-directory: frontend
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm run build
+
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
@@ -32,6 +48,18 @@ jobs:
 
       - name: Build package
         run: python -m build
+
+      - name: Verify wheel includes frontend assets
+        run: |
+          python -c "
+          import glob, zipfile
+          wheels = glob.glob('dist/*.whl')
+          assert wheels, 'No wheel built'
+          with zipfile.ZipFile(wheels[0]) as zf:
+              names = zf.namelist()
+          assert 'remote_dev_ctrl/server/frontend_dist/index.html' in names, 'Frontend index.html missing from wheel'
+          print(f'Verified {wheels[0]} contains bundled frontend ({len(names)} files)')
+          "
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4

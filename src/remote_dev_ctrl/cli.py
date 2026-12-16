@@ -537,6 +537,13 @@ def server_start(
             rprint("")
             raise typer.Exit(1)
     
+    if not use_tls and host not in ("127.0.0.1", "localhost", "::1"):
+        rprint(
+            f"[bold yellow]Warning:[/bold yellow] Binding to [cyan]{host}:{port}[/cyan] over plain HTTP (no TLS). "
+            "Bearer tokens and terminal I/O will be sent in cleartext. "
+            "Prefer Tailscale Serve, Cloudflare Tunnel, or --tls."
+        )
+
     if daemon:
         # Run in background with uvicorn's reloader watching only ~/.rdc/reload-trigger/
         # so the dashboard's Restart Server button performs a real graceful reload.
@@ -562,7 +569,12 @@ def server_start(
         env = os.environ.copy()
         env["RDC_RELOAD_ENABLED"] = "1"
         
-        with open(log_path, "a") as log_file:
+        log_fd = os.open(str(log_path), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+        try:
+            os.chmod(log_path, 0o600)
+        except OSError:
+            pass
+        with os.fdopen(log_fd, "a") as log_file:
             process = subprocess.Popen(
                 cmd,
                 stdin=subprocess.DEVNULL,

@@ -9,7 +9,6 @@ RDC configuration lives at `~/.rdc/config.yml` (or `$RDC_HOME/config.yml`).
 server:
   host: 127.0.0.1        # Bind address (use 0.0.0.0 for LAN access)
   port: 8420              # Server port
-  secret_key: null        # Auth secret (null = no auth)
   tls:
     enabled: false
     cert_file: null
@@ -40,7 +39,7 @@ channels:
   telegram:
     enabled: false
     token: ${TELEGRAM_BOT_TOKEN}  # Env var substitution supported
-    allowed_users: []             # Telegram user IDs (empty = all)
+    allowed_users: []             # Telegram user IDs (empty = deny all; bot replies with your ID)
   web:
     enabled: true
 
@@ -57,7 +56,9 @@ visual:
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `RDC_HOME` | `~/.rdc` | RDC home directory |
+| `RDC_HOME` | `~/.rdc` | RDC home directory (mode `0700`) |
+| `RDC_TOKEN` | — | Bearer token used by `rdc-mcp` and API clients |
+| `RDC_TRUST_PROXY` | `0` | Set to `1` only behind a trusted reverse proxy to honor `X-Forwarded-For` |
 
 Config values support `${VAR_NAME}` syntax for environment variable substitution.
 
@@ -99,20 +100,15 @@ Configure per-project settings via the dashboard (Project Settings) or CLI.
 
 ## Authentication
 
-By default, no authentication is required (localhost-only access). To enable:
+Authentication is **always enabled** using hashed bearer tokens stored in `~/.rdc/auth.db`.
 
-1. Set a secret key in config:
-   ```yaml
-   server:
-     secret_key: "your-secret-key-here"
-   ```
-
-2. Or set via vault:
-   ```bash
-   rdc config set-secret RDC_SECRET_KEY your-secret-key-here
-   ```
-
-When authentication is enabled, the dashboard will show a login page.
+- On first startup in an interactive terminal, RDC prints an initial `admin` token. In daemon mode (`rdc server start -d`), it writes the initial token to `~/.rdc/.initial-admin-token` (mode `0600`) instead of `server.log`.
+- Manage tokens with `rdc token create`, `rdc token list`, and `rdc token revoke`.
+- **Roles:**
+  - `admin`: full server control (tokens, config, system restart, plus all operator permissions).
+  - `operator`: interactive terminal and agent execution on the host (shell-equivalent access for projects and terminals).
+  - `viewer`: read-only access to status, logs, and sessions (cannot control terminals, agents, or browse host directories).
+- Paired device tokens inherit their parent's expiration (default 30 days) and are automatically revoked when their parent token is revoked.
 
 ## Network Access
 

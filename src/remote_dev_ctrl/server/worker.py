@@ -22,11 +22,14 @@ import uuid
 from datetime import datetime, timedelta
 from io import TextIOWrapper
 from pathlib import Path
-from typing import Optional
+from typing import TYPE_CHECKING, Optional
 
 from .config import get_rdc_home, Config
 from .db.connection import get_db, init_databases
 from .db.models import Task, TaskStatus, TaskPriority, Worker, WorkerStatus
+
+if TYPE_CHECKING:
+    from .agents.web_provider import WebNativeProvider
 
 logger = logging.getLogger(__name__)
 

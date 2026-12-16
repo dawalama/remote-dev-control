@@ -117,9 +117,13 @@ def resolve_project_kind(
 
 
 def ensure_rdc_home() -> Path:
-    """Ensure RDC home directory exists with proper structure."""
+    """Ensure RDC home directory exists with restricted permissions (0700)."""
     home = get_rdc_home()
-    home.mkdir(parents=True, exist_ok=True)
+    home.mkdir(mode=0o700, parents=True, exist_ok=True)
+    try:
+        os.chmod(home, 0o700)
+    except OSError:
+        pass
     get_project_configs_dir().mkdir(parents=True, exist_ok=True)
     (home / "data").mkdir(exist_ok=True)
     (home / "logs" / "agents").mkdir(parents=True, exist_ok=True)

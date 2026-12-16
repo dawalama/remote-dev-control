@@ -57,7 +57,7 @@ browser = [
     "browser-use>=0.1.0",
 ]
 telegram = [
-    "python-telegram-bot>=21.0",
+    "python-telegram-bot>=22.6",
 ]
 livekit = [
     "livekit-agents[silero,turn-detector]~=1.3",
@@ -69,7 +69,7 @@ compress = [
     "accelerate>=0.25.0",
 ]
 all = [
-    "python-telegram-bot>=21.0",
+    "python-telegram-bot>=22.6",
     "livekit-agents[silero,turn-detector]~=1.3",
     "livekit-plugins-openai~=1.0",
     "python-dotenv>=1.0.0",
@@ -88,6 +88,9 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/remote_dev_ctrl", "src/gwd"]
+
+[tool.hatch.build.targets.wheel.force-include]
+"frontend/dist" = "remote_dev_ctrl/server/frontend_dist"
 
 [tool.uv.sources]
 corpusnote = { git = "https://github.com/dawalama/corpusnote.git" }

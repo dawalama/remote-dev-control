@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import logging
 import secrets
+import sqlite3
 from datetime import datetime
 from typing import Optional
 

@@ -16,6 +16,24 @@ from .config import get_rdc_home
 logger = logging.getLogger(__name__)
 
 
+def _write_private_text(path: Path, content: str) -> None:
+    """Atomically write a file with 0600 permissions from creation (no world-readable window)."""
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    tmp_path = path.with_name(f".{path.name}.tmp.{os.getpid()}")
+    fd = os.open(str(tmp_path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(content)
+        os.chmod(tmp_path, 0o600)
+        os.replace(tmp_path, path)
+    except Exception:
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+
+
 def get_secrets_path() -> Path:
     """Get the secrets file path."""
     return get_rdc_home() / "secrets.json"
@@ -132,8 +150,7 @@ class Vault:
                         text=True,
                     )
                     if result.returncode == 0:
-                        path.write_text(result.stdout)
-                        path.chmod(0o600)
+                        _write_private_text(path, result.stdout)
                         return
             except Exception:
                 pass
@@ -144,8 +161,7 @@ class Vault:
             "Install age for proper encryption."
         )
         encoded = base64.b64encode(data.encode()).decode()
-        path.write_text(encoded)
-        path.chmod(0o600)
+        _write_private_text(path, encoded)
     
     def get(self, key: str) -> str | None:
         """Get a secret value."""

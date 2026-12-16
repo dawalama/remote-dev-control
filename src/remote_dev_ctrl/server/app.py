@@ -7,6 +7,7 @@ import os
 import re
 import shlex
 import subprocess
+import sys
 import time
 import secrets
 from contextlib import asynccontextmanager
@@ -259,24 +260,36 @@ async def lifespan(app: FastAPI):
         from .terminal import get_terminal_manager
         get_terminal_manager().set_loop(main_loop)
     except Exception:
-        pass
+        logger.warning("Failed to attach event loop to TerminalManager", exc_info=True)
     try:
         from .session_manager import get_session_manager
         get_session_manager().set_loop(main_loop)
     except Exception:
-        pass
+        logger.warning("Failed to attach event loop to SessionManager", exc_info=True)
     
     # Create initial admin token if none exist
     if not auth_manager.has_any_tokens():
         token, info = auth_manager.create_initial_admin_token()
-        print("\n" + "=" * 60)
-        print("INITIAL ADMIN TOKEN CREATED")
-        print("=" * 60)
-        print(f"Token: {token}")
-        print("\nSave this token! It will not be shown again.")
-        print("Use it to authenticate API requests:")
-        print(f"  curl -H 'Authorization: Bearer {token}' http://...")
-        print("=" * 60 + "\n")
+        if sys.stdout.isatty():
+            print("\n" + "=" * 60)
+            print("INITIAL ADMIN TOKEN CREATED")
+            print("=" * 60)
+            print(f"Token: {token}")
+            print("\nSave this token! It will not be shown again.")
+            print("Use it to authenticate API requests:")
+            print("  curl -H 'Authorization: Bearer <token>' http://...")
+            print("=" * 60 + "\n")
+        else:
+            # Never write plaintext admin tokens into daemon log files;
+            # persist to a 0600 one-time bootstrap file instead.
+            from .vault import _write_private_text
+            bootstrap_path = get_rdc_home() / ".initial-admin-token"
+            _write_private_text(bootstrap_path, f"{token}\n")
+            logger.info(
+                "Initial admin token created and saved to %s (mode 0600). "
+                "Read it once and delete the file, or run 'rdc token create'.",
+                bootstrap_path,
+            )
         
         audit(
             AuditAction.AUTH_TOKEN_CREATED,
@@ -1512,8 +1525,14 @@ STATIC_DIR = Path(__file__).parent / "static"
 if STATIC_DIR.exists():
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
-# Mount React frontend (built with Vite)
-FRONTEND_DIST = Path(__file__).resolve().parent.parent.parent.parent / "frontend" / "dist"
+# Mount React frontend (built with Vite): prefer local dev build, fall back to wheel-bundled assets
+_REPO_FRONTEND_DIST = Path(__file__).resolve().parent.parent.parent.parent / "frontend" / "dist"
+_PKG_FRONTEND_DIST = Path(__file__).resolve().parent / "frontend_dist"
+FRONTEND_DIST = (
+    _REPO_FRONTEND_DIST
+    if (_REPO_FRONTEND_DIST / "index.html").exists()
+    else (_PKG_FRONTEND_DIST if (_PKG_FRONTEND_DIST / "index.html").exists() else _REPO_FRONTEND_DIST)
+)
 if FRONTEND_DIST.exists() and (FRONTEND_DIST / "assets").exists():
     app.mount("/assets", StaticFiles(directory=str(FRONTEND_DIST / "assets")), name="frontend-assets")
 
@@ -5550,16 +5569,6 @@ async def pinchtab_pdf(tab_id: str | None = None):
     return Response(content=pdf_bytes, media_type="application/pdf", headers={"Content-Disposition": "attachment; filename=page.pdf"})
 
 
-@app.post("/pinchtab/tabs/{tab_id}/close")
-async def pinchtab_close_tab(tab_id: str):
-    """Close a PinchTab browser tab."""
-    from .pinchtab import get_pinchtab_client
-    client = get_pinchtab_client()
-    if not client:
-        raise HTTPException(status_code=503, detail="PinchTab not available or disabled")
-    return await client.close_tab(tab_id)
-
-
 def _build_action_result_spec(actions: list, results: list) -> dict | None:
     """Build a json-render spec from agent action results."""
     if not actions and not results:
@@ -6490,14 +6499,14 @@ async def stt_stream(websocket: WebSocket):
         logging.error(f"STT stream error: {e}")
         try:
             await websocket.send_json({"error": str(e)})
-        except:
+        except Exception:
             pass
     finally:
         if deepgram_ws:
             await deepgram_ws.close()
         try:
             await websocket.close()
-        except:
+        except Exception:
             pass
 
 
@@ -6864,7 +6873,6 @@ async def release_port(project: str, service: str):
 # =============================================================================
 
 import uuid
-from datetime import datetime
 
 SCREENSHOTS_DIR = get_rdc_home() / "screenshots"
 SCREENSHOTS_DIR.mkdir(parents=True, exist_ok=True)
@@ -7610,7 +7618,7 @@ async def process_logs_websocket(websocket: WebSocket, process_id: str):
         logging.error(f"Process log streaming error for {process_id}: {e}")
         try:
             await websocket.send_json({"type": "error", "error": str(e)})
-        except:
+        except Exception:
             pass
 
 
@@ -7740,7 +7748,7 @@ async def task_logs_websocket(websocket: WebSocket, task_id: str):
         logging.error(f"Task log streaming error for {task_id}: {e}")
         try:
             await websocket.send_json({"type": "error", "error": str(e)})
-        except:
+        except Exception:
             pass
 
 
@@ -7840,7 +7848,7 @@ async def _stream_task_steps(websocket: WebSocket, task_id: str):
         logging.error(f"Task step streaming error for {task_id}: {e}")
         try:
             await websocket.send_json({"type": "error", "error": str(e)})
-        except:
+        except Exception:
             pass
     finally:
         await stream_manager.unsubscribe_task(task_id, on_step)
@@ -9762,8 +9770,6 @@ async def get_server_logs(lines: int = 200):
 @app.get("/admin/status")
 async def get_server_status():
     """Get RDC server status and stats."""
-    import os
-    import time
     import psutil
     
     process = psutil.Process(os.getpid())
@@ -9816,7 +9822,7 @@ def _spawn_detached_self_restart() -> None:
         return default
 
     cfg = Config.load()
-    host = _argv_opt("--host", cfg.server.host or "0.0.0.0") or "0.0.0.0"
+    host = _argv_opt("--host", cfg.server.host or "127.0.0.1") or "127.0.0.1"
     port = _argv_opt("--port", str(cfg.server.port or 8420)) or "8420"
     ssl_cert = _argv_opt("--ssl-certfile")
     ssl_key = _argv_opt("--ssl-keyfile")

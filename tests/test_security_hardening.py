@@ -303,3 +303,34 @@ def test_browse_denies_viewer_and_handles_unreadable_child(tmp_path: Path):
     finally:
         os.chmod(locked_dir, 0o755)
         _reset_rate_limiters()
+
+
+# ---------------------------------------------------------------------------
+# Phase 2: Host file permissions, private vault writes, and MCP auth headers
+# ---------------------------------------------------------------------------
+
+def test_rdc_home_and_vault_private_write_permissions(tmp_path: Path, monkeypatch):
+    from remote_dev_ctrl.server.config import ensure_rdc_home
+    from remote_dev_ctrl.server.vault import _write_private_text
+
+    home = tmp_path / "rdc-home"
+    monkeypatch.setenv("RDC_HOME", str(home))
+    created = ensure_rdc_home()
+    assert created == home
+    assert (os.stat(home).st_mode & 0o777) == 0o700
+
+    secret_file = home / "secrets.json"
+    _write_private_text(secret_file, '{"k":"v"}')
+    assert (os.stat(secret_file).st_mode & 0o777) == 0o600
+    assert secret_file.read_text() == '{"k":"v"}'
+
+
+def test_mcp_headers_include_bearer_token_when_configured(monkeypatch):
+    from remote_dev_ctrl.mcp.server import _rdc_headers
+
+    monkeypatch.delenv("RDC_TOKEN", raising=False)
+    monkeypatch.delenv("RDC_API_TOKEN", raising=False)
+    assert _rdc_headers() == {}
+
+    monkeypatch.setenv("RDC_TOKEN", "rdc_test_secret_token")
+    assert _rdc_headers() == {"Authorization": "Bearer rdc_test_secret_token"}

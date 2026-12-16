@@ -45,6 +45,13 @@ Keep **Claude Code**, **Codex**, **Cursor**, and terminal sessions running on yo
 
 ### 1. Install
 
+**Prerequisite:** Install [`dbmate`](https://github.com/amacneil/dbmate#installation) (used for SQLite migrations):
+
+```bash
+# macOS
+brew install dbmate
+```
+
 Using **uv** (recommended for isolated, fast installation):
 
 ```bash
@@ -177,7 +184,7 @@ rdc token revoke <id>                 # Revoke token
 
 # Configuration & Secrets
 rdc config show                       # Display current ~/.rdc/config.yml
-rdc config set-secret KEY VALUE       # Store credentials in encrypted/scrubbed vault
+rdc config set-secret KEY VALUE       # Store credentials in 0600 vault (age-encrypted when age is installed)
 ```
 
 ---

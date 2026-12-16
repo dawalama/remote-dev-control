@@ -655,6 +655,7 @@ def test_attach_to_port_falls_back_to_tcp_probe_and_allows_permission_error_pid(
             )
         return sp.CompletedProcess(cmd, 0, stdout="node server.js\n", stderr="")
 
+    monkeypatch.setattr("shutil.which", lambda name: "/usr/bin/lsof" if name == "lsof" else None)
     monkeypatch.setattr(sp, "run", fake_lsof_root)
     monkeypatch.setattr("os.kill", lambda pid, sig: (_ for _ in ()).throw(PermissionError("Operation not permitted")))
 
