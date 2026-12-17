@@ -372,9 +372,14 @@ class AuthMiddleware(BaseHTTPMiddleware):
         if is_public_path(path):
             return await call_next(request)
 
-        # Device pairing: POST /auth/pair and GET /auth/pair/{id} are public
-        # but POST /auth/pair/{id}/approve requires auth
-        if path == "/auth/pair" or (path.startswith("/auth/pair/") and not path.endswith("/approve")):
+        # Device pairing:
+        # - Public: POST /auth/pair, GET /auth/pair/{id}, POST /auth/pair/claim
+        # - Authenticated: POST /auth/pair/pin, POST /auth/pair/{id}/approve
+        if path in {"/auth/pair", "/auth/pair/claim"} or (
+            path.startswith("/auth/pair/")
+            and path != "/auth/pair/pin"
+            and not path.endswith("/approve")
+        ):
             return await call_next(request)
 
         # Skip auth if disabled (dev mode)

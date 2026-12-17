@@ -1988,6 +1988,87 @@ _pair_sessions: dict[str, dict] = {}
 _MAX_PAIR_SESSIONS = 100
 _MAX_PAIR_SESSIONS_PER_IP = 5
 
+# Authenticated 6-digit PIN pairing sessions: {pin: {parent_token: str, created: datetime, expires: datetime}}
+_pin_pair_sessions: dict[str, dict] = {}
+_MAX_PIN_SESSIONS = 20
+
+
+@app.post("/auth/pair/pin")
+async def create_pin_pair_session(request: Request):
+    """Create an authenticated 6-digit pairing PIN (requires auth). Desktop/logged-in device calls this."""
+    auth_header = request.headers.get("authorization", "")
+    if not auth_header.startswith("Bearer "):
+        raise HTTPException(401, "Token required to generate a pairing PIN")
+    parent_token = auth_header[7:]
+    if not get_auth_manager().validate_token(parent_token):
+        raise HTTPException(401, "Invalid or expired token")
+
+    now = datetime.now()
+    for code in [k for k, v in _pin_pair_sessions.items() if v["expires"] <= now]:
+        del _pin_pair_sessions[code]
+
+    if len(_pin_pair_sessions) >= _MAX_PIN_SESSIONS:
+        oldest = min(_pin_pair_sessions.items(), key=lambda item: item[1]["created"])[0]
+        del _pin_pair_sessions[oldest]
+
+    pin = f"{secrets.randbelow(1_000_000):06d}"
+    while pin in _pin_pair_sessions:
+        pin = f"{secrets.randbelow(1_000_000):06d}"
+
+    _pin_pair_sessions[pin] = {
+        "parent_token": parent_token,
+        "created": now,
+        "expires": now + timedelta(minutes=5),
+    }
+    return {"pin": pin, "expires_in": 300}
+
+
+@app.post("/auth/pair/claim")
+async def claim_pin_pair_session(request: Request):
+    """Claim a 6-digit pairing PIN from a new device (public, rate-limited) to mint a paired child token."""
+    import hmac
+
+    try:
+        body = await request.json()
+    except Exception:
+        raise HTTPException(400, "Invalid JSON body")
+
+    pin = str(body.get("pin", "")).strip()
+    device_name = str(body.get("device_name", "")).strip() or "Paired Device"
+    if not pin or len(pin) != 6 or not pin.isdigit():
+        raise HTTPException(400, "Enter a valid 6-digit PIN")
+
+    now = datetime.now()
+    for code in [k for k, v in _pin_pair_sessions.items() if v["expires"] <= now]:
+        del _pin_pair_sessions[code]
+
+    matched_key = None
+    for existing_pin in list(_pin_pair_sessions.keys()):
+        if hmac.compare_digest(existing_pin, pin):
+            matched_key = existing_pin
+            break
+
+    if not matched_key:
+        raise HTTPException(401, "Invalid or expired pairing PIN")
+
+    entry = _pin_pair_sessions.pop(matched_key)
+    try:
+        child_token, child_info = get_auth_manager().create_paired_token(
+            entry["parent_token"], device_name=device_name
+        )
+    except ValueError as exc:
+        raise HTTPException(401, str(exc))
+
+    audit(
+        AuditAction.AUTH_TOKEN_CREATED,
+        actor_type="user",
+        actor_id=child_info.parent_token_id,
+        resource_type="token",
+        resource_id=child_info.id,
+        metadata={"method": "pin_pair", "device_name": device_name},
+    )
+    return {"status": "complete", "token": child_token, "device_name": device_name}
+
 @app.post("/auth/pair")
 async def create_pair_session(request: Request):
     """Create a new pairing session (no auth required). Desktop calls this."""

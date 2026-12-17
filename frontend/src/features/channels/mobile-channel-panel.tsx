@@ -1,4 +1,5 @@
 import { useState, useRef } from "react"
+import { Camera, Paperclip } from "lucide-react"
 import { useChannelStore } from "@/stores/channel-store"
 import { useOrchestrator } from "@/hooks/use-orchestrator"
 import { useChannelSend } from "@/hooks/use-channel-send"
@@ -83,6 +84,7 @@ export function MobileChannelPanel({
   const inputRef = useRef<HTMLInputElement>(null)
   const fullscreenInputRef = useRef<HTMLInputElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
+  const cameraInputRef = useRef<HTMLInputElement>(null)
   const bottomRef = useRef<HTMLDivElement>(null)
 
   const chatMessages = messages.filter((m) => !isActivityLogMessage(m))
@@ -222,15 +224,26 @@ export function MobileChannelPanel({
         )}
 
         {/* Input */}
-        <div className="flex items-center gap-2 px-3 py-2 border-t border-gray-800 flex-shrink-0 bg-gray-900">
+        <div className="flex items-center gap-1.5 px-3 py-2 border-t border-gray-800 flex-shrink-0 bg-gray-900">
           <input ref={fileInputRef} type="file" multiple className="hidden" onChange={(e) => { if (e.target.files?.length) uploadMultiple(e.target.files); e.target.value = "" }} />
+          <input ref={cameraInputRef} type="file" accept="image/*" capture="environment" className="hidden" onChange={(e) => { if (e.target.files?.length) uploadMultiple(e.target.files); e.target.value = "" }} />
           <button
+            type="button"
+            onClick={() => cameraInputRef.current?.click()}
+            className="w-8 h-8 rounded-full flex items-center justify-center text-gray-400 hover:text-gray-200 hover:bg-gray-800 flex-shrink-0"
+            title="Snap photo"
+            aria-label="Snap photo"
+          >
+            <Camera className="w-4 h-4" />
+          </button>
+          <button
+            type="button"
             onClick={() => fileInputRef.current?.click()}
-            className="w-9 h-9 rounded-full flex items-center justify-center text-gray-400 hover:text-gray-200 hover:bg-gray-800 flex-shrink-0 text-base"
+            className="w-8 h-8 rounded-full flex items-center justify-center text-gray-400 hover:text-gray-200 hover:bg-gray-800 flex-shrink-0"
             title="Attach file"
             aria-label="Attach file"
           >
-            📎
+            <Paperclip className="w-4 h-4" />
           </button>
           <input
             ref={fullscreenInputRef}
@@ -338,9 +351,11 @@ export function MobileChannelPanel({
         )}
 
         {/* Input */}
-        <div className="flex items-center gap-2 px-3 py-2 border-t border-gray-800 flex-shrink-0">
+        <div className="flex items-center gap-1.5 px-3 py-2 border-t border-gray-800 flex-shrink-0">
           <input ref={fileInputRef} type="file" multiple className="hidden" onChange={(e) => { if (e.target.files?.length) uploadMultiple(e.target.files); e.target.value = "" }} />
-          <button onClick={() => fileInputRef.current?.click()} className="text-gray-500 hover:text-gray-300 flex-shrink-0" title="Attach file">📎</button>
+          <input ref={cameraInputRef} type="file" accept="image/*" capture="environment" className="hidden" onChange={(e) => { if (e.target.files?.length) uploadMultiple(e.target.files); e.target.value = "" }} />
+          <button type="button" onClick={() => cameraInputRef.current?.click()} className="p-1.5 text-gray-400 hover:text-gray-200 flex-shrink-0" title="Snap photo" aria-label="Snap photo"><Camera className="w-4 h-4" /></button>
+          <button type="button" onClick={() => fileInputRef.current?.click()} className="p-1.5 text-gray-400 hover:text-gray-200 flex-shrink-0" title="Attach file" aria-label="Attach file"><Paperclip className="w-4 h-4" /></button>
           <input
             ref={fullscreenInputRef}
             autoFocus

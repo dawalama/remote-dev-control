@@ -85,8 +85,10 @@ def test_every_non_public_http_route_returns_401_without_token():
         concrete_path = re.sub(r"\{[^}]+\}", "test-id", route.path)
         if is_public_path(concrete_path):
             continue
-        if concrete_path == "/auth/pair" or (
-            concrete_path.startswith("/auth/pair/") and not concrete_path.endswith("/approve")
+        if concrete_path in {"/auth/pair", "/auth/pair/claim"} or (
+            concrete_path.startswith("/auth/pair/")
+            and concrete_path != "/auth/pair/pin"
+            and not concrete_path.endswith("/approve")
         ):
             continue
 
@@ -432,3 +434,42 @@ def test_pair_sessions_capped_per_ip():
     finally:
         _pair_sessions.clear()
         _reset_rate_limiters()
+
+
+def test_authenticated_pin_pairing_flow_is_one_time_and_cascades_revocation():
+    from remote_dev_ctrl.server.app import _pin_pair_sessions
+
+    client = TestClient(app)
+    _pin_pair_sessions.clear()
+
+    # Generating a PIN requires authentication
+    assert client.post("/auth/pair/pin").status_code == 401
+
+    manager = get_auth_manager()
+    parent_plain, parent_info = manager.create_token("pin-parent", Role.OPERATOR)
+    pin_resp = client.post(
+        "/auth/pair/pin",
+        headers={"Authorization": f"Bearer {parent_plain}"},
+    )
+    assert pin_resp.status_code == 200
+    pin = pin_resp.json()["pin"]
+    assert len(pin) == 6 and pin.isdigit()
+
+    # Wrong PIN fails with 401
+    wrong = client.post("/auth/pair/claim", json={"pin": "000000" if pin != "000000" else "999999"})
+    assert wrong.status_code == 401
+
+    # Valid PIN mints a paired child token
+    claim = client.post("/auth/pair/claim", json={"pin": pin, "device_name": "iPhone"})
+    assert claim.status_code == 200
+    child_token = claim.json()["token"]
+    assert manager.validate_token(child_token) is not None
+
+    # PIN is one-time only
+    reuse = client.post("/auth/pair/claim", json={"pin": pin, "device_name": "Attacker"})
+    assert reuse.status_code == 401
+
+    # Revoking parent cascades to the PIN-claimed child
+    assert manager.revoke_token(parent_info.id) is True
+    assert manager.validate_token(child_token) is None
+    _pin_pair_sessions.clear()
