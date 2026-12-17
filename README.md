@@ -1,20 +1,20 @@
-# RDC - Remote Dev Ctrl
+# RDC — Remote Dev Ctrl
 
-**Your coding agents. Controlled from anywhere.**
+**Approve, steer, and monitor your coding agents from anywhere.**
 
-Keep **Claude Code**, **Codex**, **Cursor**, and terminal sessions running on your own Mac or Linux machine—and monitor, steer, or launch new tabs from your **phone**, **browser**, or **Telegram**.
+Run **Claude Code**, **Codex**, **Cursor**, and interactive shells on your own Mac or Linux machine—then check in, unblock approvals, and inspect verified Git diffs from your **phone**, **browser**, or **Telegram**.
 
+[![PyPI](https://img.shields.io/pypi/v/rdc.svg)](https://pypi.org/project/rdc/)
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](pyproject.toml)
-[![FastAPI](https://img.shields.io/badge/backend-FastAPI-009688.svg)](https://fastapi.tiangolo.com/)
-[![React 19](https://img.shields.io/badge/frontend-React%2019-61DAFB.svg)](https://react.dev/)
+[![Site](https://img.shields.io/badge/site-github.io-3b82f6.svg)](https://dawalama.github.io/remote-dev-control/)
 
 <p align="center">
   <img src="docs/assets/rdc-desktop-control.png" alt="RDC Project Control showing live shell and Claude Code tabs alongside a repo status brief" width="100%" />
 </p>
 
 <details>
-<summary>More views: Live Terminal tab and Mobile layout (Control + Live Terminal)</summary>
+<summary>More screenshots: Live Terminal tab and Mobile layout</summary>
 <p align="center">
   <img src="docs/assets/rdc-desktop.png" alt="RDC Live Terminal Tab" width="100%" />
 </p>
@@ -25,19 +25,14 @@ Keep **Claude Code**, **Codex**, **Cursor**, and terminal sessions running on yo
 </p>
 </details>
 
-> 🌐 **Project site:** [dawalama.github.io/remote-dev-control](https://dawalama.github.io/remote-dev-control/)
-
 ---
 
 ## Why RDC?
 
-- **Persistent Project Control + Live Tabs Workbench**: One unified tabbed workbench per workstream—a pinned full-height **Control** desk (`⌘1`) that can launch, inspect, and steer live tabs or background Goals, a pinned **Goals** tab (`⌘2`), and closable live tabs (`+` / `⌘T`) for interactive shells, **Claude Code**, **Codex CLI**, **Antigravity (`agy`)**, **Cursor**, and streaming service logs.
-- **Smart Auto-Verify Goals & Semantic Timeline**: Run bounded worktree goals with live NDJSON structured streaming (tool calls, reasoning, file changes, mid-flight steers). Goals automatically use **Auto-verify (≤3x)** for verifiable code changes and **Single pass** for plans, reviews, or projects without a test check—producing a proof artifact with Git diff and test evidence.
-- **Issue-Type Recipes & Project Kinds**: Built-in playbooks (`Auto`, `🐞 Bugfix`, `✨ Feature`, `🔧 Refactor`, `🗺 Plan / Spike`, `🔍 Code Review`, `🛡 Code Audit`) plus project kinds (`code`, `writing`, `video`, `general`) and 1-click **Execute Plan** / **Cross-Model Review** transitions.
-- **Multi-Model Cost & Reasoning Routing**: Choose `⚖ Balanced` (reasoning tier plans, reviews, and auto-escalates on loop stall; coding tier implements), `🧠 Max Quality`, or `⚡ Fast` across your installed CLI agents.
-- **Unified Ports, Services & Preview Proxy**: Changing a service port updates the action command, `PORT` env var, and built-in **Caddy** subdomain preview route in lockstep (with automatic stale-process cleanup on startup).
-- **Zero-Clutter Centralized Config**: Project configs live centrally under `~/.rdc/projects/<name>.yaml` and HTML artifacts under `~/.rdc/sessions/` so RDC never dirties client or open-source repos (while still honoring opt-in repo-local `rdc.yaml` files).
-- **Mobile-First & Multi-Channel Control**: Three responsive layouts (Desktop, Mobile with live-tabs pill strip + `Control | Goals | Services` bottom nav, and Kiosk), browser Voice input/briefs, Telegram bot with inline approval buttons, and shared CDP browser automation.
+- **Surviving Live Tabs + Project Control**: One tabbed workbench per project—a persistent **Control** desk (`⌘1`), background **Goals** (`⌘2`), and live PTY tabs (`⌘T`) for shells, **Claude Code**, **Codex**, **Cursor**, and service logs that survive browser refreshes and server restarts.
+- **Verified Goals with Proof**: Delegate bounded work in an isolated Git worktree. RDC streams tool calls and diffs in real time, runs your project's test/build check automatically (retrying up to 3x on code tasks), and gives you a diff + test evidence before you accept.
+- **Built for Mobile & Telegram**: Tap straight into live terminals with virtual arrow/Tab/Esc/Ctrl-C keys, or get Telegram push notifications with one-tap **Approve** / **Accept** buttons and voice briefs.
+- **Local-First & Zero Repo Clutter**: Everything runs on your own machine with no vendor lock-in. Configs and artifacts live in `~/.rdc/` so RDC never dirties your repositories.
 
 ---
 
@@ -52,212 +47,83 @@ Keep **Claude Code**, **Codex**, **Cursor**, and terminal sessions running on yo
 brew install dbmate
 ```
 
-Using **uv** (recommended for isolated, fast installation):
+Install RDC with **uv** (recommended) or **pip**:
 
 ```bash
 uv tool install rdc
+# or: pip install rdc
 ```
 
-Or with **pip**:
+### 2. Setup & Start
 
 ```bash
-pip install rdc
+rdc setup                 # Detect installed CLIs & configure projects folder
+rdc server start -d       # Start in background on http://127.0.0.1:8420
+rdc server status         # Check PID, status, and active sessions
 ```
 
-Or run directly without installing:
+On first start, RDC creates an initial `admin` token (printed on an interactive terminal, or saved to `~/.rdc/.initial-admin-token` with mode `0600` in daemon mode). You can create additional tokens anytime with `rdc token create <name>`.
 
-```bash
-uvx rdc setup
-```
+Open **http://localhost:8420** to sign in, or add a project with `rdc add <path>`.
 
-### 2. Guided Setup
+### 3. Connect From Your Phone (Recommended: Tailscale)
 
-Run the interactive setup wizard to configure your default project directories, agent providers, API keys, and optional Telegram bot:
-
-```bash
-rdc setup
-```
-
-### 3. Start Command Center
-
-```bash
-# Start server in background (opens on http://localhost:8420)
-rdc server start -d
-
-# Check status
-rdc server status
-
-# Open web dashboard
-open http://localhost:8420
-```
-
----
-
-## Install from Source
-
-If you want to contribute or modify RDC:
-
-```bash
-git clone https://github.com/dawalama/remote-dev-control.git
-cd remote-dev-control
-
-# Install backend dependencies with uv
-uv sync
-
-# Build frontend assets
-cd frontend
-pnpm install
-pnpm run build
-cd ..
-
-# Run guided setup and start
-.venv/bin/rdc setup
-.venv/bin/rdc server start
-```
-
----
-
-## Core Concepts & Workflow
-
-```
-                                 ┌──────────────────────────────────────────────┐
-                                 │              RDC COMMAND CENTER              │
-                                 │  ~/.rdc/data/{rdc.db, tasks.db, logs.db}     │
-                                 └──────────────────────┬───────────────────────┘
-                                                        │
-                      ┌─────────────────────────────────┼─────────────────────────────────┐
-                      ▼                                 ▼                                 ▼
-         ┌─────────────────────────┐       ┌─────────────────────────┐       ┌─────────────────────────┐
-         │     Web / Mobile UI     │       │      Telegram Bot       │       │    MCP / CLI Agents     │
-         │ Desktop · Mobile · Kiosk│       │ Inline Approvals & Log  │       │ claude · codex · cursor │
-         └─────────────────────────┘       └─────────────────────────┘       └─────────────────────────┘
-```
-
-### 1. Workstreams, Project Control & Live Tabs
-Projects are organized into workstream channels (e.g. `#web-app`, `#api-service`, `#system`). Each workstream opens a single tabbed workbench:
-- **Control (`⌘1` / `⌘/`)**: Persistent project orchestrator desk that can inspect code, start/stop services, launch bounded Goals, and spawn, read, or send input to live terminal tabs (`open_terminal`, `read_terminal_output`, `send_to_terminal`).
-- **Goals (`⌘2`)**: Bounded background runs with structured timelines and proof artifacts.
-- **Live Tabs (`+` / `⌘T`)**: Interactive PTY sessions (`$SHELL`, `claude`, `codex`, `agy`, `cursor`) backed by surviving PTY relays, plus live streaming tabs whenever you click **Logs** on any action or service.
-
-### 2. Goals, Recipes & Smart Verify-and-Retry
-Create a **Goal** and pick a **Recipe** (`Auto`, `Bugfix`, `Feature`, `Refactor`, `Plan`, `Review`, `Audit`) and **Routing Profile** (`Balanced`, `Max Quality`, `Fast`):
-1. **Working (`Timeline`)**: Live structured tool calls, reasoning, and responses stream into a responsive Semantic Timeline. You can **Queue Steer** mid-flight to inject guidance into the next verify round without interrupting the agent.
-2. **Smart Auto-Verify (`≤3x`) vs Single Pass**: For code goals with a verification command (`pytest`, `npm run build`, etc.), RDC automatically verifies and retries up to 3 rounds—escalating to a reasoning model on stall and failing fast on non-retryable auth/quota or runtime errors. Advisory goals (plans, reviews) or projects without a check default to a clean **Single pass**.
-3. **Needs You (`waiting`)**: When an agent hits a permission or decision gate, approve or steer from Desktop, Mobile, or Telegram.
-4. **Ready for Review (`verifying`)**: Inspect the clean markdown outcome, Git diff, and test evidence, then **Accept & Commit** in 1 click, run a **🔍 Cross-Model Review** (using a different provider family than the author), or click **⚡ Execute Plan** on advisory spikes.
-
-### 3. Centralized Configuration (`~/.rdc/projects/`)
-RDC keeps all per-project YAML configs in `~/.rdc/projects/<name>.yaml` and session artifacts in `~/.rdc/sessions/` so connecting existing repositories never creates untracked files or pollutes `git status`. Repo-local `rdc.yaml` files are still honored as an opt-in fallback when present.
-
----
-
-## CLI Reference
-
-```bash
-# Server Management
-rdc server start [-d] [--port 8420]   # Start server (foreground or daemon; binds 127.0.0.1 by default)
-rdc server status                     # Check server PID, memory, active sessions
-rdc server restart                    # Clean restart
-rdc server stop                       # Gracefully terminate running server
-
-# Remote Connectivity (Tailscale, Cloudflare, LAN)
-rdc remote enable --provider tailscale  # Private HTTPS via Tailscale Serve (+ optional tailnet dev previews)
-rdc remote enable --provider cloudflare # Cloudflare Tunnel + Caddy wildcard subdomain previews
-rdc remote enable --provider lan        # Bind 0.0.0.0 for local network access
-rdc remote status                       # Inspect active connectivity layer & preview routes
-rdc remote disable                      # Reset remote access & lock bind host to 127.0.0.1
-
-# Projects & Workstreams
-rdc add <path> [-n name]              # Register a project directory
-rdc list                              # List registered projects and active services
-rdc remove <name>                     # Unregister a project
-
-# Agent Wrappers & Model Providers
-rdc wrapper list                      # List available wrappers (claude, codex, cursor, etc.)
-rdc wrapper register <spec.json>      # Register custom AI agent wrapper
-rdc wrapper instructions              # Print self-registration instructions for agents
-
-# API Tokens & Security
-rdc token create <name> [--role admin]# Generate API token for dashboard or remote nodes
-rdc token list                        # List active API tokens
-rdc token revoke <id>                 # Revoke token
-
-# Configuration & Secrets
-rdc config show                       # Display current ~/.rdc/config.yml
-rdc config set-secret KEY VALUE       # Store credentials in 0600 vault (age-encrypted when age is installed)
-```
-
----
-
-## Remote Access & Multi-Device Control
-
-Control your workstation securely from your smartphone or laptop while away from your desk. RDC separates the **connectivity layer** (`tailscale`, `cloudflare`, or `lan`) from the HomeBase runtime—and supports running both Tailscale private previews and Cloudflare + Caddy wildcard previews together.
-
-### Option A: Tailscale Serve (Recommended for Personal Workstations)
-
-Zero-config private HTTPS over your tailnet—RDC stays bound to `127.0.0.1:8420` (never exposed to LAN or the public internet), and running dev servers can be previewed privately at `https://<machine>.<tailnet>.ts.net:<port>`:
+Keep RDC bound to `127.0.0.1` and expose it privately over your tailnet with automatic HTTPS:
 
 ```bash
 rdc remote enable --provider tailscale
 rdc remote status
 ```
 
-### Option B: Cloudflare Tunnel + Built-in Caddy Proxy (Wildcard Previews & Sharing)
-
-```
-Phone / Browser ──HTTPS──> Cloudflare Tunnel ──> Caddy (:8888) ──> RDC (:8420)
-                                                               └──> Dev Servers (:3000, :5173)
-```
-
-1. Install and authenticate `cloudflared`:
-   ```bash
-   brew install cloudflared
-   cloudflared tunnel login
-   cloudflared tunnel create rdc-workstation
-   ```
-2. Enable Caddy in `~/.rdc/config.yml`:
-   ```yaml
-   caddy:
-     enabled: true
-     base_domain: yourdomain.com
-     rdc_domain: rdc.yourdomain.com
-     listen_port: 8888
-   ```
-3. Run tunnel:
-   ```bash
-   cloudflared tunnel run rdc-workstation
-   ```
-
-### Option C: Telegram Bot Integration
-
-Set up an interactive bot via `@BotFather` to receive instant push alerts and control missions directly from your phone chat:
-
-```bash
-rdc config set-secret TELEGRAM_BOT_TOKEN "123456789:ABCdef..."
-```
-
-Enable Telegram in `~/.rdc/config.yml`:
-```yaml
-channels:
-  telegram:
-    enabled: true
-    allowed_users: [123456789] # Your numeric Telegram User ID
-```
-
-**Commands available in Telegram:**
-- `/brief` — Generate daily HomeBase overview with voice/text summary
-- `/status` — View active sessions, pending approvals, and dev servers
-- `/sessions` — List recent goal sessions and their outcome status
-- `/actions` — Start, stop, or view logs for project dev servers and commands
-- Inline interactive buttons for one-tap **Approve**, **Accept Review**, or **Request Changes**.
+Other remote options:
+- **Cloudflare Tunnel + Caddy** (`rdc remote enable --provider cloudflare`) for custom-domain and wildcard dev-server previews.
+- **LAN** (`rdc remote enable --provider lan`) for local network access (pair with `--tls` if on an untrusted network).
+- **Telegram Bot** — set `TELEGRAM_BOT_TOKEN` via `rdc config set-secret` and add your numeric Telegram user ID to `channels.telegram.allowed_users` in `~/.rdc/config.yml` (fails closed when empty).
 
 ---
 
-## MCP (Model Context Protocol) Integration
+## Security Model
 
-RDC includes a native Model Context Protocol (MCP) server so external IDE assistants (Claude Desktop, Cursor, Antigravity/Gemini) can inspect HomeBase state, create sessions, and query tasks.
+RDC grants remote shell and agent control to your workstation, so it defaults to closed:
 
-Add to your MCP configuration (e.g. `claude_desktop_config.json`):
+- **Loopback by default**: Binds `127.0.0.1:8420` unless explicitly configured otherwise.
+- **Deny-by-default auth**: Every non-public HTTP route requires a hashed bearer token (`~/.rdc/data/auth.db`), and WebSockets require short-lived, path-bound tickets with origin checks.
+- **Role-based tokens & pairing**: `admin`, `operator` (shell/agent control), and `viewer` (read-only). Paired device tokens inherit parent expiry (default 30 days) and cascade-revoke with their parent.
+- **Fail-closed gates**: Agent approval requests reject on timeout, Telegram rejects all users until `allowed_users` is configured, and `~/.rdc` is created `0700` with atomic `0600` secret writes (`age`-encrypted when `age` is installed).
+
+See [docs/configuration.md](docs/configuration.md) for full auth, TLS, and proxy (`RDC_TRUST_PROXY`) settings.
+
+---
+
+## CLI Reference
+
+```bash
+# Server
+rdc server start [-d] [--port 8420]     # Start server (foreground or daemon)
+rdc server status | restart | stop      # Inspect or manage running server
+
+# Remote Access
+rdc remote enable --provider tailscale  # Private HTTPS via Tailscale Serve
+rdc remote enable --provider cloudflare # Cloudflare Tunnel + Caddy previews
+rdc remote status | disable             # Inspect or lock back to 127.0.0.1
+
+# Projects & Agents
+rdc add <path> [-n name]                # Register a project
+rdc list | remove <name>                # List or unregister projects
+rdc wrapper list                        # Check installed CLI agents (claude, codex, cursor)
+
+# Tokens & Secrets
+rdc token create <name> [--role admin]  # Create bearer token (admin | operator | viewer)
+rdc token list | revoke <id>            # Manage tokens (revoking cascades to paired devices)
+rdc config show                         # Display ~/.rdc/config.yml
+rdc config set-secret KEY VALUE         # Store secret in 0600 vault (age-encrypted if installed)
+```
+
+---
+
+## MCP Integration
+
+RDC ships a native MCP server (`rdc-mcp`) so Claude Desktop, Cursor, and other MCP clients can inspect and capture browser contexts:
 
 ```json
 {
@@ -265,77 +131,45 @@ Add to your MCP configuration (e.g. `claude_desktop_config.json`):
     "remote-dev-ctrl": {
       "command": "rdc-mcp",
       "env": {
-        "RDC_URL": "http://127.0.0.1:8420"
+        "RDC_SERVER_URL": "http://127.0.0.1:8420",
+        "RDC_TOKEN": "YOUR_RDC_BEARER_TOKEN"
       }
     }
   }
 }
 ```
 
----
-
-## REST & WebSocket APIs
-
-Full interactive Swagger documentation is available at `http://localhost:8420/docs`.
-
-| Endpoint | Method | Description |
-|----------|--------|-------------|
-| `/ws/state` | `WS` | Real-time state synchronization (sessions, actions, agents, terminals) |
-| `/terminals/{id}/ws` | `WS` | Full duplex PTY binary and ANSI terminal stream |
-| `/homebase/brief` | `GET` | HomeBase overview, active sessions, spoken brief audio URL |
-| `/sessions` | `GET`, `POST` | List or create goal-first supervised sessions |
-| `/sessions/{id}` | `GET`, `PATCH` | Inspect session details, criteria, and outcomes |
-| `/sessions/{id}/evidence` | `GET`, `POST` | Query or attach Git diff, verification logs, and media |
-| `/sessions/{id}/criteria` | `GET`, `POST` | Manage acceptance criteria status (`passed`, `failed`, `waived`) |
-| `/sessions/{id}/approvals` | `GET`, `POST` | List and approve pending agent command execution requests |
-| `/actions` | `GET` | Discover and monitor dev servers and one-shot commands |
-| `/actions/{id}/start` | `POST` | Start a dev server or execute a verification command |
-| `/settings/agent-providers` | `GET`, `POST` | Query readiness and self-register AI agent wrappers |
+See [docs/mcp-setup.md](docs/mcp-setup.md) for full setup details.
 
 ---
 
-## Architecture & Codebase Layout
+## Install from Source
 
-```
-src/remote_dev_ctrl/
-├── cli.py                  # Typer CLI application (rdc)
-├── server/
-│   ├── app.py              # FastAPI application & route declarations
-│   ├── session_manager.py  # Supervised session lifecycle & terminal monitors
-│   ├── channel_manager.py  # Workstream channels, messaging, and events
-│   ├── channels/           # Telegram bot, voice runtime (Deepgram Aura), phone
-│   ├── agent_registry.py   # Wrapper specifications, provider policies, readiness
-│   ├── orchestrator.py     # Task queue and background agent process lifecycle
-│   ├── terminal.py         # PTY terminal manager, sessions, and ANSI buffer relay
-│   ├── processes.py        # Managed actions (dev servers & one-shot commands)
-│   ├── browser.py          # Chrome CDP integration & screencast viewer
-│   └── db/                 # SQLite repositories (rdc.db, tasks.db, logs.db, auth.db)
-frontend/src/
-├── layouts/                # Desktop, Mobile, and Kiosk responsive viewports
-├── features/
-│   ├── workbench/          # Unified Control + Goals + Live Terminal/Log tabs workbench
-│   ├── sessions/           # Goal-first sessions hub, session viewer, proof artifact
-│   ├── channels/           # Workstream sidebar, chat, and live action panels
-│   ├── terminal/           # xterm.js terminal view, virtual keyboard overlay
-│   ├── right-tabs/         # Services, commands, ports, and action logs
-│   ├── browser/            # CDP screencast browser viewer & PinchTab preview
-│   └── voice/              # HomeBase voice brief panel & speech playback
+```bash
+git clone https://github.com/dawalama/remote-dev-control.git
+cd remote-dev-control
+
+# Backend (requires uv and dbmate)
+uv sync --extra dev
+
+# Frontend
+cd frontend && pnpm install && pnpm run build && cd ..
+
+# Run
+.venv/bin/rdc setup
+.venv/bin/rdc server start
 ```
 
----
-
-## Contributing
-
-Contributions are welcome! Please feel free to submit issues or pull requests on [GitHub](https://github.com/dawalama/remote-dev-control).
-
-1. Fork the repository
-2. Create your feature branch (`git checkout -b feat/my-new-feature`)
-3. Run tests (`uv run pytest tests/`)
-4. Commit your changes
-5. Push to the branch (`git push origin feat/my-new-feature`)
-6. Open a Pull Request
+Run the test suite with `uv run pytest -q` (and `pnpm --dir frontend run lint` for frontend checks). To inspect OpenAPI/Swagger docs locally, start the server with `RDC_EXPOSE_API_DOCS=1`.
 
 ---
+
+## Documentation
+
+- [Project Site](https://dawalama.github.io/remote-dev-control/)
+- [Human Guide](docs/human-guide.md)
+- [Configuration Reference](docs/configuration.md)
+- [MCP Setup](docs/mcp-setup.md)
 
 ## License
 

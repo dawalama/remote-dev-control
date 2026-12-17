@@ -412,6 +412,12 @@
       font-size: 15px;
     }
 
+    .grid-3 {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 18px;
+    }
+
     .grid-2 {
       display: grid;
       grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -588,6 +594,7 @@
         display: none;
       }
 
+      .grid-3,
       .grid-2,
       .steps,
       .mobile-split {
@@ -618,8 +625,10 @@
         <span class="version-pill mono">v0.6.3</span>
       </a>
       <nav class="nav-links" aria-label="Primary">
+        <a href="#how-it-works">How It Works</a>
         <a href="#workbench">Workbench</a>
         <a href="#mobile">Mobile</a>
+        <a href="#security">Security</a>
         <a href="#quickstart">Quick Start</a>
         <a href="https://github.com/dawalama/remote-dev-control/blob/main/docs/human-guide.md">Docs</a>
         <a href="https://pypi.org/project/rdc/">PyPI</a>
@@ -634,13 +643,13 @@
     <!-- Hero -->
     <div class="container hero">
       <div class="hero-copy">
-        <div class="eyebrow">Open Source · macOS &amp; Linux · Runs on Your Machine</div>
+        <div class="eyebrow">Open Source · Self-Hosted · macOS &amp; Linux</div>
         <h1>
           Your coding agents.
           <span class="muted">Controlled from anywhere.</span>
         </h1>
         <p class="hero-sub">
-          Keep <strong>Claude Code</strong>, <strong>Codex</strong>, and terminal sessions running on your own machine—and monitor, steer, or launch new tabs from your <strong>phone</strong>, <strong>browser</strong>, or <strong>Telegram</strong>.
+          Keep <strong>Claude Code</strong>, <strong>Codex</strong>, <strong>Cursor</strong>, and terminal sessions running on your own machine—and monitor, steer, or approve them from your <strong>phone</strong>, <strong>browser</strong>, or <strong>Telegram</strong>.
         </p>
 
         <div class="install-row">
@@ -692,6 +701,37 @@
         </div>
       </div>
     </div>
+
+    <!-- How It Works -->
+    <section id="how-it-works">
+      <div class="container">
+        <div class="section-head">
+          <div class="section-label">How It Works</div>
+          <h2>Three steps from terminal to phone.</h2>
+          <p>RDC runs a lightweight local daemon on your workstation—no cloud relay required, no vendor lock-in, and your code never leaves your disk.</p>
+        </div>
+
+        <div class="grid-3">
+          <article class="card">
+            <span class="card-tag mono">01 · Local Daemon</span>
+            <h3>Runs on your machine</h3>
+            <p>Start RDC locally on <code>127.0.0.1:8420</code>. It wraps your existing CLIs (Claude Code, Codex, Cursor, shells) in persistent PTY relays that survive refreshes and restarts.</p>
+          </article>
+
+          <article class="card">
+            <span class="card-tag mono">02 · Isolated Execution</span>
+            <h3>Agents work &amp; verify</h3>
+            <p>Kick off interactive tabs or background Goals in isolated Git worktrees. Code goals auto-run your test/build check and pause whenever human approval is needed.</p>
+          </article>
+
+          <article class="card">
+            <span class="card-tag mono">03 · Anywhere Control</span>
+            <h3>Approve &amp; steer with proof</h3>
+            <p>Connect over Tailscale Serve, Cloudflare Tunnel, or Telegram to inspect diffs, unblock prompts, or jump straight into any live terminal from your phone.</p>
+          </article>
+        </div>
+      </div>
+    </section>
 
     <!-- Workbench Pillars -->
     <section id="workbench">
@@ -776,24 +816,49 @@
       </div>
     </section>
 
+    <!-- Security -->
+    <section id="security">
+      <div class="container">
+        <div class="section-head">
+          <div class="section-label">Security by Default</div>
+          <h2>Built for remote shell access—closed until you open it.</h2>
+          <p>When a tool controls your workstation, security is the product. RDC enforces strict auth and fail-closed defaults out of the box.</p>
+        </div>
+
+        <div class="grid-2">
+          <article class="card">
+            <span class="card-tag mono">Deny-by-Default Auth</span>
+            <h3>Hashed tokens &amp; path-bound WebSockets</h3>
+            <p>Every non-public API route requires a hashed bearer token with role permissions (<code>admin</code>, <code>operator</code>, <code>viewer</code>). WebSockets use short-lived, path-bound tickets with strict origin checks.</p>
+          </article>
+
+          <article class="card">
+            <span class="card-tag mono">Fail-Closed Controls</span>
+            <h3>No silent approvals, no open bots</h3>
+            <p>Destructive agent actions reject automatically on timeout, Telegram rejects all users until <code>allowed_users</code> is configured, and paired device tokens expire and cascade-revoke with their parent.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
     <!-- Quick Start -->
     <section id="quickstart">
       <div class="container">
         <div class="section-head">
           <div class="section-label">Quick Start</div>
           <h2>Running locally—and on your phone—in under two minutes.</h2>
-          <p>Requires Python 3.11+ on macOS or Linux. Everything runs locally on your own hardware.</p>
+          <p>Requires Python 3.11+ and <code>dbmate</code> (<code>brew install dbmate</code>) on macOS or Linux. Everything runs locally on your own hardware.</p>
         </div>
 
         <div class="steps">
           <div class="step">
             <span class="step-num">Step 01</span>
-            <h3>Install RDC</h3>
+            <h3>Install dbmate &amp; RDC</h3>
             <div class="step-cmd">
-              <code id="step-1">uv tool install rdc</code>
+              <code id="step-1">brew install dbmate &amp;&amp; uv tool install rdc</code>
               <button type="button" class="copy-btn" data-copy-target="step-1">Copy</button>
             </div>
-            <p>Or install via <code>pip install rdc</code>.</p>
+            <p>Or install RDC with <code>pip install rdc</code> (the wheel bundles the full web UI).</p>
           </div>
 
           <div class="step">
@@ -813,7 +878,7 @@
               <code id="step-3">rdc server start -d</code>
               <button type="button" class="copy-btn" data-copy-target="step-3">Copy</button>
             </div>
-            <p>Opens on <code>http://localhost:8420</code>. Add projects with <code>rdc add &lt;path&gt;</code> or from the UI.</p>
+            <p>Opens on <code>http://localhost:8420</code>. First-run admin token is saved to <code>~/.rdc/.initial-admin-token</code> (<code>0600</code>).</p>
           </div>
 
           <div class="step">
