@@ -12,6 +12,7 @@ import { RightTabs } from "@/features/right-tabs/right-tabs"
 import { SystemSettingsModal } from "@/features/modals/system-settings"
 import { ProjectSettingsModal } from "@/features/modals/project-settings"
 import { GlobalTextInput } from "@/components/global-text-input"
+import { VoiceActionBanner } from "@/components/voice-action-banner"
 import { FloatingAgentPanel } from "@/features/browser/floating-agent-panel"
 import { useChannelStore } from "@/stores/channel-store"
 import { ChannelSidebar } from "@/features/channels/channel-sidebar"
@@ -311,6 +312,7 @@ export function DesktopLayout() {
       {addProjectOpen && (
         <ProjectBootstrap onClose={() => setAddProjectOpen(false)} />
       )}
+      <VoiceActionBanner />
       <GlobalTextInput />
     </div>
   )

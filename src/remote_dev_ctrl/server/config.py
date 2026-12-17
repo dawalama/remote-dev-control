@@ -151,7 +151,7 @@ class TelegramConfig(BaseModel):
 
 
 class VoiceConfig(BaseModel):
-    """Voice channel configuration."""
+    """Voice channel & speech-to-text configuration."""
     enabled: bool = False
     provider: str = "twilio"
     account_sid: str | None = None
@@ -159,6 +159,9 @@ class VoiceConfig(BaseModel):
     phone_number: str | None = None         # Twilio FROM number
     user_phone_number: str | None = None    # User's phone TO number
     webhook_base_url: str | None = None     # Public URL for Twilio webhooks
+    stt_provider: str = "auto"              # auto | local | deepgram | openai
+    local_stt_url: str | None = None        # OpenAI-compatible /v1/audio/transcriptions URL
+    local_stt_model: str = "whisper-large-v3-turbo"
 
 
 class EmailConfig(BaseModel):

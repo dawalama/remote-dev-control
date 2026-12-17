@@ -6,6 +6,7 @@ import { useUIStore } from "@/stores/ui-store"
 import { useStateStore } from "@/stores/state-store"
 import { useChannelStore } from "@/stores/channel-store"
 import { useTerminalStore } from "@/stores/terminal-store"
+import { useVoiceActionStore } from "@/stores/voice-action-store"
 import { briefWorkstreamFilter, orchestratorWorkstreamId, useChatScopeStore } from "@/stores/chat-scope-store"
 import type { TabId } from "@/types"
 
@@ -372,11 +373,99 @@ const COMMANDS: Command[] = [
     },
   },
   {
+    id: "cancel_voice_action",
+    triggers: ["cancel", "never mind", "nevermind", "abort"],
+    execute: (_rest, ctx) => {
+      const store = useVoiceActionStore.getState()
+      if (store.pending) {
+        const label = store.pending.label
+        store.cancel()
+        ctx.toast(`Cancelled: ${label}`, "info")
+        return { response: `Cancelled: ${label}`, actions: [] }
+      }
+      return { response: "Nothing pending to cancel.", actions: [] }
+    },
+  },
+  {
+    id: "approve_waiting",
+    triggers: ["approve", "approve it", "yes approve", "go ahead", "yes go ahead"],
+    execute: (_rest, ctx) => {
+      const waiting = useStateStore.getState().terminals.filter((t) => t.waiting_for_input)
+      if (waiting.length === 0) {
+        ctx.toast("No agent waiting for approval", "info")
+        return { response: "No agent is currently waiting for approval.", actions: [] }
+      }
+      if (waiting.length > 1) {
+        ctx.toast(`${waiting.length} agents waiting — tap the one to approve`, "warning")
+        return {
+          response: `${waiting.length} agents are waiting for input (${waiting.map((t) => t.project).join(", ")}). Tap the one you want to approve.`,
+          actions: [],
+        }
+      }
+      const target = waiting[0]
+      const label = `Approving ${target.project} (${target.command || target.id})`
+      useVoiceActionStore.getState().schedule(label, async () => {
+        try {
+          await POST(`/terminals/${encodeURIComponent(target.id)}/input`, { text: "y\r" })
+          ctx.toast(`Approved ${target.project}`, "success")
+        } catch {
+          ctx.toast("Approval failed", "error")
+        }
+      })
+      return { response: `${label} (2s to cancel)`, actions: [] }
+    },
+  },
+  {
+    id: "reject_waiting",
+    triggers: ["reject", "reject it", "deny", "no reject"],
+    execute: (_rest, ctx) => {
+      const waiting = useStateStore.getState().terminals.filter((t) => t.waiting_for_input)
+      if (waiting.length === 0) {
+        ctx.toast("No agent waiting for approval", "info")
+        return { response: "No agent is currently waiting for approval.", actions: [] }
+      }
+      if (waiting.length > 1) {
+        ctx.toast(`${waiting.length} agents waiting — tap the one to reject`, "warning")
+        return {
+          response: `${waiting.length} agents are waiting for input. Tap the one you want to reject.`,
+          actions: [],
+        }
+      }
+      const target = waiting[0]
+      void POST(`/terminals/${encodeURIComponent(target.id)}/input`, { text: "n\r" })
+        .then(() => ctx.toast(`Rejected ${target.project}`, "warning"))
+        .catch(() => ctx.toast("Reject failed", "error"))
+      return { response: `Rejected ${target.project}`, actions: [] }
+    },
+  },
+  {
+    id: "focus_agent_terminal",
+    triggers: ["switch to claude", "open claude", "show claude", "switch to codex", "open codex", "show codex", "switch to cursor", "open cursor", "next tab"],
+    execute: (_rest, ctx) => {
+      const terms = useStateStore.getState().terminals
+      if (terms.length === 0) {
+        ctx.toast("No running terminals", "info")
+        return { response: "No running terminals.", actions: [] }
+      }
+      const scoped = ctx.currentProject
+        ? terms.filter((t) => t.project === ctx.currentProject)
+        : terms
+      const pool = scoped.length > 0 ? scoped : terms
+      const activeId = useTerminalStore.getState().activeTerminalId
+      const idx = pool.findIndex((t) => t.id === activeId)
+      const next = pool[(idx + 1) % pool.length]
+      useTerminalStore.getState().setActiveTerminalId(next.id)
+      ctx.onOpenTerminal?.(next.project, next.id)
+      ctx.toast(`Switched to ${next.project}`, "info")
+      return { response: `Switched to ${next.project} terminal`, actions: [] }
+    },
+  },
+  {
     id: "help",
     triggers: ["help", "what can you do", "commands"],
     execute: (_rest, ctx) => {
       ctx.toast(
-        "Commands: brief me, pin here, unpin, show <tab>, open terminal, new task, open browser, activity, menu, refresh",
+        "Commands: approve, reject, cancel, brief me, pin here, unpin, next tab, open terminal, new task, menu",
         "info",
       )
       return { response: "Showing available commands", actions: [] }

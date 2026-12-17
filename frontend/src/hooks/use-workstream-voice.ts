@@ -110,6 +110,17 @@ export function useWorkstreamVoice(opts: {
     },
   })
 
+  const submitTranscript = useCallback((text: string) => {
+    const trimmed = text.trim()
+    if (!trimmed) return
+    indicatorRef.current = trimmed
+    void handleOrchestratorSend(trimmed)
+    if (indicatorTimerRef.current) clearTimeout(indicatorTimerRef.current)
+    indicatorTimerRef.current = setTimeout(() => {
+      indicatorRef.current = ""
+    }, 2000)
+  }, [handleOrchestratorSend])
+
   const cleanup = useCallback(() => {
     if (submitTimerRef.current) clearTimeout(submitTimerRef.current)
     if (indicatorTimerRef.current) clearTimeout(indicatorTimerRef.current)
@@ -118,6 +129,7 @@ export function useWorkstreamVoice(opts: {
   return {
     voice,
     indicatorRef,
+    submitTranscript,
     cleanup,
   }
 }

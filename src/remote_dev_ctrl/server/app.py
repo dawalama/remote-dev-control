@@ -6363,55 +6363,146 @@ async def set_tts_config(request: Request):
     }
 
 
+def _resolve_stt_providers() -> list[tuple[str, dict[str, str]]]:
+    """Return ordered list of configured STT backends: (provider_name, settings)."""
+    cfg = Config.load()
+    vcfg = cfg.channels.voice
+    mode = (os.environ.get("RDC_STT_PROVIDER") or vcfg.stt_provider or "auto").strip().lower()
+    local_url = os.environ.get("RDC_LOCAL_STT_URL") or vcfg.local_stt_url
+    local_model = os.environ.get("RDC_LOCAL_STT_MODEL") or vcfg.local_stt_model or "whisper-large-v3-turbo"
+    deepgram_key = get_secret("DEEPGRAM_API_KEY") or os.environ.get("DEEPGRAM_API_KEY")
+    openai_key = get_secret("OPENAI_API_KEY") or os.environ.get("OPENAI_API_KEY")
+
+    candidates: list[tuple[str, dict[str, str]]] = []
+    if mode in ("auto", "local") and local_url:
+        candidates.append(("local", {"url": local_url, "model": local_model}))
+    if mode in ("auto", "deepgram") and deepgram_key:
+        candidates.append(("deepgram", {"api_key": deepgram_key}))
+    if mode in ("auto", "openai") and openai_key:
+        candidates.append(("openai", {"api_key": openai_key}))
+    return candidates
+
+
+def _audio_ext_for_content_type(content_type: str) -> str:
+    ct = content_type.lower().split(";")[0].strip()
+    if "mp4" in ct or "m4a" in ct or "aac" in ct:
+        return "m4a"
+    if "ogg" in ct:
+        return "ogg"
+    if "wav" in ct:
+        return "wav"
+    if "mpeg" in ct or "mp3" in ct:
+        return "mp3"
+    return "webm"
+
+
+@app.get("/stt/status")
+async def stt_status():
+    """Report available STT providers for Push-to-Talk."""
+    providers = _resolve_stt_providers()
+    return {
+        "available": len(providers) > 0,
+        "provider": providers[0][0] if providers else None,
+        "providers": [name for name, _ in providers],
+    }
+
+
 @app.post("/stt/transcribe")
 async def speech_to_text(request: Request):
-    """Transcribe audio using Deepgram."""
-    from fastapi.responses import JSONResponse
+    """Transcribe an audio clip via local Whisper, Deepgram, or OpenAI Whisper."""
     import httpx
-    
-    api_key = get_secret("DEEPGRAM_API_KEY")
-    if not api_key:
-        raise HTTPException(status_code=500, detail="DEEPGRAM_API_KEY not configured")
-    
-    # Get audio data from request
+
     content_type = request.headers.get("content-type", "audio/webm")
     audio_data = await request.body()
-    
     if not audio_data:
         raise HTTPException(status_code=400, detail="No audio data provided")
-    
-    # Call Deepgram API
-    async with httpx.AsyncClient() as client:
-        response = await client.post(
-            "https://api.deepgram.com/v1/listen",
-            params={
-                "model": "nova-2",
-                "smart_format": "true",
-                "punctuate": "true",
-                "language": "en",
-            },
-            headers={
-                "Authorization": f"Token {api_key}",
-                "Content-Type": content_type,
-            },
-            content=audio_data,
-            timeout=30.0,
+    if len(audio_data) > 25 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="Audio clip too large (max 25MB)")
+
+    providers = _resolve_stt_providers()
+    if not providers:
+        raise HTTPException(
+            status_code=503,
+            detail="No STT provider configured. Set DEEPGRAM_API_KEY, OPENAI_API_KEY, or RDC_LOCAL_STT_URL.",
         )
-        
-        if response.status_code != 200:
-            raise HTTPException(status_code=response.status_code, detail=f"Deepgram error: {response.text}")
-        
-        result = response.json()
-        
-        # Extract transcript
-        try:
-            transcript = result["results"]["channels"][0]["alternatives"][0]["transcript"]
-            confidence = result["results"]["channels"][0]["alternatives"][0]["confidence"]
-        except (KeyError, IndexError):
-            transcript = ""
-            confidence = 0
-        
-        return {"transcript": transcript, "confidence": confidence}
+
+    ext = _audio_ext_for_content_type(content_type)
+    mime = content_type.split(";")[0].strip() or f"audio/{ext}"
+    started = time.monotonic()
+    last_error = "Transcription failed"
+
+    async with httpx.AsyncClient(timeout=30.0) as client:
+        for name, opts in providers:
+            try:
+                if name == "local":
+                    resp = await client.post(
+                        opts["url"],
+                        data={"model": opts["model"], "language": "en"},
+                        files={"file": (f"clip.{ext}", audio_data, mime)},
+                    )
+                    if resp.status_code == 200:
+                        payload = resp.json()
+                        transcript = (payload.get("text") or payload.get("transcript") or "").strip()
+                        return {
+                            "transcript": transcript,
+                            "confidence": float(payload.get("confidence", 1.0)),
+                            "provider": "local",
+                            "ms": int((time.monotonic() - started) * 1000),
+                        }
+                    last_error = f"Local STT error ({resp.status_code}): {resp.text[:200]}"
+                elif name == "deepgram":
+                    resp = await client.post(
+                        "https://api.deepgram.com/v1/listen",
+                        params={
+                            "model": "nova-2",
+                            "smart_format": "true",
+                            "punctuate": "true",
+                            "language": "en",
+                        },
+                        headers={
+                            "Authorization": f"Token {opts['api_key']}",
+                            "Content-Type": mime,
+                        },
+                        content=audio_data,
+                    )
+                    if resp.status_code == 200:
+                        result = resp.json()
+                        try:
+                            alt = result["results"]["channels"][0]["alternatives"][0]
+                            transcript = (alt.get("transcript") or "").strip()
+                            confidence = float(alt.get("confidence", 0.0))
+                        except (KeyError, IndexError):
+                            transcript = ""
+                            confidence = 0.0
+                        return {
+                            "transcript": transcript,
+                            "confidence": confidence,
+                            "provider": "deepgram",
+                            "ms": int((time.monotonic() - started) * 1000),
+                        }
+                    last_error = f"Deepgram error ({resp.status_code}): {resp.text[:200]}"
+                elif name == "openai":
+                    resp = await client.post(
+                        "https://api.openai.com/v1/audio/transcriptions",
+                        headers={"Authorization": f"Bearer {opts['api_key']}"},
+                        data={"model": "gpt-4o-mini-transcribe", "language": "en"},
+                        files={"file": (f"clip.{ext}", audio_data, mime)},
+                    )
+                    if resp.status_code == 200:
+                        payload = resp.json()
+                        transcript = (payload.get("text") or "").strip()
+                        return {
+                            "transcript": transcript,
+                            "confidence": 1.0,
+                            "provider": "openai",
+                            "ms": int((time.monotonic() - started) * 1000),
+                        }
+                    last_error = f"OpenAI STT error ({resp.status_code}): {resp.text[:200]}"
+            except Exception as exc:
+                last_error = f"{name} STT error: {exc}"
+                logger.warning("STT provider %s failed: %s", name, exc)
+
+    raise HTTPException(status_code=502, detail=last_error)
 
 
 @app.websocket("/stt/stream")
