@@ -35,14 +35,15 @@ Create the file if it doesn't exist.
       "command": "python",
       "args": ["-m", "remote_dev_ctrl.mcp.server"],
       "env": {
-        "PYTHONPATH": "/Users/YOUR_USERNAME/remote-dev-ctrl/src"
+        "PYTHONPATH": "/Users/YOUR_USERNAME/remote-dev-ctrl/src",
+        "RDC_TOKEN": "YOUR_RDC_BEARER_TOKEN"
       }
     }
   }
 }
 ```
 
-**Important:** Replace `/Users/YOUR_USERNAME/remote-dev-ctrl` with your actual path.
+**Important:** Replace `/Users/YOUR_USERNAME/remote-dev-ctrl` with your actual path, and set `RDC_TOKEN` to a valid RDC bearer token (create one with `rdc token create mcp --role operator`). Without `RDC_TOKEN`, requests to the RDC server will return `401 Unauthorized`.
 
 ### 3. Restart Cursor
 
@@ -64,7 +65,10 @@ If `rdc` is installed globally:
   "mcpServers": {
     "remote-dev-ctrl": {
       "command": "rdc-mcp",
-      "args": []
+      "args": [],
+      "env": {
+        "RDC_TOKEN": "YOUR_RDC_BEARER_TOKEN"
+      }
     }
   }
 }

@@ -161,7 +161,7 @@ def _resolve_path(project_path: str, relative_path: str) -> Path:
     """Resolve a relative path within the project, preventing directory traversal."""
     base = Path(project_path).resolve()
     target = (base / relative_path).resolve()
-    if not str(target).startswith(str(base)):
+    if not target.is_relative_to(base):
         raise ValueError(f"Path '{relative_path}' escapes project directory")
     return target
 
@@ -351,13 +351,39 @@ async def _run_command(
         return f"Command timed out after {timeout} seconds", True
 
 
+async def _run_argv(
+    project_path: str, argv: list[str], timeout: int = 10
+) -> tuple[str, bool]:
+    """Run a command directly via exec (no shell interpolation)."""
+    timeout = min(timeout, 300)
+    proc = await asyncio.create_subprocess_exec(
+        *argv,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.STDOUT,
+        cwd=project_path,
+        env={**os.environ, "TERM": "dumb", "NO_COLOR": "1"},
+    )
+    try:
+        stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=timeout)
+        output = stdout.decode(errors="replace")
+        if len(output) > 30000:
+            output = output[:15000] + "\n\n... (output truncated) ...\n\n" + output[-15000:]
+        is_error = proc.returncode != 0
+        prefix = f"Exit code: {proc.returncode}\n" if is_error else ""
+        return prefix + output, is_error
+    except asyncio.TimeoutError:
+        proc.kill()
+        return f"Command timed out after {timeout} seconds", True
+
+
 async def _git_diff(
     project_path: str, staged: bool = False, file: str | None = None
 ) -> tuple[str, bool]:
-    cmd = "git diff"
+    argv = ["git", "diff"]
     if staged:
-        cmd += " --staged"
+        argv.append("--staged")
     if file:
-        _resolve_path(project_path, file)
-        cmd += f" -- {file}"
-    return await _run_command(project_path, cmd, timeout=10)
+        target = _resolve_path(project_path, file)
+        rel = str(target.relative_to(Path(project_path).resolve()))
+        argv.extend(["--", rel])
+    return await _run_argv(project_path, argv, timeout=10)

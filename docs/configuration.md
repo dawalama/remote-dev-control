@@ -100,7 +100,7 @@ Configure per-project settings via the dashboard (Project Settings) or CLI.
 
 ## Authentication
 
-Authentication is **always enabled** using hashed bearer tokens stored in `~/.rdc/auth.db`.
+Authentication is **always enabled** using hashed bearer tokens stored in `~/.rdc/data/auth.db`.
 
 - On first startup in an interactive terminal, RDC prints an initial `admin` token. In daemon mode (`rdc server start -d`), it writes the initial token to `~/.rdc/.initial-admin-token` (mode `0600`) instead of `server.log`.
 - Manage tokens with `rdc token create`, `rdc token list`, and `rdc token revoke`.

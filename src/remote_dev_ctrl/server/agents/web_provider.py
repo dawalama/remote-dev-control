@@ -225,8 +225,8 @@ When done, provide a brief summary of what you did."""
                     decision = await self._request_approval(
                         on_step, tool_name, tool_args, tc.id, project_path
                     )
-                    if decision and decision.get("decision") == "reject":
-                        feedback = decision.get("feedback", "User rejected this action")
+                    if not decision or decision.get("decision") != "approve":
+                        feedback = (decision or {}).get("feedback", "User rejected this action")
                         result_str = f"REJECTED by user: {feedback}"
                         is_err = True
                         await self._emit(
@@ -310,13 +310,13 @@ When done, provide a brief summary of what you did."""
             content=f"Approve {tool_name}?",
         )
 
-        # Wait for response (5 minute timeout)
+        # Wait for response (5 minute timeout — fail closed on timeout)
         try:
             await asyncio.wait_for(event.wait(), timeout=300)
         except asyncio.TimeoutError:
             self._pending_approvals.pop(approval_id, None)
-            # Auto-approve on timeout
-            return None
+            self._approval_decisions.pop(approval_id, None)
+            return {"decision": "reject", "feedback": "Approval timed out after 5 minutes"}
 
         self._pending_approvals.pop(approval_id, None)
         return self._approval_decisions.pop(approval_id, None)

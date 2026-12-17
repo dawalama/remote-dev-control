@@ -561,6 +561,8 @@ def server_start(
             "--reload-dir", str(reload_trigger_dir),
             "--timeout-graceful-shutdown", "5",
         ]
+        if os.environ.get("RDC_TRUST_PROXY") != "1":
+            daemon_args.append("--no-proxy-headers")
         if reload:
             import remote_dev_ctrl
             daemon_args.extend(["--reload-dir", str(Path(remote_dev_ctrl.__file__).parent)])
@@ -659,6 +661,7 @@ def server_start(
         "reload_dirs": reload_dirs,
         "timeout_graceful_shutdown": 5,
         "log_config": log_config,
+        "proxy_headers": os.environ.get("RDC_TRUST_PROXY") == "1",
     }
 
     if use_tls and ssl_cert and ssl_key:
@@ -825,10 +828,17 @@ def server_restart(
             "--reload-dir", str(reload_trigger_dir),
             "--timeout-graceful-shutdown", "5",
         ]
+        if os.environ.get("RDC_TRUST_PROXY") != "1":
+            cmd.append("--no-proxy-headers")
         env = os.environ.copy()
         env["RDC_RELOAD_ENABLED"] = "1"
         
-        with open(log_path, "a") as log_file:
+        log_fd = os.open(str(log_path), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+        try:
+            os.chmod(log_path, 0o600)
+        except OSError:
+            pass
+        with os.fdopen(log_fd, "a") as log_file:
             proc = sp.Popen(
                 cmd,
                 stdin=sp.DEVNULL,
@@ -851,7 +861,12 @@ def server_restart(
     else:
         import uvicorn
         rprint(f"[green]✓[/green] Server restarting on http://{bind_host}:{port}")
-        uvicorn.run("remote_dev_ctrl.server.app:app", host=bind_host, port=port)
+        uvicorn.run(
+            "remote_dev_ctrl.server.app:app",
+            host=bind_host,
+            port=port,
+            proxy_headers=os.environ.get("RDC_TRUST_PROXY") == "1",
+        )
 
 
 # =============================================================================

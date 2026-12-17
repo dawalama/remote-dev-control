@@ -190,11 +190,19 @@ ENDPOINT_PERMISSIONS: dict[tuple[str, str], Permission] = {
 
 
 def get_client_ip(request: Request) -> str:
-    """Get the client IP, trusting X-Forwarded-For only when RDC_TRUST_PROXY=1."""
+    """Get the client IP, trusting proxy headers only when RDC_TRUST_PROXY=1.
+
+    When behind a trusted reverse proxy, prefers CF-Connecting-IP if present,
+    otherwise takes the rightmost X-Forwarded-For entry (appended by the proxy,
+    not the client-spoofable leftmost value).
+    """
     if os.environ.get("RDC_TRUST_PROXY") == "1":
+        cf_ip = request.headers.get("CF-Connecting-IP")
+        if cf_ip:
+            return cf_ip.strip()
         forwarded = request.headers.get("X-Forwarded-For")
         if forwarded:
-            return forwarded.split(",")[0].strip()
+            return forwarded.split(",")[-1].strip()
 
     client = request.client
     return client.host if client else "unknown"
@@ -299,7 +307,10 @@ async def authenticate_websocket(websocket: WebSocket, permission: Permission) -
     """Authenticate and authorize a WebSocket before accepting it."""
     origin = websocket.headers.get("origin")
     configured = os.environ.get("RDC_ALLOWED_ORIGINS", "")
-    public_host = websocket.headers.get("x-forwarded-host") or websocket.headers.get("host", "")
+    if os.environ.get("RDC_TRUST_PROXY") == "1":
+        public_host = websocket.headers.get("x-forwarded-host") or websocket.headers.get("host", "")
+    else:
+        public_host = websocket.headers.get("host", "")
     public_host = public_host.split(",", 1)[0].strip()
     if not is_websocket_origin_allowed(origin, public_host, configured):
         await websocket.close(code=4403, reason="Origin not allowed")
@@ -371,25 +382,10 @@ class AuthMiddleware(BaseHTTPMiddleware):
             request.state.token_info = None
             return await call_next(request)
 
-        # Throttle repeated failed authentication attempts by client IP
-        auth_limited, auth_reason = self.auth_failure_limiter.is_limited(client_id)
-        if auth_limited:
-            audit(
-                AuditAction.SECURITY_RATE_LIMIT,
-                actor_type="client",
-                actor_id=client_id,
-                actor_ip=client_ip,
-                request_id=request_id,
-                channel="api",
-                status="denied",
-                error=f"Auth failure {auth_reason}",
-            )
-            return JSONResponse(
-                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                content={"detail": "Too many failed authentication attempts"},
-            )
-
-        # Check for auth token (deny-by-default for all non-public HTTP routes)
+        # Check for auth token (deny-by-default for all non-public HTTP routes).
+        # Validate a presented token BEFORE consulting auth_failure_limiter so
+        # bad requests from the same IP (e.g. behind a loopback tunnel) can never
+        # lock out the owner's valid token.
         auth_header = request.headers.get("Authorization", "")
         if not auth_header:
             return JSONResponse(
@@ -400,7 +396,22 @@ class AuthMiddleware(BaseHTTPMiddleware):
 
         token_info = self.auth_manager.validate_token(auth_header)
         if not token_info:
-            self.auth_failure_limiter.record(client_id)
+            allowed_fail, auth_reason = self.auth_failure_limiter.check(client_id)
+            if not allowed_fail:
+                audit(
+                    AuditAction.SECURITY_RATE_LIMIT,
+                    actor_type="client",
+                    actor_id=client_id,
+                    actor_ip=client_ip,
+                    request_id=request_id,
+                    channel="api",
+                    status="denied",
+                    error=f"Auth failure {auth_reason}",
+                )
+                return JSONResponse(
+                    status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                    content={"detail": "Too many failed authentication attempts"},
+                )
             audit(
                 AuditAction.AUTH_LOGIN_FAILED,
                 actor_type="client",

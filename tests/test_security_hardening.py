@@ -334,3 +334,101 @@ def test_mcp_headers_include_bearer_token_when_configured(monkeypatch):
 
     monkeypatch.setenv("RDC_TOKEN", "rdc_test_secret_token")
     assert _rdc_headers() == {"Authorization": "Bearer rdc_test_secret_token"}
+
+
+# ---------------------------------------------------------------------------
+# v0.6.3: gwd tools, fail-closed approval timeout, valid-token non-lockout,
+# rightmost XFF / CF-Connecting-IP, and per-IP pairing cap
+# ---------------------------------------------------------------------------
+
+def test_gwd_resolve_path_and_git_diff_hardening(tmp_path: Path):
+    from gwd.tools import _git_diff as gwd_git_diff
+    from gwd.tools import _resolve_path as gwd_resolve_path
+
+    proj = tmp_path / "proj"
+    sibling = tmp_path / "proj-secret"
+    proj.mkdir()
+    sibling.mkdir()
+    (sibling / "secret.txt").write_text("TOPSECRET")
+
+    with pytest.raises(ValueError, match="escapes project directory"):
+        gwd_resolve_path(str(proj), "../proj-secret/secret.txt")
+
+    marker = tmp_path / "gwd-pwned"
+    asyncio.run(gwd_git_diff(str(proj), file=f"a; touch {marker}; echo"))
+    assert not marker.exists(), "Shell injection executed via gwd._git_diff!"
+
+
+def test_web_provider_approval_timeout_fails_closed(monkeypatch):
+    from remote_dev_ctrl.server.agents.web_provider import WebNativeProvider
+
+    provider = WebNativeProvider()
+
+    async def fake_wait_for(coro, timeout):
+        coro.close()
+        raise asyncio.TimeoutError()
+
+    monkeypatch.setattr(asyncio, "wait_for", fake_wait_for)
+
+    decision = asyncio.run(
+        provider._request_approval(None, "run_command", {"command": "rm -rf /"}, "tc1", "/tmp")
+    )
+    assert decision is not None
+    assert decision["decision"] == "reject"
+    assert "timed out" in decision["feedback"].lower()
+
+
+def test_failed_auth_throttle_does_not_lock_out_valid_token():
+    client = TestClient(app)
+    _reset_rate_limiters()
+    admin_tok, _ = get_auth_manager().create_token("non-lockout-admin", Role.ADMIN)
+
+    # Exhaust failed-auth bucket from this IP
+    statuses = [
+        client.get("/projects", headers={"Authorization": f"Bearer bad-{i}"}).status_code
+        for i in range(25)
+    ]
+    assert 429 in statuses
+
+    # Owner's valid token from the same IP must still succeed
+    ok = client.get("/projects", headers={"Authorization": f"Bearer {admin_tok}"})
+    assert ok.status_code == 200
+    _reset_rate_limiters()
+
+
+def test_get_client_ip_prefers_cf_and_rightmost_xff_when_trust_proxy(monkeypatch):
+    from remote_dev_ctrl.server.middleware import get_client_ip
+
+    monkeypatch.setenv("RDC_TRUST_PROXY", "1")
+    req_xff = SimpleNamespace(
+        headers={"X-Forwarded-For": "1.2.3.4, 203.0.113.9"},
+        client=SimpleNamespace(host="127.0.0.1"),
+    )
+    assert get_client_ip(req_xff) == "203.0.113.9"
+
+    req_cf = SimpleNamespace(
+        headers={
+            "CF-Connecting-IP": "198.51.100.7",
+            "X-Forwarded-For": "1.2.3.4, 203.0.113.9",
+        },
+        client=SimpleNamespace(host="127.0.0.1"),
+    )
+    assert get_client_ip(req_cf) == "198.51.100.7"
+
+
+def test_pair_sessions_capped_per_ip():
+    from remote_dev_ctrl.server.app import _MAX_PAIR_SESSIONS_PER_IP, _pair_sessions
+
+    client = TestClient(app)
+    _reset_rate_limiters()
+    _pair_sessions.clear()
+
+    try:
+        for _ in range(_MAX_PAIR_SESSIONS_PER_IP):
+            r = client.post("/auth/pair")
+            assert r.status_code == 200
+        r_over = client.post("/auth/pair")
+        assert r_over.status_code == 429
+    finally:
+        _pair_sessions.clear()
+        _reset_rate_limiters()

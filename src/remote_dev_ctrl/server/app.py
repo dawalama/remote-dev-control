@@ -1983,24 +1983,31 @@ async def list_models(refresh: bool = False):
 # Device Pairing
 # =============================================================================
 
-# In-memory pairing sessions: {id: {token: str|None, created: datetime}}
+# In-memory pairing sessions: {id: {token: str|None, created: datetime, ip: str}}
 _pair_sessions: dict[str, dict] = {}
 _MAX_PAIR_SESSIONS = 100
+_MAX_PAIR_SESSIONS_PER_IP = 5
 
 @app.post("/auth/pair")
-async def create_pair_session():
+async def create_pair_session(request: Request):
     """Create a new pairing session (no auth required). Desktop calls this."""
+    from .middleware import get_client_ip
+
     # Clean up expired sessions (older than 5 minutes)
     cutoff = datetime.now() - timedelta(minutes=5)
     expired = [k for k, v in _pair_sessions.items() if v["created"] < cutoff]
     for k in expired:
         del _pair_sessions[k]
 
+    client_ip = get_client_ip(request)
+    ip_count = sum(1 for v in _pair_sessions.values() if v.get("ip") == client_ip)
+    if ip_count >= _MAX_PAIR_SESSIONS_PER_IP:
+        raise HTTPException(429, "Too many pending pairing sessions for this client")
     if len(_pair_sessions) >= _MAX_PAIR_SESSIONS:
         raise HTTPException(429, "Too many pending pairing sessions")
 
     session_id = secrets.token_urlsafe(16)
-    _pair_sessions[session_id] = {"token": None, "created": datetime.now()}
+    _pair_sessions[session_id] = {"token": None, "created": datetime.now(), "ip": client_ip}
     return {"id": session_id}
 
 
@@ -9836,6 +9843,8 @@ def _spawn_detached_self_restart() -> None:
         "--reload-dir", str(trigger_dir),
         "--timeout-graceful-shutdown", "5",
     ]
+    if os.environ.get("RDC_TRUST_PROXY") != "1":
+        new_cmd.append("--no-proxy-headers")
     if ssl_cert and ssl_key:
         new_cmd.extend(["--ssl-certfile", ssl_cert, "--ssl-keyfile", ssl_key])
 
@@ -13085,4 +13094,9 @@ def create_app() -> FastAPI:
 def run_server(host: str = "127.0.0.1", port: int = 8420):
     """Run the server."""
     import uvicorn
-    uvicorn.run(app, host=host, port=port)
+    uvicorn.run(
+        app,
+        host=host,
+        port=port,
+        proxy_headers=os.environ.get("RDC_TRUST_PROXY") == "1",
+    )

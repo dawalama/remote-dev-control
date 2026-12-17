@@ -3,7 +3,9 @@
     "remote-dev-ctrl": {
       "command": "rdc-mcp",
       "args": [],
-      "env": {}
+      "env": {
+        "RDC_TOKEN": "${RDC_TOKEN}"
+      }
     }
   }
 }
