@@ -304,18 +304,24 @@ class ServerStateMachine:
         Returns the result of processing the event.
         """
         async with self._lock:
+            if self.state != ServerStates.READY.value:
+                return {"error": f"Server not ready ({self.state})"}
+
+            # Reject invalid requests before updating client identity or activity.
+            kind = event.type.lower()
+            session = self._sessions.get(event.session_id)
+            if kind == "session_connect":
+                if not event.session_id or not event.session_id.strip():
+                    return {"error": "Session ID required"}
+                if session is not None:
+                    return {"error": "Session already exists"}
+            if kind in {"terminal_open", "preview_start"} and session is not None:
+                if session.state not in {SessionStates.AUTHENTICATED.value, SessionStates.WORKING.value}:
+                    return {"error": "Authentication required"}
+
             # Extract client info
             client_id = event.data.get("_client_id") if event.data else None
             client_name = event.data.get("_client_name") if event.data else None
-            
-            # Update session with client info if available
-            if event.session_id and event.session_id in self._sessions:
-                session = self._sessions[event.session_id]
-                if client_id:
-                    session.client_id = client_id
-                if client_name:
-                    session.client_name = client_name
-                session.last_activity = datetime.now()
             
             # Log incoming event
             log_event(
@@ -337,19 +343,21 @@ class ServerStateMachine:
                 session_id=event.session_id
             )
             
-            # Auto-recover from error state
-            if self.state == ServerStates.ERROR.value:
-                try:
-                    self.recover()
-                except Exception:
-                    pass
-
-            # Transition to processing state if ready
-            if self.state == ServerStates.READY.value:
-                self.process_event()
+            # A subscriber may have initiated shutdown during the broadcast.
+            if self.state != ServerStates.READY.value:
+                return {"error": f"Server not ready ({self.state})"}
+            self.process_event()
 
             try:
                 result = await self._handle_event(event)
+
+                # Update session with client info if available
+                if session is not None:
+                    if client_id:
+                        session.client_id = client_id
+                    if client_name:
+                        session.client_name = client_name
+                    session.last_activity = datetime.now()
 
                 # Broadcast result
                 await self._broadcast_event(
@@ -364,20 +372,16 @@ class ServerStateMachine:
                     self.event_done()
 
                 return result
-            except RecursionError:
-                import traceback
-                traceback.print_exc()
-                # Force back to ready without triggering transitions
-                self.state = ServerStates.READY.value
-                return {"error": "recursion depth exceeded"}
-            except Exception as e:
+            except Exception as exc:
+                message = "recursion depth exceeded" if isinstance(exc, RecursionError) else str(exc)
                 try:
-                    self.error(error=str(e))
+                    self.error(error=message)
                 except Exception:
-                    # If error transition itself fails, force state back
-                    self.state = ServerStates.READY.value
-                return {"error": str(e)}
-    
+                    # A failed error callback must not reopen event processing.
+                    self._last_error = message
+                    self.state = ServerStates.ERROR.value
+                return {"error": message}
+
     async def _handle_event(self, event: MachineEvent) -> dict:
         """Route event to appropriate handler."""
         handler_name = f"_handle_{event.type.lower()}"
@@ -661,12 +665,9 @@ class ServerStateMachine:
         """Open terminal for a session."""
         session = self._sessions.get(event.session_id)
         if session:
+            if session.state == SessionStates.AUTHENTICATED.value:
+                session.start_work()
             session.terminal_project = event.data.get("project")
-            try:
-                session.start_work()  # Transition session state
-            except Exception:
-                pass  # Already in working state
-            session.last_activity = datetime.now()
             return {"terminal_project": session.terminal_project}
         return {"error": "Session not found"}
     
@@ -674,11 +675,9 @@ class ServerStateMachine:
         """Close terminal for a session."""
         session = self._sessions.get(event.session_id)
         if session:
+            if session.state == SessionStates.WORKING.value and session.preview_process is None:
+                session.stop_work()
             session.terminal_project = None
-            try:
-                session.stop_work()  # Transition session state
-            except Exception:
-                pass
             return {"terminal_closed": True}
         return {"error": "Session not found"}
     
@@ -692,13 +691,10 @@ class ServerStateMachine:
         process_id = event.data.get("process_id")
         
         if session:
+            if session.state == SessionStates.AUTHENTICATED.value:
+                session.start_work()
             session.preview_process = process_id
             session.browser_session_id = f"browser-{process_id}"
-            try:
-                session.start_work()
-            except Exception:
-                pass
-            session.last_activity = datetime.now()
             return {"preview_process": process_id, "browser_session_id": session.browser_session_id}
         return {"error": "Session not found"}
     
@@ -706,12 +702,10 @@ class ServerStateMachine:
         """Stop preview for a session."""
         session = self._sessions.get(event.session_id)
         if session:
+            if session.state == SessionStates.WORKING.value and session.terminal_project is None:
+                session.stop_work()
             session.preview_process = None
             session.browser_session_id = None
-            try:
-                session.stop_work()
-            except Exception:
-                pass
             return {"preview_closed": True}
         return {"error": "Session not found"}
     
