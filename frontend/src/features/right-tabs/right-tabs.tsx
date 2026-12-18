@@ -491,6 +491,8 @@ function SystemTab() {
   const permissions = useAuthStore((s) => s.permissions)
   const layout = useUIStore((s) => s.layout)
   const setLayout = useUIStore((s) => s.setLayout)
+  const theme = useUIStore((s) => s.theme)
+  const setTheme = useUIStore((s) => s.setTheme)
   const canSystemControl = role === "admin" || permissions.includes("system.control")
   const canControlProjects = role === "admin" || permissions.includes("projects.control")
   const canControlSessions = role === "admin" || permissions.includes("sessions.control")
@@ -551,6 +553,31 @@ function SystemTab() {
               }`}
             >
               <Icon className="size-4" aria-hidden="true" />
+              {label}
+            </button>
+          ))}
+        </div>
+      </section>
+
+      <section className="rounded-lg border border-gray-700 bg-gray-750/50 p-3">
+        <h3 className="text-xs font-semibold text-gray-200">Theme</h3>
+        <div role="group" aria-label="Theme" className="mt-3 grid grid-cols-3 gap-1.5">
+          {[
+            { id: "default", label: "Standard" },
+            { id: "modern", label: "Modern" },
+            { id: "brutalist", label: "Brutalist" },
+          ].map(({ id, label }) => (
+            <button
+              key={id}
+              type="button"
+              aria-pressed={theme === id}
+              onClick={() => setTheme(id)}
+              className={`min-w-0 rounded-md border px-1.5 py-2 text-[10px] transition-colors ${
+                theme === id
+                  ? "border-blue-500/70 bg-blue-500/15 text-blue-200"
+                  : "border-gray-700 bg-gray-800 text-gray-400 hover:border-gray-600 hover:text-gray-200"
+              }`}
+            >
               {label}
             </button>
           ))}

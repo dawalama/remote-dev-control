@@ -678,7 +678,6 @@ export function WorkstreamWorkbench({
             {/* Full-height persistent Project Control conversation stream */}
             <MobileChannelPanel
               inline
-              hideHeader
               hideActions
               channelType="desktop"
               onOpenTerminal={(proj, tid) => {

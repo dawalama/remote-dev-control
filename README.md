@@ -25,7 +25,7 @@ Run **Claude Code**, **Codex**, **Cursor**, and interactive shells on your own M
   &nbsp;&nbsp;
   <img src="docs/assets/rdc-mobile-terminal.png" alt="RDC Mobile Live Terminal Overlay" width="300" />
 </p>
-Screenshots show the v0.7.3 interface with sample projects and terminal output.
+Screenshots show sample projects and terminal output.
 </details>
 
 ---

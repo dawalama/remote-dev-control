@@ -365,7 +365,6 @@ export function MobileLayout() {
         {activeTab === "chat" && (
           <MobileChannelPanel
             inline
-            hideHeader
             hideActions
             onOpenTerminal={async (project, terminalId) => {
               if (terminalId) {

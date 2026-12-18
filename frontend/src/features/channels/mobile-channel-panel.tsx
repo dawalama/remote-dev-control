@@ -2,7 +2,7 @@ import { useState, useRef } from "react"
 import { api } from "@/lib/api"
 import { useAuthStore } from "@/stores/auth-store"
 import { useUIStore } from "@/stores/ui-store"
-import { Camera, Paperclip } from "lucide-react"
+import { Camera, Ellipsis, Paperclip } from "lucide-react"
 import { useChannelStore } from "@/stores/channel-store"
 import { useOrchestrator } from "@/hooks/use-orchestrator"
 import { useChannelSend } from "@/hooks/use-channel-send"
@@ -10,7 +10,6 @@ import { useFileUpload } from "@/hooks/use-file-upload"
 import { MessageRenderer } from "./message-renderer"
 import { isActivityLogMessage } from "./message-filter"
 import { OrchestratorStatusBanner } from "./orchestrator-status-banner"
-import { ChatScopeChip } from "@/components/chat-scope-chip"
 import type { ChannelMessage } from "@/stores/channel-store"
 
 /**
@@ -30,7 +29,6 @@ export function MobileChannelPanel({
   hideActions = false,
   startFullscreen = false,
   inline = false,
-  hideHeader = false,
   channelType = "mobile",
   voiceButton,
   onClose,
@@ -45,7 +43,6 @@ export function MobileChannelPanel({
   hideActions?: boolean
   startFullscreen?: boolean
   inline?: boolean
-  hideHeader?: boolean
   channelType?: "desktop" | "mobile"
   voiceButton?: React.ReactNode
   onClose?: () => void
@@ -84,6 +81,7 @@ export function MobileChannelPanel({
   const { uploadMultiple } = useFileUpload()
   const [input, setInput] = useState("")
   const [showActivityLogs, setShowActivityLogs] = useState(false)
+  const [showControlOptions, setShowControlOptions] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
   const fullscreenInputRef = useRef<HTMLInputElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
@@ -138,54 +136,78 @@ export function MobileChannelPanel({
 
   // ── Inline embedded view (Mobile & Kiosk tabs) ──
   if (inline) {
-    const showUtilityStrip = clearButton || !hideHeader || !isHomebase || activityCount > 0 || Boolean(channel?.auto_mode)
+    const canBrief = !sending && visibleMessages.length > 0
+    const hasClearAction = canClear && Boolean(lastMessage)
+    const showUtilityStrip = Boolean(hasClearAction || activityCount > 0 || channel?.auto_mode || canBrief)
 
     return (
       <div className="flex-1 flex flex-col min-h-0 bg-gray-900 overflow-hidden">
         {showUtilityStrip && (
-          <div className="flex flex-wrap items-center gap-2 px-3 py-1.5 border-b border-gray-800/80 bg-gray-950/50 flex-shrink-0">
-            {hideHeader ? (
-              <ChatScopeChip compact />
-            ) : (
-              <div className="flex-1 min-w-0">
-                <span className="text-sm font-semibold text-gray-200 truncate">
-                  {isHomebase ? "HomeBase" : channel?.name.replace(/^#/, "") || "Chat"}
-                </span>
-                {projectName && !isHomebase && (
-                  <span className="text-xs text-gray-400 ml-2">{projectName}</span>
-                )}
-              </div>
-            )}
+          <div className="flex items-center gap-2 px-3 py-1 border-b border-gray-800/80 bg-gray-950/50 flex-shrink-0">
             {channel?.auto_mode && (
               <span className="text-[10px] bg-yellow-600/30 text-yellow-400 px-2 py-0.5 rounded font-medium flex-shrink-0">
                 Auto
               </span>
             )}
             <div className="ml-auto flex items-center gap-1.5">
-              {activityCount > 0 && (
+              {canBrief && (
                 <button
                   type="button"
-                  onClick={() => setShowActivityLogs((v) => !v)}
-                  className={`rounded-full border px-2.5 py-0.5 text-[11px] whitespace-nowrap transition-colors min-h-[28px] ${
-                    showActivityLogs
-                      ? "border-blue-500/50 bg-blue-950/50 text-blue-200"
-                      : "border-gray-700 bg-gray-800/90 text-gray-400 hover:text-gray-200"
-                  }`}
-                  title={showActivityLogs ? "Hide background goal/system activity logs" : "Show background goal/system activity logs"}
-                >
-                  {showActivityLogs ? `Logs on (${activityCount})` : `Logs (${activityCount})`}
-                </button>
-              )}
-              {clearButton}
-              {!sending && visibleMessages.length > 0 && (
-                <button
-                  type="button"
+                  disabled={sending}
                   onClick={() => { void sendToChannel("Brief me") }}
-                  className="rounded-full border border-gray-700 bg-gray-800/90 px-2.5 py-0.5 text-[11px] text-gray-300 hover:border-blue-500/50 hover:text-blue-300 whitespace-nowrap transition-colors min-h-[28px]"
+                  className="rounded-md px-2.5 py-1 text-[11px] text-gray-300 hover:bg-gray-800 hover:text-blue-300 whitespace-nowrap transition-colors"
                   title="Get an instant status brief"
                 >
-                  📋 Brief
+                  Brief
                 </button>
+              )}
+              {(activityCount > 0 || hasClearAction) && (
+                <div className="relative z-40">
+                  <button
+                    type="button"
+                    aria-label="More Control options"
+                    aria-expanded={showControlOptions}
+                    onClick={() => setShowControlOptions((open) => !open)}
+                    className="flex size-8 items-center justify-center rounded-md text-gray-400 hover:bg-gray-800 hover:text-gray-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+                    title="More Control options"
+                  >
+                    <Ellipsis className="size-4" />
+                  </button>
+                  {showControlOptions && (
+                    <>
+                      <button
+                        type="button"
+                        aria-label="Close Control options"
+                        className="fixed inset-0 z-30 cursor-default"
+                        onClick={() => setShowControlOptions(false)}
+                      />
+                      <div role="menu" className="absolute right-0 top-full z-40 mt-1 min-w-44 rounded-lg border border-gray-700 bg-gray-850 p-1.5 shadow-xl">
+                        {activityCount > 0 && (
+                          <button
+                            type="button"
+                            role="menuitem"
+                            onClick={() => { setShowActivityLogs((show) => !show); setShowControlOptions(false) }}
+                            className="w-full rounded-md px-2.5 py-2 text-left text-xs text-gray-200 hover:bg-gray-700"
+                          >
+                            {showActivityLogs ? "Hide activity logs" : "Show activity logs"}
+                            <span className="ml-1 text-gray-400">({activityCount})</span>
+                          </button>
+                        )}
+                        {hasClearAction && (
+                          <button
+                            type="button"
+                            role="menuitem"
+                            disabled={sending || clearing}
+                            onClick={() => { setShowControlOptions(false); void clearLog() }}
+                            className="w-full rounded-md px-2.5 py-2 text-left text-xs text-red-300 hover:bg-gray-700 disabled:opacity-50"
+                          >
+                            {clearing ? "Clearing log…" : "Clear Control log"}
+                          </button>
+                        )}
+                      </div>
+                    </>
+                  )}
+                </div>
               )}
             </div>
           </div>

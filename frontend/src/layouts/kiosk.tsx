@@ -323,7 +323,6 @@ export function KioskLayout() {
           <div className="h-full flex flex-col min-h-0 min-w-0 overflow-hidden">
             <MobileChannelPanel
               inline
-              hideHeader
               hideActions
               onOpenTerminal={openTerminal}
               onCreateTask={() => {
