@@ -149,7 +149,7 @@ Group related projects into collections for quick filtering:
 
 ### Spawning Interactive Tabs
 
-From the workbench tab bar, click **`+`** (or **`+ Tab`** on mobile) to launch a tab:
+From the workbench tab bar, click **New** (or **`+ Tab`** on mobile) to launch a tab:
 
 | Option | Description |
 |--------|-------------|

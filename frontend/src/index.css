@@ -706,3 +706,55 @@
   --sidebar-border: oklch(1 0 0 / 10%);
   --sidebar-ring: oklch(0.556 0 0);
 }
+
+/* Workbench navigation uses theme tokens so active tabs read consistently. */
+.workbench-tab-strip {
+  background-color: var(--t-bg);
+  border-color: var(--t-border);
+}
+
+.workbench-tab {
+  color: var(--t-text2);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--t-radius-sm);
+}
+
+.workbench-tab:hover:not(:disabled) {
+  color: var(--t-text);
+  background: var(--t-surface2);
+}
+
+.workbench-tab-active,
+.workbench-tab-active:hover:not(:disabled) {
+  color: var(--t-text) !important;
+  background: color-mix(in srgb, var(--t-accent) 14%, var(--t-surface));
+  border-color: color-mix(in srgb, var(--t-accent) 40%, var(--t-border));
+  box-shadow: none;
+}
+
+.workbench-new-tab {
+  border-style: dashed;
+  border-color: var(--t-border);
+}
+
+[data-theme="modern"] .workbench-tab-active,
+[data-theme="modern"] .workbench-tab-active:hover:not(:disabled) {
+  color: #312e81 !important;
+  background: #eef2ff;
+  border-color: #a5b4fc;
+}
+
+[data-theme="brutalist"] .workbench-tab-active,
+[data-theme="brutalist"] .workbench-tab-active:hover:not(:disabled) {
+  color: var(--action-ink) !important;
+  background: var(--t-accent);
+  border-color: var(--t-accent);
+  box-shadow: none;
+}
+
+[data-theme="brutalist"] .workbench-new-tab {
+  border-style: solid;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
