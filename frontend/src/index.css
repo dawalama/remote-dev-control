@@ -101,6 +101,7 @@
   --t-text2: #9099a8;
   --t-text3: #6b7280;
   --t-accent: #5b9cf6;
+  --action-ink: #0b1728;
   --t-accent-hover: #4a8be5;
   --t-green: #34d399;
   --t-green-hover: #2ab885;
@@ -127,6 +128,7 @@
   --t-text2: #334155;
   --t-text3: #64748b;
   --t-accent: #4f46e5;
+  --action-ink: #fff;
   --t-accent-hover: #4338ca;
   --t-green: #16a34a;
   --t-green-hover: #15803d;
@@ -153,6 +155,7 @@
   --t-text2: #999999;
   --t-text3: #666666;
   --t-accent: #FF4D00;
+  --action-ink: #000;
   --t-accent-hover: #E64500;
   --t-green: #00FF66;
   --t-green-hover: #00DD55;

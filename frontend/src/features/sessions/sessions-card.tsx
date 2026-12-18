@@ -1,3 +1,4 @@
+import { Button } from "@/components/ui/button"
 import { useState, useCallback, useRef } from "react"
 import { useChannelStore } from "@/stores/channel-store"
 import { useTerminalStore } from "@/stores/terminal-store"
@@ -1487,20 +1488,20 @@ function AttentionColumnsGrid({
           {[{ label: "All", count: total }, ...lanes.map(({ label, cards }) => ({ label, count: cards.length }))]
             .filter(({ label, count }) => count || label === filter)
             .map(({ label, count }) => (
-              <button key={label} type="button" aria-pressed={filter === label} onClick={() => setFilter(label)}
-                className="rounded-md px-2 py-2 text-xs text-gray-400 hover:text-white aria-pressed:bg-blue-600/20 aria-pressed:text-blue-200">
+              <Button variant="toggle" size="toolbar" key={label} type="button" aria-pressed={filter === label} onClick={() => setFilter(label)}
+                className="h-8 px-2">
                 {label} <span className="ml-0.5 tabular-nums text-gray-400">{count}</span>
-              </button>
+              </Button>
             ))}
         </div>
         {view.change && (
           <div className="flex rounded-lg border border-gray-800 p-0.5">
             {["Stream", "Board"].map((label) => (
-              <button key={label} type="button" aria-pressed={view.board === (label === "Board")}
+              <Button variant="toggle" size="toolbar" key={label} type="button" aria-pressed={view.board === (label === "Board")}
                 onClick={() => view.change?.(label === "Board")}
-                className="rounded-md px-3 py-1.5 text-xs text-gray-400 hover:text-white aria-pressed:bg-blue-600/20 aria-pressed:text-blue-200">
+                className="h-8 px-2">
                 {label}
-              </button>
+              </Button>
             ))}
           </div>
         )}

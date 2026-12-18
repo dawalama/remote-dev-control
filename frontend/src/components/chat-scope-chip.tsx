@@ -1,3 +1,5 @@
+import { ArrowUpRight } from "lucide-react"
+import { Button } from "@/components/ui/button"
 import { useChannelStore } from "@/stores/channel-store"
 
 /**
@@ -12,35 +14,16 @@ export function ChatScopeChip({ compact = false }: { compact?: boolean }) {
   const active = channels.find((c) => c.id === activeChannelId)
   const label = active?.name?.replace(/^#/, "") || "workstream"
 
-  if (!isHomebase) {
-    return (
-      <div className={`flex items-center gap-1 ${compact ? "" : ""}`}>
-        <span
-          className="rounded-full border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-[10px] font-medium text-amber-200"
-          title="Chat scope is the open workstream."
-        >
-          Workstream · {label}
-        </span>
-        <button
-          type="button"
-          onClick={() => selectChannel("ch-system")}
-          className="rounded px-1.5 py-0.5 text-[10px] text-gray-400 hover:bg-gray-700 hover:text-gray-200"
-          title="Back to HomeBase overview"
-        >
-          HomeBase
-        </button>
-      </div>
-    )
-  }
-
   return (
-    <div className="flex items-center gap-1">
-      <span
-        className="rounded-full border border-blue-500/40 bg-blue-500/10 px-2 py-0.5 text-[10px] font-medium text-blue-200"
-        title="Whole-machine HomeBase scope."
-      >
-        HomeBase
-      </span>
+    <div className="flex min-w-0 items-center gap-2 text-xs">
+      <span className="shrink-0 text-gray-400">{isHomebase ? "Scope" : "Workstream"}</span>
+      <span className="truncate font-medium text-gray-100">{isHomebase ? "HomeBase" : label}</span>
+      {!isHomebase && (
+        <Button variant="utility" size={compact ? "sm" : "toolbar"} className="text-xs"
+          onClick={() => selectChannel("ch-system")} title="Switch to HomeBase overview">
+          HomeBase <ArrowUpRight className="size-3.5" />
+        </Button>
+      )}
     </div>
   )
 }

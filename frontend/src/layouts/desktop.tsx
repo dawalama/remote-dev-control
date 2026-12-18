@@ -1,3 +1,5 @@
+import { LogOut, Monitor, PanelRight, Search, Smartphone, Tablet } from "lucide-react"
+import { Button } from "@/components/ui/button"
 import { SessionErrors } from "@/components/session-errors"
 import { HoldToTalk } from "@/components/hold-to-talk"
 import { useWorkstreamVoice } from "@/hooks/use-workstream-voice"
@@ -8,7 +10,7 @@ import { useProjectStore } from "@/stores/project-store"
 import { useAuthStore } from "@/stores/auth-store"
 import { useUIStore } from "@/stores/ui-store"
 import { useTerminalStore } from "@/stores/terminal-store"
-import { getClientId, getClientName } from "@/lib/client-id"
+import { getClientName } from "@/lib/client-id"
 import { CommandPalette } from "@/components/project-bar"
 import { ProjectBootstrap } from "@/features/sessions/project-bootstrap"
 import { RightTabs } from "@/features/right-tabs/right-tabs"
@@ -24,9 +26,9 @@ import { WorkstreamWorkbench } from "@/features/workbench/workstream-workbench"
 import { useMountEffect } from "@/hooks/use-mount-effect"
 
 const LAYOUTS = [
-  { id: "desktop", label: "Desktop", short: "D" },
-  { id: "mobile", label: "Mobile", short: "M" },
-  { id: "kiosk", label: "Kiosk", short: "K" },
+  { id: "desktop", label: "Desktop", icon: Monitor },
+  { id: "mobile", label: "Mobile", icon: Smartphone },
+  { id: "kiosk", label: "Kiosk", icon: Tablet },
 ]
 
 export function DesktopLayout() {
@@ -202,80 +204,46 @@ export function DesktopLayout() {
 
   return (
     <div className="h-app flex flex-col bg-gray-900 text-gray-100 overflow-hidden">
-      {/* Header */}
-      <div className="flex justify-between items-center px-4 py-2 border-b border-gray-800/80 flex-shrink-0">
-        <div className="flex items-center gap-2">
-          <span className={`w-2.5 h-2.5 rounded-full flex-shrink-0 ${connected ? "bg-green-500" : "bg-red-500"}`} />
-          <h1 className="text-base font-bold tracking-tight">REMOTE CTRL</h1>
+      <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-gray-800 px-3 py-2">
+        <div className="flex items-baseline gap-2 whitespace-nowrap">
+          <h1 className="text-sm font-bold tracking-tight">Remote Ctrl</h1>
           <span
-            className={`text-[10px] font-mono px-1.5 py-0.5 rounded border ${
-              versionMismatch
-                ? "text-amber-300 bg-amber-500/10 border-amber-500/40"
-                : "text-gray-400 bg-gray-800/80 border-gray-700/80"
-            }`}
-            title={
-              versionMismatch
-                ? `UI v${__APP_VERSION__} · Server v${serverVersion} (restart server to sync)`
-                : `Remote Dev Control v${displayVersion}`
-            }
+            className={`font-mono text-xs ${versionMismatch ? "text-amber-400" : "text-gray-400"}`}
+            title={versionMismatch ? `UI v${__APP_VERSION__} · Server v${serverVersion} (restart server to sync)` : "RDC version"}
           >
             v{displayVersion}
           </span>
-          <span
-            className="text-[10px] uppercase tracking-wider text-blue-400 bg-blue-500/10 border border-blue-500/30 px-1.5 py-0.5 rounded"
-            title={connected ? "This machine is HomeBase" : "HomeBase disconnected"}
-          >
-            HomeBase
+          <span role="status" className="ml-1 inline-flex items-center gap-1.5 border-l border-gray-700 pl-3 text-xs text-gray-400">
+            <span className={`size-2 rounded-full ${connected ? "bg-green-500" : "bg-red-500"}`} />
+            HomeBase {connected ? "connected" : "offline"}
           </span>
         </div>
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-1">
           <SessionErrors />
           <HoldToTalk key={activeChannelId} transcript={voiceIndicator} onTranscript={submitTranscript} />
-          <button
-            type="button"
+          <Button variant="utility" size="toolbar" onClick={toggleCommandPalette} aria-label="Search projects" title="Search projects (⌘K)">
+            <Search /><kbd className="hidden lg:inline">⌘K</kbd>
+          </Button>
+          <Button variant="toggle" size="toolbar" aria-pressed={showRightPanel}
             onClick={() => setShowRightPanel((v) => !v)}
-            className={`rounded border px-2 py-1 text-[11px] font-medium transition-colors ${
-              showRightPanel
-                ? "border-blue-500/40 bg-blue-500/10 text-blue-300"
-                : "border-gray-700 bg-gray-800 text-gray-400 hover:text-gray-200"
-            }`}
-            title={showRightPanel ? "Hide right tools panel" : "Show right tools panel (Actions, System, Browser)"}
-          >
-            ◨ Tools
-          </button>
-          <div className="flex rounded-md overflow-hidden border border-gray-700">
-            {LAYOUTS.map((l) => (
-              <button
-                key={l.id}
-                className={`px-2 py-1 text-[10px] font-medium transition-colors ${
-                  layout === l.id
-                    ? "bg-blue-600 text-white"
-                    : "bg-gray-800 text-gray-400 hover:text-gray-200"
-                }`}
-                onClick={() => setLayout(l.id)}
-                title={`Switch to ${l.label} layout`}
-              >
-                {l.short}
-              </button>
+            title={showRightPanel ? "Hide tools panel" : "Show tools panel"}>
+            <PanelRight /> Tools
+          </Button>
+          <div role="group" aria-label="Layout" className="mx-1 flex items-center rounded-lg bg-[var(--t-surface)] p-0.5">
+            {LAYOUTS.map(({ id, label, icon: Icon }) => (
+              <Button key={id} variant="toggle" size="toolbar" className="h-8 px-2"
+                aria-label={`${label} layout`} aria-pressed={layout === id}
+                onClick={() => setLayout(id)} title={`Switch to ${label} layout`}>
+                <Icon /><span className="hidden xl:inline">{label}</span>
+              </Button>
             ))}
           </div>
-          <button
-            className="text-xs text-gray-500 hover:text-gray-300 font-mono"
-            onClick={toggleCommandPalette}
-            title="Search projects (⌘K)"
-          >
-            ⌘K
-          </button>
-          <div className="flex items-center gap-1.5">
-            <span className="text-[10px] text-gray-500 font-mono" title={getClientId()}>
-              {getClientName() || getClientId().slice(0, 12)}
-            </span>
-          </div>
-          <button className="text-xs text-gray-400 hover:text-gray-200" onClick={logout}>
-            Logout
-          </button>
+          <span className="hidden max-w-32 truncate pl-2 text-xs text-gray-400 lg:inline">{getClientName()}</span>
+          <Button variant="utility" size="toolbar" onClick={logout} title="Log out" aria-label="Log out">
+            <LogOut /><span className="hidden xl:inline">Log out</span>
+          </Button>
         </div>
-      </div>
+      </header>
 
       {/* Attention: terminals waiting for input */}
       {attentionTerminals.length > 0 && (

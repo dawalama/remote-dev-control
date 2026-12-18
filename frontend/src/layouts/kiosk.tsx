@@ -1,3 +1,4 @@
+import { Button } from "@/components/ui/button"
 import { SessionErrors } from "@/components/session-errors"
 import { HoldToTalk } from "@/components/hold-to-talk"
 import { VoiceActionBanner } from "@/components/voice-action-banner"
@@ -224,18 +225,18 @@ export function KioskLayout() {
 
         <nav aria-label="Kiosk navigation" className="order-last flex w-full gap-1 rounded-xl bg-gray-950 p-1 lg:order-none lg:w-auto">
           {views.map(({ id, label, icon: Icon }) => (
-            <button
+            <Button variant="toggle" size="toolbar"
               key={id}
               aria-pressed={viewMode === id}
               onClick={() => setViewMode(id)}
-              className={`flex flex-1 min-h-11 items-center justify-center gap-1.5 rounded-lg px-2 lg:px-4 text-sm font-medium ${viewMode === id ? "bg-blue-600 text-white" : "text-gray-400 hover:bg-gray-800"}`}
+              className="min-h-11 flex-1 px-2 text-sm lg:px-4"
             >
               <Icon className="h-4 w-4" />{label}
               {id === "chat" && isOrchestratorBusy && <span aria-label="Working" className="w-2 h-2 rounded-full bg-blue-300 animate-pulse" />}
               {id === "goals" && needsAttentionCount > 0 && (
                 <span className="rounded-full bg-amber-400 px-1.5 text-xs text-black">{needsAttentionCount}</span>
               )}
-            </button>
+            </Button>
           ))}
         </nav>
 
@@ -246,10 +247,10 @@ export function KioskLayout() {
           )}
 
           <div
-            className={`hidden md:flex items-center gap-1.5 px-2 py-1 rounded-lg border text-[11px] font-mono ${
+            className={`hidden md:flex items-center gap-1.5 px-2 text-xs font-mono ${
               versionMismatch
-                ? "border-amber-500/40 bg-amber-500/10 text-amber-300"
-                : "border-gray-800 bg-gray-850 text-gray-400"
+                ? "text-amber-300"
+                : "text-gray-400"
             }`}
             title={
               versionMismatch

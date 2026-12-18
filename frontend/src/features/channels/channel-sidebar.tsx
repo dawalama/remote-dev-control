@@ -1,3 +1,4 @@
+import { Button } from "@/components/ui/button"
 import { useState, useCallback } from "react"
 import { useChannelStore, type Channel } from "@/stores/channel-store"
 import { useProjectStore } from "@/stores/project-store"
@@ -115,23 +116,9 @@ export function ChannelSidebar({ onAddProject }: { onAddProject?: () => void } =
 
         {/* Filter + group toggles */}
         <div className="flex items-center justify-between px-2 pb-1.5">
-          <div className="flex gap-1">
-            <button
-              onClick={() => setFilterMode("all")}
-              className={`px-1.5 py-0.5 text-[10px] rounded ${
-                filterMode === "all" ? "bg-gray-700 text-white" : "text-gray-500 hover:text-gray-300"
-              }`}
-            >
-              All
-            </button>
-            <button
-              onClick={() => setFilterMode("active")}
-              className={`px-1.5 py-0.5 text-[10px] rounded ${
-                filterMode === "active" ? "bg-green-700 text-white" : "text-gray-500 hover:text-gray-300"
-              }`}
-            >
-              Active
-            </button>
+          <div role="group" aria-label="Workstreams" className="flex gap-0.5">
+            <Button variant="toggle" size="xs" aria-pressed={filterMode === "all"} onClick={() => setFilterMode("all")}>All</Button>
+            <Button variant="toggle" size="xs" aria-pressed={filterMode === "active"} onClick={() => setFilterMode("active")}>Active</Button>
           </div>
           <div className="flex items-center gap-1">
             <button
