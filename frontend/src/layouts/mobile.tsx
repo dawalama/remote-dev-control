@@ -1,4 +1,4 @@
-import { useState, useRef } from "react"
+import { useState } from "react"
 import { Bot, ChevronDown, Compass, Menu, Mic, Plus, Server, Target, TerminalSquare } from "lucide-react"
 import { useStateStore } from "@/stores/state-store"
 import { useProjectStore } from "@/stores/project-store"
@@ -116,10 +116,8 @@ export function MobileLayout() {
   const chatMessageCount = messages.filter((m) => !isActivityLogMessage(m)).length
 
   // Voice integration (Hold-to-Talk via MediaRecorder + /stt/transcribe)
-  const terminalSendRef = useRef<((data: string) => void) | null>(null)
-  const { indicatorRef, submitTranscript, cleanup: voiceCleanup } = useWorkstreamVoice({
+  const { voiceIndicator, submitTranscript } = useWorkstreamVoice({
     channel: "mobile",
-    terminalSendRef,
     onOpenTerminal: async (project, terminalId) => {
       if (terminalId) {
         setTerminalOverlayId(terminalId)
@@ -149,7 +147,6 @@ export function MobileLayout() {
     },
     onNotice: (msg, level) => toast(msg, level),
   })
-  const [voiceIndicator, setVoiceIndicator] = useState("")
 
   // On-mount setup (strictly no useEffect)
   useMountEffect(() => {
@@ -159,24 +156,9 @@ export function MobileLayout() {
     loadChannels()
     connect()
 
-    // Poll voice transcription indicator on animation frames
-    let raf: number
-    let lastIndicator = ""
-    const poll = () => {
-      if (indicatorRef.current !== lastIndicator) {
-        lastIndicator = indicatorRef.current
-        setVoiceIndicator(lastIndicator)
-      }
-      raf = requestAnimationFrame(poll)
-    }
-    raf = requestAnimationFrame(poll)
-
-    return () => {
-      cancelAnimationFrame(raf)
-      disconnect()
-      voiceCleanup()
-    }
+    return () => disconnect()
   })
+
 
   // Attention & Status computation
   const attentionTerminals = terminals.filter((t) => t.waiting_for_input)
@@ -631,6 +613,7 @@ export function MobileLayout() {
       {/* ── Overlays, Sheets & Modals ── */}
       {terminalOverlayId && (
         <TerminalOverlay
+          key={terminalOverlayId}
           sessionId={terminalOverlayId}
           onClose={() => setTerminalOverlayId(null)}
           onSwitch={(id) => setTerminalOverlayId(id)}

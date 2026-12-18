@@ -37,6 +37,8 @@ interface UIState {
   workstreamSettingsOpen: boolean
 
   // Global text input — any component can register as the target
+  typeHelper: boolean
+  setTypeHelper: (enabled: boolean) => void
   textInputOpen: boolean
   textInputLabel: string
   textInputCallback: ((text: string) => void) | null
@@ -115,6 +117,11 @@ export const useUIStore = create<UIState>((set, get) => ({
   projectSettingsOpen: false,
   systemSettingsOpen: false,
   workstreamSettingsOpen: false,
+  typeHelper: localStorage.getItem("rdc_type_helper") !== "off",
+  setTypeHelper: (enabled) => {
+    localStorage.setItem("rdc_type_helper", enabled ? "on" : "off")
+    set({ typeHelper: enabled })
+  },
   textInputOpen: false,
   textInputLabel: "Terminal",
   textInputCallback: null,

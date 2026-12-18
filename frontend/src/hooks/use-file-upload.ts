@@ -28,7 +28,7 @@ export function useFileUpload() {
     form.append("description", file.name)
 
     try {
-      await api("/context/upload", {
+      const snapshot = await api<{ id: string }>("/context/upload", {
         method: "POST",
         body: form,
       })
@@ -36,6 +36,7 @@ export function useFileUpload() {
       // Post notification to channel
       await postMessage(activeChannelId, `Attached: ${file.name}`, "user", {
         type: "file_attached",
+        context_id: snapshot.id,
         filename: file.name,
         size: file.size,
         mime: file.type,

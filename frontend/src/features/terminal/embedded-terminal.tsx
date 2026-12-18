@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect, useRef } from "react"
+import { useState, useCallback, useRef } from "react"
 import { stripAnsi } from "@/lib/utils"
 import { useStateStore } from "@/stores/state-store"
 import { useProjectStore } from "@/stores/project-store"
@@ -10,24 +10,9 @@ import { useTerminalPresetsStore } from "@/stores/terminal-presets-store"
 import { useMountEffect } from "@/hooks/use-mount-effect"
 import { TerminalView, TerminalToolbar } from "./terminal-view"
 
-const VIRTUAL_KEYS = [
-  { label: "↑", data: "\x1b[A" },
-  { label: "↓", data: "\x1b[B" },
-  { label: "←", data: "\x1b[D" },
-  { label: "→", data: "\x1b[C" },
-  { label: "Enter", data: "\r" },
-  { label: "Tab", data: "\t" },
-  { label: "Esc", data: "\x1b" },
-  { label: "C-c", data: "\x03" },
-  { label: "y", data: "y" },
-  { label: "n", data: "n" },
-]
+import { buildTerminalTabLabels, filterWorkstreamTerminals } from "@/features/workbench/workstream-workbench"
 
-export function EmbeddedTerminal({
-  onTerminalSendReady,
-}: {
-  onTerminalSendReady?: (send: (data: string) => void) => void
-} = {}) {
+export function EmbeddedTerminal({ onOpenContext }: { onOpenContext: () => void }) {
   const currentProject = useProjectStore((s) => s.currentProject)
   const terminals = useStateStore((s) => s.terminals)
   const terminalStore = useTerminalStore()
@@ -41,30 +26,14 @@ export function EmbeddedTerminal({
   const [connected, setConnected] = useState(false)
   const layout = useUIStore((s) => s.layout)
   const openTextInput = useUIStore((s) => s.openTextInput)
-  const sendRef = useRef<((data: string) => void) | null>(null)
+  const sendRef = useRef<((data: string) => boolean) | null>(null)
   const redrawRef = useRef<(() => void) | null>(null)
 
   const setTerminalFocused = useTerminalStore((s) => s.setTerminalFocused)
 
-  const handleSendReady = useCallback((send: (data: string) => void) => {
-    sendRef.current = send
-    onTerminalSendReady?.(send)
-  }, [onTerminalSendReady])
-
   const handleRedrawReady = useCallback((redraw: () => void) => {
     redrawRef.current = redraw
   }, [])
-
-  const sendToTerminal = useCallback((data: string) => {
-    sendRef.current?.(data)
-  }, [])
-
-  const activateTextInput = useCallback(() => {
-    if (layout === "kiosk") {
-      const name = activeTerminalId ? `Terminal (${activeTerminalId.slice(0, 8)})` : "Terminal"
-      openTextInput((text) => sendRef.current?.(text.replace(/\n/g, "\r") + "\r"), name, "", true)
-    }
-  }, [layout, openTextInput, activeTerminalId])
 
   // Log panes from logsStore (shown as tabs alongside terminal tabs)
   const logPanes = useLogsStore((s) => s.panes)
@@ -90,32 +59,8 @@ export function EmbeddedTerminal({
       ? `project:${currentProject}`
       : "global"
 
-  const projectTerminals = (() => {
-    // Get channel-linked terminals
-    const channelTerminalIds = new Set<string>()
-    if (activeChannelId && terminalChannels) {
-      for (const [tid, chIds] of Object.entries(terminalChannels)) {
-        if (chIds.includes(activeChannelId)) channelTerminalIds.add(tid)
-      }
-    }
-
-    // System/ephemeral channels with no project: only show linked terminals
-    if (activeChannel && (activeChannel.type === "system" || !activeChannel.project_names?.length)) {
-      return terminals.filter((t) => channelTerminalIds.has(t.id))
-    }
-
-    // Project channels: show project terminals + channel-linked
-    const projectFiltered = currentProject
-      ? terminals.filter((t) => t.project === currentProject)
-      : terminals
-
-    if (channelTerminalIds.size > 0) {
-      const existing = new Set(projectFiltered.map((t) => t.id))
-      const extra = terminals.filter((t) => channelTerminalIds.has(t.id) && !existing.has(t.id))
-      return [...projectFiltered, ...extra]
-    }
-    return projectFiltered
-  })()
+  const projectTerminals = filterWorkstreamTerminals(terminals, activeChannel, activeChannelId, terminalChannels, currentProject)
+  const tabLabels = buildTerminalTabLabels(projectTerminals)
 
   // Active tab: either a terminal id or a log pane id
   const [activeTab, setActiveTab] = useState<string | null>(null)
@@ -144,18 +89,6 @@ export function EmbeddedTerminal({
     projectTerminals[0]?.id ||
     null
 
-  // Keep activeTerminalId in sync after filtered terminal state settles.
-  useEffect(() => {
-    if (resolvedTerminalId !== activeTerminalId) {
-      setActiveTerminalId(resolvedTerminalId)
-    }
-  }, [resolvedTerminalId, activeTerminalId, setActiveTerminalId])
-
-  useEffect(() => {
-    if (resolvedTerminalId) rememberTerminalForScope(scopeKey, resolvedTerminalId)
-    else rememberTerminalForScope(scopeKey, null)
-  }, [scopeKey, resolvedTerminalId, rememberTerminalForScope])
-
   // Determine what's actually shown
   const isLogTab = activeTab?.startsWith("log:")
   const activeLogPaneId = isLogTab ? activeTab!.slice(4) : null
@@ -167,13 +100,18 @@ export function EmbeddedTerminal({
     ? projectTerminals.find((t) => t.id === showingTerminalId)
     : null
 
+  const activateTextInput = () => {
+    const send = sendRef.current
+    openTextInput((text) => send?.(text.replace(/\n/g, "\r") + "\r"), "Terminal", "", true)
+  }
+
   const handleSpawn = useCallback(
     async (command?: string) => {
       if (!currentProject) {
         toast("Select a project first", "warning")
         return
       }
-      const session = await terminalStore.spawnTerminal(currentProject, command)
+      const session = await terminalStore.spawnTerminal(currentProject, command, activeChannelId || undefined)
       if (session) {
         toast("Terminal started", "success")
         setMode("embedded")
@@ -184,17 +122,17 @@ export function EmbeddedTerminal({
         toast("Failed to start terminal", "error")
       }
     },
-    [currentProject, terminalStore, toast, setMode, setActiveTerminalId, rememberTerminalForScope, scopeKey]
+    [currentProject, activeChannelId, terminalStore, toast, setMode, setActiveTerminalId, rememberTerminalForScope, scopeKey]
   )
 
-  const handleRestart = useCallback(async () => {
+  const handleRestart = async () => {
     if (!showingTerminalId) return
     const session = await terminalStore.restartTerminal(showingTerminalId)
     if (session) toast("Terminal restarted", "success")
     else toast("Failed to restart", "error")
-  }, [showingTerminalId, terminalStore, toast])
+  }
 
-  const handleKill = useCallback(async () => {
+  const handleKill = async () => {
     if (!showingTerminalId) return
     await terminalStore.killTerminal(showingTerminalId)
     setMode("embedded")
@@ -208,7 +146,7 @@ export function EmbeddedTerminal({
       rememberTerminalForScope(scopeKey, null)
     }
     toast("Terminal killed", "success")
-  }, [showingTerminalId, terminalStore, toast, setMode, projectTerminals, setActiveTerminalId, rememberTerminalForScope, scopeKey])
+  }
 
   // No project selected and no terminals anywhere
   if (!currentProject && projectTerminals.length === 0 && logPanes.length === 0) {
@@ -260,6 +198,7 @@ export function EmbeddedTerminal({
         onRestart={handleRestart}
         onDisconnect={() => setMode("minimized")}
         onKill={handleKill}
+        onOpenContext={onOpenContext}
         onReset={() => redrawRef.current?.()}
         mode={mode}
         onModeChange={setMode}
@@ -272,7 +211,6 @@ export function EmbeddedTerminal({
       )}
       <div
         className="flex-1 min-h-0 relative"
-        onClick={activateTextInput}
         onPointerDown={() => setTerminalFocused(true)}
       >
         {/* Always render TerminalView to show buffered output */}
@@ -281,8 +219,9 @@ export function EmbeddedTerminal({
           sessionId={showingTerminalId}
           project={showingTerminal?.project || currentProject || ""}
           fontSize={layout === "kiosk" ? 15 : 13}
+          onTextInput={isTerminalStopped ? undefined : activateTextInput}
           onDisconnect={() => setConnected(false)}
-          onSendReady={handleSendReady}
+          onSendReady={(send) => { sendRef.current = send; setConnected(true) }}
           onRedrawReady={handleRedrawReady}
         />
         {/* Overlay for stopped terminals */}
@@ -304,45 +243,6 @@ export function EmbeddedTerminal({
           </div>
         )}
       </div>
-      {/* Virtual key bar for kiosk touchscreen */}
-      {layout === "kiosk" && (
-        <div className="flex items-center gap-2 px-3 py-2 bg-gray-800 border-t border-gray-700 overflow-x-auto flex-shrink-0">
-          <button
-            className="rounded select-none px-5 py-3 text-sm font-medium bg-gray-700 text-gray-300 active:bg-gray-600"
-            onPointerDown={(e) => {
-              e.preventDefault()
-              activateTextInput()
-            }}
-          >
-            Txt
-          </button>
-          {VIRTUAL_KEYS.map((k) => (
-            <button
-              key={k.label}
-              className="rounded bg-gray-700 text-gray-300 active:bg-gray-600 whitespace-nowrap select-none px-5 py-3 text-sm font-medium"
-              onPointerDown={(e) => {
-                e.preventDefault()
-                sendToTerminal(k.data)
-              }}
-            >
-              {k.label}
-            </button>
-          ))}
-          <button
-            className="rounded bg-gray-700 text-gray-300 active:bg-gray-600 select-none px-5 py-3 text-sm font-medium"
-            onPointerDown={async (e) => {
-              e.preventDefault()
-              try {
-                const text = await navigator.clipboard.readText()
-                if (text) { sendToTerminal(text); return }
-              } catch { /* clipboard denied — fall through to text input */ }
-              activateTextInput()
-            }}
-          >
-            Paste
-          </button>
-        </div>
-      )}
     </>
   ) : null
 
@@ -369,36 +269,6 @@ export function EmbeddedTerminal({
     </div>
   ) : null
 
-  const labelFor = (command: string | undefined) => {
-    const cmd = (command || "").trim()
-    // Detect agent session terminals (claude --dangerously-skip-permissions "...")
-    if (cmd.startsWith("claude ") || cmd.startsWith("echo 2 | claude")) {
-      // Extract task description from the quoted arg
-      const match = cmd.match(/"([^"]{1,40})/)
-      return match ? `Agent: ${match[1]}...` : "Agent"
-    }
-    const exact = presets.find((p) => p.command === cmd)?.label
-    if (exact) return exact
-    const base = cmd.split(/\s+/)[0] || ""
-    const base2 = base.split("/").pop() || base
-    const byBase = presets.find((p) => (p.command || "").trim().split(/\s+/)[0].split("/").pop() === base2)?.label
-    return byBase ?? (cmd || "Shell")
-  }
-
-  const getTabLabel = (terminal: typeof projectTerminals[0]) => {
-    if (!currentProject) return terminal.project
-    const baseLabel = labelFor(terminal.command)
-    const pid = terminal.pid ? ` (${terminal.pid})` : ""
-    const sameLabel = projectTerminals.filter(
-      (t) => labelFor(t.command) === baseLabel
-    )
-    if (sameLabel.length > 1) {
-      const num = sameLabel.indexOf(terminal) + 1
-      return `${baseLabel} ${num}${pid}`
-    }
-    return `${baseLabel}${pid}`
-  }
-
   // Tab bar showing terminal tabs + log tabs
   // The launcher button is outside the scroll area so its dropdown isn't clipped
   const tabBar = (projectTerminals.length > 0 || logPanes.length > 0) ? (
@@ -412,7 +282,7 @@ export function EmbeddedTerminal({
             : isStopped
               ? "bg-gray-500"
               : "bg-green-400"
-          const label = getTabLabel(t)
+          const label = tabLabels.get(t.id)?.label || "Terminal"
           return (
             <button
               key={t.id}
@@ -554,17 +424,14 @@ function AgentLauncherButton({
 // --- Log content viewer ---
 
 function LogContent({ pane }: { pane: { id: string; content: string; paused: boolean } }) {
-  const contentRef = useRef<HTMLPreElement>(null)
 
-  useEffect(() => {
-    if (contentRef.current && !pane.paused) {
-      contentRef.current.scrollTop = contentRef.current.scrollHeight
-    }
+  const scrollToEnd = useCallback((element: HTMLPreElement | null) => {
+    if (element && pane.content && !pane.paused) element.scrollTop = element.scrollHeight
   }, [pane.content, pane.paused])
 
   return (
     <pre
-      ref={contentRef}
+      ref={scrollToEnd}
       className="flex-1 text-xs font-mono text-gray-300 whitespace-pre-wrap overflow-auto p-3"
     >
       {stripAnsi(pane.content) || "No output."}

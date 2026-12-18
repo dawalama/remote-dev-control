@@ -1,4 +1,5 @@
-import { useState, useRef, useCallback, useEffect } from "react"
+import { useMountEffect } from "@/hooks/use-mount-effect"
+import { useState, useRef, useCallback } from "react"
 import { X } from "lucide-react"
 import { useUIStore } from "@/stores/ui-store"
 import { useVoice } from "@/hooks/use-voice"
@@ -17,42 +18,27 @@ const AUTO_VOICE_KEY = "rdc_auto_voice"
  */
 export function GlobalTextInput() {
   const open = useUIStore((s) => s.textInputOpen)
-  const callback = useUIStore((s) => s.textInputCallback)
-  const openTextInput = useUIStore((s) => s.openTextInput)
-  const close = useUIStore((s) => s.closeTextInput)
+  const typeHelper = useUIStore((s) => s.typeHelper)
   const layout = useUIStore((s) => s.layout)
+  const openTextInput = useUIStore((s) => s.openTextInput)
+  const callback = useUIStore((s) => s.textInputCallback)
   const initialValue = useUIStore((s) => s.textInputInitialValue)
-  const appendSeq = useUIStore((s) => s.textInputAppendSeq)
-  const appendText = useUIStore((s) => s.textInputAppendText)
-  const [text, setText] = useState("")
-  const [fading, setFading] = useState(false)
-  const [autoVoice, setAutoVoice] = useState(() => localStorage.getItem(AUTO_VOICE_KEY) === "1")
-  const inputRef = useRef<HTMLTextAreaElement>(null)
-  const barTapRef = useRef(false)
+  return (
+    <>
+      <InputInterceptor key={layout + typeHelper} layout={layout} typeHelper={typeHelper} openTextInput={openTextInput} />
+      {open && callback && <InputBar key={initialValue} />}
+    </>
+  )
+}
 
-  // ── Voice dictation into the text field ────────────────────────────
-  const onVoiceFinal = useCallback((transcript: string) => {
-    setText((prev) => {
-      const sep = prev && !prev.endsWith(" ") && !prev.endsWith("\n") ? " " : ""
-      return prev + sep + transcript
-    })
-    // Auto-resize and ensure focus so mobile Safari flushes the render
-    setTimeout(() => {
-      const el = inputRef.current
-      if (el) {
-        el.focus()
-        el.style.height = "auto"
-        el.style.height = el.scrollHeight + "px"
-        const len = el.value.length
-        el.setSelectionRange(len, len)
-      }
-    }, 0)
-  }, [])
-  const voice = useVoice({ onFinal: onVoiceFinal })
-
+function InputInterceptor({ layout, typeHelper, openTextInput }: {
+  layout: string
+  typeHelper: boolean
+  openTextInput: ReturnType<typeof useUIStore.getState>["openTextInput"]
+}) {
   // ── Auto-intercept taps on inputs for kiosk / mobile ────────────────
-  useEffect(() => {
-    if (layout !== "kiosk" && layout !== "mobile") return
+  useMountEffect(() => {
+    if (!typeHelper || (layout !== "kiosk" && layout !== "mobile")) return
 
     const handler = (e: PointerEvent) => {
       // Walk from target up to find an input/textarea
@@ -60,7 +46,7 @@ export function GlobalTextInput() {
         | HTMLInputElement
         | HTMLTextAreaElement
         | null
-      if (!el) return
+      if (!el || el.closest(".xterm")) return
 
       // Don't intercept our own input or elements that opt out
       if (el.hasAttribute(SELF_ATTR)) return
@@ -110,21 +96,48 @@ export function GlobalTextInput() {
     // Capture phase so we intercept before React synthetic events
     document.addEventListener("pointerdown", handler, true)
     return () => document.removeEventListener("pointerdown", handler, true)
-  }, [layout, openTextInput])
+  })
 
-  // Sync text state when opened with initialValue or when external appendSeq increments
-  const [prevOpen, setPrevOpen] = useState(open)
-  const [prevInitialValue, setPrevInitialValue] = useState(initialValue)
-  if (open !== prevOpen || initialValue !== prevInitialValue) {
-    setPrevOpen(open)
-    setPrevInitialValue(initialValue)
-    if (open && initialValue) setText(initialValue)
-  }
+  return null
+}
+
+function InputBar() {
+  const callback = useUIStore((s) => s.textInputCallback)
+  const close = useUIStore((s) => s.closeTextInput)
+  const layout = useUIStore((s) => s.layout)
+  const initialValue = useUIStore((s) => s.textInputInitialValue)
+  const appendSeq = useUIStore((s) => s.textInputAppendSeq)
+  const appendText = useUIStore((s) => s.textInputAppendText)
+  const [text, setText] = useState(initialValue)
+  const [fading, setFading] = useState(false)
+  const [autoVoice, setAutoVoice] = useState(() => localStorage.getItem(AUTO_VOICE_KEY) === "1")
+  const inputRef = useRef<HTMLTextAreaElement>(null)
+  const barTapRef = useRef(false)
+
+  // ── Voice dictation into the text field ────────────────────────────
+  const onVoiceFinal = useCallback((transcript: string) => {
+    setText((prev) => {
+      const sep = prev && !prev.endsWith(" ") && !prev.endsWith("\n") ? " " : ""
+      return prev + sep + transcript
+    })
+    // Auto-resize and ensure focus so mobile Safari flushes the render
+    setTimeout(() => {
+      const el = inputRef.current
+      if (el) {
+        el.focus()
+        el.style.height = "auto"
+        el.style.height = el.scrollHeight + "px"
+        const len = el.value.length
+        el.setSelectionRange(len, len)
+      }
+    }, 0)
+  }, [])
+  const voice = useVoice({ onFinal: onVoiceFinal })
 
   const [prevAppendSeq, setPrevAppendSeq] = useState(appendSeq)
   if (appendSeq !== prevAppendSeq) {
     setPrevAppendSeq(appendSeq)
-    if (open && appendText && appendSeq !== 0) {
+    if (appendText && appendSeq !== 0) {
       setText((prev) => {
         const sep = prev && !prev.endsWith(" ") && !prev.endsWith("\n") ? " " : ""
         return prev + sep + appendText
@@ -132,40 +145,18 @@ export function GlobalTextInput() {
     }
   }
 
-  // ── Focus and auto-start voice when opened ──
-  useEffect(() => {
-    if (open) {
-      setTimeout(() => {
-        const el = inputRef.current
-        if (!el) return
-        el.focus()
-        const len = el.value.length
-        el.setSelectionRange(len, len)
-        // Auto-size to content
-        el.style.height = "auto"
-        el.style.height = el.scrollHeight + "px"
-      }, 50)
-      // Auto-start voice if the toggle is on
-      if (autoVoice && !voice.listening) {
-        setTimeout(() => voice.start(), 150)
-      }
-    }
-  }, [open, initialValue])
+  useMountEffect(() => {
+    const timer = autoVoice ? setTimeout(() => voice.start(), 150) : undefined
+    return () => clearTimeout(timer)
+  })
 
-  // ── Auto-resize after external append ─────────
-  useEffect(() => {
-    if (!open || !appendText || appendSeq === 0) return
-    setTimeout(() => {
-      const el = inputRef.current
-      if (el) {
-        el.style.height = "auto"
-        el.style.height = el.scrollHeight + "px"
-        // Move cursor to end
-        const len = el.value.length
-        el.setSelectionRange(len, len)
-      }
-    }, 0)
-  }, [appendSeq]) // only react to seq changes, not appendText directly
+  const resizeInput = useCallback((el: HTMLTextAreaElement | null) => {
+    inputRef.current = el
+    if (!el) return
+    el.style.height = "auto"
+    el.style.height = el.scrollHeight + "px"
+    if (appendSeq > 0 || initialValue) el.setSelectionRange(el.value.length, el.value.length)
+  }, [appendSeq, initialValue])
 
   // ── Fade out then close ──────────────────────────────────────────────
   const fadeClose = () => {
@@ -178,27 +169,7 @@ export function GlobalTextInput() {
     }, 200)
   }
 
-  // Close when our input loses focus (keyboard dismissed)
-  useEffect(() => {
-    if (!open) return
-    const el = inputRef.current
-    if (!el) return
-    const onBlur = (e: FocusEvent) => {
-      // Don't close if focus moved to Send/Close/Hide buttons within our bar
-      const related = e.relatedTarget as HTMLElement | null
-      if (related?.closest?.("[data-global-text-input-bar]")) return
-      // On mobile, relatedTarget is null for button taps — check our flag
-      if (barTapRef.current) {
-        barTapRef.current = false
-        return
-      }
-      fadeClose()
-    }
-    el.addEventListener("blur", onBlur)
-    return () => el.removeEventListener("blur", onBlur)
-  }, [open, fading])
-
-  if (!open || !callback) return null
+  if (!callback) return null
 
   const send = () => {
     if (!text) return
@@ -249,7 +220,15 @@ export function GlobalTextInput() {
       {/* Row 1: full-width textarea */}
       <div className="max-w-6xl mx-auto">
         <textarea
-          ref={inputRef}
+          ref={resizeInput}
+          onBlur={(event) => {
+            if (event.relatedTarget?.closest("[data-global-text-input-bar]")) return
+            if (barTapRef.current) {
+              barTapRef.current = false
+              return
+            }
+            fadeClose()
+          }}
           data-global-text-input
           value={text}
           onChange={(e) => {

@@ -1,4 +1,5 @@
-import { useEffect, useRef, useCallback, useState, type PointerEvent as ReactPointerEvent } from "react"
+import { TerminalKeyBar } from "./terminal-key-bar"
+import { useRef, useCallback, useState, type PointerEvent as ReactPointerEvent } from "react"
 import { Terminal } from "@xterm/xterm"
 import { FitAddon } from "@xterm/addon-fit"
 import { WebLinksAddon } from "@xterm/addon-web-links"
@@ -40,14 +41,21 @@ const XTERM_THEME = {
 interface TerminalViewProps {
   sessionId: string
   project: string
+  onTextInput?: () => void
   onDisconnect?: () => void
-  onSendReady?: (send: (data: string) => void) => void
+  onSendReady?: (send: (data: string) => boolean) => void
   onRedrawReady?: (redraw: () => void) => void
   className?: string
   fontSize?: number
 }
 
-export function TerminalView({
+export function TerminalView(props: TerminalViewProps) {
+  return <TerminalSession key={props.sessionId} {...props} />
+}
+
+function TerminalSession({
+  onTextInput,
+  onDisconnect,
   sessionId,
   className = "",
   fontSize = 13,
@@ -55,6 +63,7 @@ export function TerminalView({
   onRedrawReady,
 }: TerminalViewProps) {
   const layout = useUIStore((s) => s.layout)
+  const typeHelper = useUIStore((s) => s.typeHelper)
   const containerRef = useRef<HTMLDivElement>(null)
   const termRef = useRef<Terminal | null>(null)
   const fitRef = useRef<FitAddon | null>(null)
@@ -71,8 +80,6 @@ export function TerminalView({
   const startupRafRef = useRef<number | null>(null)
   const connectStartedRef = useRef(false)
   const lastSentDimsRef = useRef<{ cols: number; rows: number } | null>(null)
-  const onSendReadyRef = useRef(onSendReady)
-  onSendReadyRef.current = onSendReady
   const [isAtBottom, setIsAtBottom] = useState(true)
   const [hasNewOutput, setHasNewOutput] = useState(false)
 
@@ -91,13 +98,30 @@ export function TerminalView({
     setHasNewOutput(false)
   }, [])
 
-  const scrollLines = useCallback((n: number) => {
-    termRef.current?.scrollLines(n)
+  const sendToTerminal = useCallback((data: string) => {
+    const ws = wsRef.current
+    if (!ws || ws.readyState !== WebSocket.OPEN) return false
+    ws.send(data)
+    return true
   }, [])
 
-  const scrollPages = useCallback((n: number) => {
-    termRef.current?.scrollPages(n)
-  }, [])
+  const scrollLines = useCallback((lines: number) => {
+    const term = termRef.current
+    if (!term || !lines) return
+    const tracking = term.modes.mouseTrackingMode
+    if (tracking !== "none" && tracking !== "x10" && term.element) {
+      // Let xterm encode the wheel event using the application's mouse protocol.
+      const rect = term.element.getBoundingClientRect()
+      term.element.dispatchEvent(new WheelEvent("wheel", {
+        bubbles: true, cancelable: true, deltaMode: WheelEvent.DOM_DELTA_LINE,
+        deltaY: Math.sign(lines), clientX: rect.left + rect.width / 2, clientY: rect.top + rect.height / 2,
+      }))
+    } else if (term.buffer.active.type === "alternate") {
+      sendToTerminal(lines < 0 ? "\x1b[5~" : "\x1b[6~")
+    } else {
+      term.scrollLines(lines)
+    }
+  }, [sendToTerminal])
 
   const redraw = useCallback(() => {
     const container = containerRef.current
@@ -147,11 +171,9 @@ export function TerminalView({
     }
   }, [])
 
-  useEffect(() => {
-    onRedrawReady?.(redraw)
-  }, [onRedrawReady, redraw])
+  useMountEffect(() => { onRedrawReady?.(redraw) })
 
-  const connectWs = useCallback(() => {
+  function connectWs() {
     if (!sessionId || connectStartedRef.current) return
     connectStartedRef.current = true
 
@@ -200,7 +222,7 @@ export function TerminalView({
       setTimeout(sendResizeIfChanged, 1200)
 
       // Auto-focus the terminal so keystrokes go to it immediately
-      setTimeout(() => { termRef.current?.focus() }, 100)
+      if (!onTextInput) setTimeout(() => { termRef.current?.focus() }, 100)
 
       // Periodically send screen snapshots to server so other clients
       // (or reconnects at different dimensions) can restore cleanly.
@@ -225,9 +247,11 @@ export function TerminalView({
 
       ;(ws as WebSocket & { _snapshotInterval?: ReturnType<typeof setInterval> })._snapshotInterval = snapshotInterval
 
-      // Expose send function to parent (use ref to avoid stale closure)
-      onSendReadyRef.current?.((data: string) => {
-        if (ws.readyState === WebSocket.OPEN) ws.send(data)
+      // Bind the sender to this connection so a closed terminal cannot receive input.
+      onSendReady?.((data: string) => {
+        if (ws.readyState !== WebSocket.OPEN) return false
+        ws.send(data)
+        return true
       })
     }
 
@@ -256,6 +280,7 @@ export function TerminalView({
 
       if (intentionalCloseRef.current) return
 
+      onDisconnect?.()
       const term = termRef.current
 
       // Server rejected with a terminal error — don't retry
@@ -290,10 +315,10 @@ export function TerminalView({
 
     wsRef.current = ws
     }).catch(() => { connectStartedRef.current = false })
-  }, [sessionId])
+  }
 
   // Initialize xterm
-  useEffect(() => {
+  useMountEffect(() => {
     if (!containerRef.current) return
 
     // Reset on re-run so reconnect logic works after effect cleanup/re-init
@@ -336,7 +361,7 @@ export function TerminalView({
     const connectWhenReady = () => {
       if (connectStartedRef.current) return
       if (term.cols <= 0 || term.rows <= 0) return
-      term.focus()
+      if (!onTextInput) term.focus()
       connectWs()
     }
 
@@ -370,6 +395,10 @@ export function TerminalView({
       }
     }
 
+    term.onBinary((data) => {
+      const ws = wsRef.current
+      if (ws?.readyState === WebSocket.OPEN) ws.send(Uint8Array.from(data, (c) => c.charCodeAt(0)))
+    })
     term.onData((data) => {
       const ws = wsRef.current
       if (!ws || ws.readyState !== WebSocket.OPEN) return
@@ -481,47 +510,33 @@ export function TerminalView({
       setTimeout(() => { verifyFit() }, delay)
     )
 
-    // Touch scroll — xterm-screen captures touch events, preventing native scroll
-    // on the underlying xterm-viewport. Translate touch swipes to scrollLines().
-    const touchState = { startY: 0, lastY: 0, accum: 0 }
-
-    const onTouchStart = (e: TouchEvent) => {
-      if (e.touches.length !== 1) return
-      touchState.startY = e.touches[0].clientY
-      touchState.lastY = e.touches[0].clientY
-      touchState.accum = 0
+    let lastY = 0
+    let distance = 0
+    const onTouchStart = (event: TouchEvent) => {
+      lastY = event.touches[0].clientY
+      distance = 0
     }
-
-    const onTouchMove = (e: TouchEvent) => {
-      if (e.touches.length !== 1) return
-      const y = e.touches[0].clientY
-      const delta = touchState.lastY - y // positive = scroll down
-      touchState.lastY = y
-      touchState.accum += delta
-
-      // Read the live fontSize so touch-scroll tracks runtime layout flips
-      // (desktop 13 ↔ kiosk 15) — this effect doesn't re-run on fontSize change.
-      const lineHeight = (termRef.current?.options.fontSize ?? fontSize) * 1.2
-      const lines = Math.trunc(touchState.accum / lineHeight)
-      if (lines !== 0) {
-        term.scrollLines(lines)
-        touchState.accum -= lines * lineHeight
-      }
-
-      // Prevent page bounce when we have scrollback content
-      const buf = term.buffer.active
-      const atTop = buf.viewportY <= 0
-      const atBottom = buf.viewportY >= buf.baseY
-      if (!(atTop && delta < 0) && !(atBottom && delta > 0)) {
-        e.preventDefault()
+    const onTouchMove = (event: TouchEvent) => {
+      if (event.touches.length !== 1) return
+      const y = event.touches[0].clientY
+      distance += lastY - y
+      lastY = y
+      if (event.cancelable) event.preventDefault()
+      event.stopPropagation()
+      const rowHeight = (term.options.fontSize ?? fontSize) * 1.2
+      const tracking = term.modes.mouseTrackingMode
+      const step = tracking !== "none" && tracking !== "x10" ? rowHeight * 2
+        : term.buffer.active.type === "alternate" ? Math.max(72, rowHeight * 6) : rowHeight
+      const lines = Math.trunc(distance / step)
+      if (lines) {
+        scrollLines(lines)
+        distance -= lines * step
       }
     }
 
-    const screenEl = containerRef.current.querySelector(".xterm-screen") as HTMLElement | null
-    if (screenEl) {
-      screenEl.addEventListener("touchstart", onTouchStart, { passive: true })
-      screenEl.addEventListener("touchmove", onTouchMove, { passive: false })
-    }
+    const screenEl = containerRef.current
+    screenEl.addEventListener("touchstart", onTouchStart, { passive: true, capture: true })
+    screenEl.addEventListener("touchmove", onTouchMove, { passive: false, capture: true })
 
     return () => {
       intentionalCloseRef.current = true
@@ -537,45 +552,29 @@ export function TerminalView({
       document.removeEventListener("visibilitychange", onVisibilityChange)
       window.removeEventListener("focus", onWindowFocus)
       verifyTimers.forEach(clearTimeout)
-      if (screenEl) {
-        screenEl.removeEventListener("touchstart", onTouchStart)
-        screenEl.removeEventListener("touchmove", onTouchMove)
-      }
+      screenEl.removeEventListener("touchstart", onTouchStart, true)
+      screenEl.removeEventListener("touchmove", onTouchMove, true)
       term.dispose()
       termRef.current = null
       fitRef.current = null
       wsRef.current = null
     }
-    // fontSize/layout intentionally excluded — they're consumed at init only,
-    // and reincluding them would dispose+recreate xterm (wiping scrollback and
-    // reconnecting the PTY) on every layout/fontSize change. Runtime fontSize
-    // updates are handled by the effect below.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sessionId, connectWs, checkIfAtBottom])
+  })
 
-  // Live fontSize updates: mutate xterm in place and refit rather than
-  // recreating the terminal.
-  useEffect(() => {
-    const t = termRef.current
-    const f = fitRef.current
-    if (!t || !f) return
-    if (t.options.fontSize === fontSize) return
-    t.options.fontSize = fontSize
-    try { f.fit() } catch {}
+  const attachContainer = useCallback((node: HTMLDivElement | null) => {
+    containerRef.current = node
+    const term = termRef.current
+    if (node && term && term.options.fontSize !== fontSize) {
+      term.options.fontSize = fontSize
+      fitRef.current?.fit()
+    }
   }, [fontSize])
 
-  return (
-    <div className={`w-full h-full min-h-0 relative ${className}`}>
-      <div
-        ref={containerRef}
-        className="w-full h-full overflow-hidden"
-        style={{ backgroundColor: XTERM_THEME.background }}
-      />
-      {/* Scroll controls — stopPropagation prevents parent onClick (e.g. text input activation) */}
-      <div className="absolute right-2 bottom-2 flex flex-col gap-1 z-10" onClick={(e) => e.stopPropagation()}>
-        <ScrollButton direction={-1} scrollLines={scrollLines} scrollPages={scrollPages} />
-        <ScrollButton direction={1} scrollLines={scrollLines} scrollPages={scrollPages} />
-        {!isAtBottom && (
+  const controls = (
+    <>
+      <ScrollButton direction={-1} scrollLines={scrollLines} />
+      <ScrollButton direction={1} scrollLines={scrollLines} />
+      {!isAtBottom && (
           <button
             className={`w-10 h-10 rounded-lg text-sm flex items-center justify-center backdrop-blur-sm touch-manipulation ${
               hasNewOutput
@@ -583,74 +582,73 @@ export function TerminalView({
                 : "bg-gray-700/80 hover:bg-gray-600 text-gray-300"
             }`}
             onClick={scrollToBottom}
+            aria-label="Scroll to bottom"
             title="Scroll to bottom"
           >
             ⬇
           </button>
         )}
-      </div>
+    </>
+  )
+
+  return (
+    <div className={`flex flex-col w-full h-full min-h-0 relative ${className}`}>
+      <div
+        ref={attachContainer}
+        className="w-full flex-1 min-h-0 overflow-hidden"
+        style={{ backgroundColor: XTERM_THEME.background }}
+        onClick={() => {
+          if (onTextInput && typeHelper) onTextInput()
+          else termRef.current?.focus()
+        }}
+      />
+      {onTextInput ? (
+        <TerminalKeyBar sendToTerminal={sendToTerminal} activateTextInput={onTextInput} scrollControls={controls} />
+      ) : (
+        <div className="absolute right-2 bottom-2 flex flex-col gap-1 z-10" onClick={(e) => e.stopPropagation()}>
+          {controls}
+        </div>
+      )}
     </div>
   )
 }
 
-// Hold-to-scroll button: taps scroll 3 lines, hold scrolls continuously (accelerates), double-tap scrolls a full page
-function ScrollButton({
-  direction,
-  scrollLines: doScrollLines,
-  scrollPages: doScrollPages,
-}: {
+function ScrollButton({ direction, scrollLines }: {
   direction: 1 | -1
-  scrollLines: (n: number) => void
-  scrollPages: (n: number) => void
+  scrollLines: (lines: number) => void
 }) {
-  const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null)
-  const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const tickRef = useRef(0)
-  const lastTapRef = useRef(0)
-
-  const stopScroll = useCallback(() => {
-    if (intervalRef.current) { clearInterval(intervalRef.current); intervalRef.current = null }
-    if (timeoutRef.current) { clearTimeout(timeoutRef.current); timeoutRef.current = null }
-    tickRef.current = 0
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const stop = useCallback(() => {
+    if (timer.current !== null) clearTimeout(timer.current)
+    timer.current = null
   }, [])
+  useMountEffect(() => stop)
 
-  const handlePointerDown = useCallback((e: ReactPointerEvent) => {
-    e.preventDefault()
-
-    // Double-tap → full page
-    const now = Date.now()
-    if (now - lastTapRef.current < 300) {
-      doScrollPages(direction)
-      lastTapRef.current = 0
-      return
+  const press = (event: ReactPointerEvent<HTMLButtonElement>) => {
+    if (!event.isPrimary || event.button !== 0) return
+    event.preventDefault()
+    event.currentTarget.setPointerCapture(event.pointerId)
+    stop()
+    scrollLines(direction * 3)
+    const repeat = () => {
+      scrollLines(direction * 3)
+      timer.current = setTimeout(repeat, 110)
     }
-    lastTapRef.current = now
-
-    // Immediate scroll on press
-    doScrollLines(direction * 3)
-
-    // After 300ms hold, start continuous scroll
-    timeoutRef.current = setTimeout(() => {
-      tickRef.current = 0
-      intervalRef.current = setInterval(() => {
-        tickRef.current++
-        // Accelerate: 3 lines for first 10 ticks, then 6, then 12
-        const lines = tickRef.current < 10 ? 3 : tickRef.current < 25 ? 6 : 12
-        doScrollLines(direction * lines)
-      }, 50)
-    }, 300)
-  }, [direction, doScrollLines, doScrollPages])
-
-  useMountEffect(() => stopScroll)
-
+    timer.current = setTimeout(repeat, 360)
+  }
+  const label = direction < 0 ? "Scroll up" : "Scroll down"
   return (
     <button
-      className="w-10 h-10 rounded-lg bg-gray-700/80 hover:bg-gray-600 active:bg-gray-500 text-gray-300 text-sm flex items-center justify-center backdrop-blur-sm select-none touch-manipulation"
-      onPointerDown={handlePointerDown}
-      onPointerUp={stopScroll}
-      onPointerLeave={stopScroll}
-      onPointerCancel={stopScroll}
-      title={direction < 0 ? "Scroll up (hold for continuous, double-tap for page)" : "Scroll down (hold for continuous, double-tap for page)"}
+      type="button"
+      className="flex h-11 w-10 items-center justify-center rounded-lg bg-gray-700/90 text-sm text-gray-200 touch-none select-none active:bg-blue-600"
+      onPointerDown={press}
+      onPointerUp={stop}
+      onLostPointerCapture={stop}
+      onPointerCancel={stop}
+      onClick={(event) => { if (event.detail === 0) scrollLines(direction * 3) }}
+      onContextMenu={(event) => event.preventDefault()}
+      aria-label={label}
+      title={label}
     >
       {direction < 0 ? "▲" : "▼"}
     </button>
@@ -660,26 +658,35 @@ function ScrollButton({
 // Standalone toolbar for terminal actions
 type TerminalMode = "embedded" | "fullscreen" | "minimized"
 
-export function TerminalToolbar({
-  project,
-  connected,
-  onRestart,
-  onDisconnect,
-  onKill,
-  onReset,
-  mode = "embedded",
-  onModeChange,
-}: {
+export function TerminalToolbar(props: TerminalToolbarProps) {
+  const project = useProjectStore((s) => s.currentProject)
+  return <ProjectToolbar key={project} {...props} />
+}
+
+interface TerminalToolbarProps {
   project: string
   sessionId: string
   connected: boolean
   onRestart: () => void
   onDisconnect: () => void
   onKill: () => void
+  onOpenContext?: () => void
   onReset?: () => void
   mode?: TerminalMode
   onModeChange?: (mode: TerminalMode) => void
-}) {
+}
+
+function ProjectToolbar({
+  project,
+  connected,
+  onRestart,
+  onDisconnect,
+  onKill,
+  onReset,
+  onOpenContext,
+  mode = "embedded",
+  onModeChange,
+}: TerminalToolbarProps) {
   const fileInputRef = useRef<HTMLInputElement>(null)
   const currentProject = useProjectStore((s) => s.currentProject)
   const toast = useUIStore((s) => s.toast)
@@ -687,13 +694,13 @@ export function TerminalToolbar({
   const [ctxCount, setCtxCount] = useState(0)
 
   // Load attachment count
-  useEffect(() => {
+  useMountEffect(() => {
     const params = new URLSearchParams({ limit: "100" })
     if (currentProject) params.set("project", currentProject)
     GET<{ id: string }[]>(`/context?${params}`)
       .then((list) => setCtxCount(list.length))
       .catch(() => {})
-  }, [currentProject])
+  })
 
   const handleUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
@@ -720,14 +727,14 @@ export function TerminalToolbar({
   }
 
   return (
-    <div className="flex items-center justify-between px-3 py-1.5 bg-gray-800 flex-shrink-0">
+    <div className="flex flex-wrap items-center justify-between gap-1 px-3 py-1.5 bg-gray-800 flex-shrink-0">
       <div className="flex items-center gap-2">
         <span
           className={`w-2 h-2 rounded-full ${connected ? "bg-green-500" : "bg-red-500"}`}
         />
-        <span className="text-sm font-medium text-gray-200">{project}</span>
+        <span className="text-sm font-medium text-gray-200 truncate">{project}</span>
       </div>
-      <div className="flex items-center gap-1">
+      <div className="flex flex-wrap items-center gap-1">
         {/* Attachment / Context buttons */}
         <input
           ref={fileInputRef}
@@ -745,7 +752,7 @@ export function TerminalToolbar({
         </button>
         <button
           className="relative px-2 py-0.5 text-xs rounded bg-gray-600 hover:bg-gray-500 text-white"
-          onClick={handleOpenAttachments}
+          onClick={onOpenContext ?? handleOpenAttachments}
           title="View attachments"
         >
           Ctx

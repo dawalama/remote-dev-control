@@ -61,6 +61,7 @@ export function usePushToTalk(options: UsePushToTalkOptions) {
   const [durationMs, setDurationMs] = useState(0)
   const [cancelling, setCancelling] = useState(false)
 
+  const generation = useRef(0)
   const recorderRef = useRef<MediaRecorder | null>(null)
   const streamRef = useRef<MediaStream | null>(null)
   const chunksRef = useRef<BlobPart[]>([])
@@ -90,6 +91,7 @@ export function usePushToTalk(options: UsePushToTalkOptions) {
 
   useMountEffect(() => {
     return () => {
+      generation.current++
       cancelledRef.current = true
       try {
         if (recorderRef.current && recorderRef.current.state !== "inactive") {
@@ -103,7 +105,8 @@ export function usePushToTalk(options: UsePushToTalkOptions) {
   })
 
   const startRecording = useCallback(async (clientX: number, pointerId: number) => {
-    if (status !== "idle") return
+    if (status !== "idle" || activePointerIdRef.current !== null) return
+    const attempt = ++generation.current
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
       onNotice?.("Voice recording is not supported in this browser", "error")
       return
@@ -125,7 +128,7 @@ export function usePushToTalk(options: UsePushToTalkOptions) {
       })
 
       // User may have released while waiting for mic permission prompt
-      if (cancelledRef.current || activePointerIdRef.current !== pointerId) {
+      if (attempt !== generation.current || activePointerIdRef.current !== pointerId) {
         stream.getTracks().forEach((t) => t.stop())
         return
       }
@@ -144,6 +147,7 @@ export function usePushToTalk(options: UsePushToTalkOptions) {
       }
 
       recorder.onstop = async () => {
+        if (attempt !== generation.current) return
         const wasCancelled = cancelledRef.current
         const elapsed = Date.now() - startedAtRef.current
         const chunks = chunksRef.current
@@ -177,6 +181,7 @@ export function usePushToTalk(options: UsePushToTalkOptions) {
             headers: { "Content-Type": effectiveMime },
             body: blob,
           })
+          if (attempt !== generation.current) return
           const transcript = (result?.transcript || "").trim()
           if (transcript) {
             vibrate(10)
@@ -188,6 +193,7 @@ export function usePushToTalk(options: UsePushToTalkOptions) {
             onNotice?.("Didn't catch that — try again", "info")
           }
         } catch (err) {
+          if (attempt !== generation.current) return
           const msg = err instanceof Error ? err.message : "Transcription failed"
           onNotice?.(msg, "error")
         } finally {
@@ -205,7 +211,8 @@ export function usePushToTalk(options: UsePushToTalkOptions) {
           wakeLock?: { request: (type: "screen") => Promise<{ release: () => Promise<void> }> }
         }
         void nav.wakeLock?.request("screen").then((lock) => {
-          wakeLockRef.current = lock
+          if (recorderRef.current === recorder) wakeLockRef.current = lock
+          else void lock.release().catch(() => undefined)
         }).catch(() => undefined)
       }
 
@@ -215,6 +222,7 @@ export function usePushToTalk(options: UsePushToTalkOptions) {
 
       recorder.start(250)
     } catch {
+      if (attempt !== generation.current) return
       releaseResources()
       setStatus("idle")
       onNotice?.("Microphone permission denied", "error")
@@ -242,6 +250,7 @@ export function usePushToTalk(options: UsePushToTalkOptions) {
   }, [releaseResources])
 
   const onPointerDown = useCallback((e: React.PointerEvent) => {
+    if (e.button !== 0 || !e.isPrimary) return
     e.preventDefault()
     try {
       ;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
@@ -279,6 +288,19 @@ export function usePushToTalk(options: UsePushToTalkOptions) {
       onPointerMove,
       onPointerUp,
       onPointerCancel,
+      onLostPointerCapture: onPointerCancel,
+      onKeyDown: (e: React.KeyboardEvent) => {
+        if (e.key === "Escape" && activePointerIdRef.current !== null) finishRecording(true)
+        if (e.key !== " " && e.key !== "Enter") return
+        e.preventDefault()
+        if (!e.repeat) void startRecording(0, -1)
+      },
+      onKeyUp: (e: React.KeyboardEvent) => {
+        if ((e.key === " " || e.key === "Enter") && activePointerIdRef.current === -1) finishRecording(false)
+      },
+      onBlur: () => {
+        if (activePointerIdRef.current === -1) finishRecording(true)
+      },
       onContextMenu: (e: React.MouseEvent) => e.preventDefault(),
     },
   }

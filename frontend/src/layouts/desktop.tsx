@@ -1,3 +1,5 @@
+import { HoldToTalk } from "@/components/hold-to-talk"
+import { useWorkstreamVoice } from "@/hooks/use-workstream-voice"
 import { useState } from "react"
 import type { TabId } from "@/types"
 import { useStateStore } from "@/stores/state-store"
@@ -52,6 +54,25 @@ export function DesktopLayout() {
   const activeChannelId = useChannelStore((s) => s.activeChannelId)
   const [addProjectOpen, setAddProjectOpen] = useState(false)
   const [showRightPanel, setShowRightPanel] = useState(true)
+
+  const toast = useUIStore((s) => s.toast)
+  const { voiceIndicator, submitTranscript } = useWorkstreamVoice({
+    channel: "desktop",
+    toast,
+    onOpenTerminal: async (project, terminalId) => {
+      const name = project || currentProject
+      const id = terminalId || (name && (await useTerminalStore.getState().spawnTerminal(name, "", activeChannelId || undefined))?.id)
+      if (!id) return toast("Could not open a terminal", "warning")
+      setActiveTerminalId(id)
+      openTerminalTab(id)
+    },
+    onCreateTask: () => { setShowRightPanel(true); setTab("tasks") },
+    onOpenActivity: () => { setShowRightPanel(true); setTab("activity") },
+    onOpenBrowser: () => { setShowRightPanel(true); setTab("browser") },
+    onOpenMenu: toggleCommandPalette,
+    onEditProject: () => setProjectSettingsOpen(true),
+    onSystemSettings: () => setSystemSettingsOpen(true),
+  })
 
   useMountEffect(() => {
     loadProjects()
@@ -207,6 +228,7 @@ export function DesktopLayout() {
           </span>
         </div>
         <div className="flex items-center gap-3">
+          <HoldToTalk key={activeChannelId} transcript={voiceIndicator} onTranscript={submitTranscript} />
           <button
             type="button"
             onClick={() => setShowRightPanel((v) => !v)}

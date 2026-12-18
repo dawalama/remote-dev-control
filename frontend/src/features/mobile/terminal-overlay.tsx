@@ -1,23 +1,11 @@
-import { useState, useRef, useCallback, useEffect } from "react"
+import { useState, useRef, useCallback } from "react"
+import { useMountEffect } from "@/hooks/use-mount-effect"
 import { TerminalView } from "@/features/terminal/terminal-view"
 import { useTerminalStore } from "@/stores/terminal-store"
 import { useStateStore } from "@/stores/state-store"
 import { useUIStore } from "@/stores/ui-store"
 import { GET } from "@/lib/api"
 import { Sheet } from "./sheet"
-
-const VIRTUAL_KEYS = [
-  { label: "↑", data: "\x1b[A" },
-  { label: "↓", data: "\x1b[B" },
-  { label: "←", data: "\x1b[D" },
-  { label: "→", data: "\x1b[C" },
-  { label: "Enter", data: "\r" },
-  { label: "Tab", data: "\t" },
-  { label: "Esc", data: "\x1b" },
-  { label: "C-c", data: "\x03" },
-  { label: "y", data: "y" },
-  { label: "n", data: "n" },
-]
 
 interface ContextSnapshot {
   id: string
@@ -44,13 +32,13 @@ export function TerminalOverlay({
   const terminals = useStateStore((s) => s.terminals)
   const isWaiting = terminals.find((t) => t.id === sessionId)?.waiting_for_input
   const openTextInput = useUIStore((s) => s.openTextInput)
-  const sendRef = useRef<((data: string) => void) | null>(null)
+  const sendRef = useRef<((data: string) => boolean) | null>(null)
   const redrawRef = useRef<(() => void) | null>(null)
   const [contextPickerOpen, setContextPickerOpen] = useState(false)
   const [switcherOpen, setSwitcherOpen] = useState(false)
   const longPressTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
 
-  const handleSendReady = useCallback((send: (data: string) => void) => {
+  const handleSendReady = useCallback((send: (data: string) => boolean) => {
     sendRef.current = send
   }, [])
 
@@ -59,7 +47,7 @@ export function TerminalOverlay({
   }, [])
 
   const sendToTerminal = useCallback((data: string) => {
-    sendRef.current?.(data)
+    return sendRef.current?.(data) ?? false
   }, [])
 
   const activateTextInput = useCallback(() => {
@@ -205,43 +193,21 @@ export function TerminalOverlay({
       {/* Terminal — tap to activate text input */}
       <div
         className="flex-1 min-h-0"
-        onClick={activateTextInput}
       >
-        <TerminalView sessionId={sessionId} project="" fontSize={layout === "kiosk" ? 15 : 11} onSendReady={handleSendReady} onRedrawReady={handleRedrawReady} />
-      </div>
-
-      {/* Virtual key bar */}
-      <div className={`flex items-center gap-1 px-2 py-1.5 bg-gray-800 border-t border-gray-700 overflow-x-auto flex-shrink-0 ${layout === "kiosk" ? "gap-2 py-2 px-3" : ""}`}>
-        {VIRTUAL_KEYS.map((k) => (
-          <button
-            key={k.label}
-            className={`rounded bg-gray-700 text-gray-300 active:bg-gray-600 whitespace-nowrap select-none ${layout === "kiosk" ? "px-4 py-3 text-sm font-medium" : "px-2.5 py-1.5 text-xs"}`}
-            onPointerDown={(e) => {
-              e.preventDefault()
-              sendToTerminal(k.data)
-            }}
-          >
-            {k.label}
-          </button>
-        ))}
-        <button
-          className={`rounded bg-gray-700 text-gray-300 active:bg-gray-600 select-none ${layout === "kiosk" ? "px-4 py-3 text-sm font-medium" : "px-2.5 py-1.5 text-xs"}`}
-          onPointerDown={async (e) => {
-            e.preventDefault()
-            try {
-              const text = await navigator.clipboard.readText()
-              if (text) { sendToTerminal(text); return }
-            } catch { /* clipboard denied — fall through to text input */ }
-            activateTextInput()
-          }}
-        >
-          Paste
-        </button>
+        <TerminalView
+          sessionId={sessionId}
+          project=""
+          fontSize={layout === "kiosk" ? 15 : 11}
+          onTextInput={activateTextInput}
+          onSendReady={handleSendReady}
+          onRedrawReady={handleRedrawReady}
+        />
       </div>
 
       {/* Context picker sheet */}
       {contextPickerOpen && (
         <ContextPickerSheet
+          key={sessionId}
           project={terminals.find((t) => t.id === sessionId)?.project || ""}
           onClose={() => setContextPickerOpen(false)}
           onPick={handleContextPick}
@@ -265,14 +231,14 @@ function ContextPickerSheet({
   const [contexts, setContexts] = useState<ContextSnapshot[]>([])
   const [loading, setLoading] = useState(true)
 
-  useEffect(() => {
+  useMountEffect(() => {
     const params = new URLSearchParams({ limit: "20" })
     if (project) params.set("project", project)
     GET<ContextSnapshot[]>(`/context?${params}`)
       .then(setContexts)
       .catch(() => {})
       .finally(() => setLoading(false))
-  }, [project])
+  })
 
   return (
     <Sheet title="Insert Context" onClose={onClose}>
