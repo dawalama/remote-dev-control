@@ -321,7 +321,6 @@ export function SessionsCard({
       localStorage.setItem("rdc_goals_view", next ? "board" : "stream")
     },
   }
-  const [mobileComposerExpanded, setMobileComposerExpanded] = useState(false)
 
   // System vs Focused Workstream Mode
   const activeChannel = channels.find((channel) => channel.id === activeChannelId)
@@ -753,7 +752,7 @@ export function SessionsCard({
       ? `Auto-verify (up to ${effectiveVerifyRounds} tries): runs project checks after the agent finishes. Stops after 1 pass if checks pass; retries with failure output only if checks fail. Click to cycle Auto → 1x Pass → Verify ≤3x → Verify ≤5x.`
       : `Single pass (${draft.maxRounds === "auto" ? "auto-picked for this goal/project" : "manual"}): runs the agent once without automatic test-and-retry rounds. Click to cycle Auto → 1x Pass → Verify ≤3x → Verify ≤5x.`
   const showComposerControls =
-    !isMobileLayout || mobileComposerExpanded || showOptions || Boolean(draft.goal.trim()) || chosenFiles.length > 0
+    !isMobileLayout || showOptions || Boolean(draft.goal.trim()) || chosenFiles.length > 0
 
   return (
     <div className="space-y-2.5 sm:space-y-3">
@@ -764,37 +763,31 @@ export function SessionsCard({
             e.preventDefault()
             void handleCreate(false)
           }}
-          className="rounded-lg border border-gray-800 bg-gray-900/95 p-1.5 sm:p-2 shadow-sm transition-colors focus-within:border-blue-500/50"
+          className="rounded-lg border border-gray-800 bg-gray-900/95 p-3 shadow-sm transition-colors focus-within:border-blue-500/50 sm:p-4"
         >
           <div className="flex flex-wrap sm:flex-nowrap items-center gap-1.5">
             <input
               type="text"
               value={draft.goal}
-              onFocus={() => { if (isMobileLayout) setMobileComposerExpanded(true) }}
               onChange={(e) => setDraft({ ...draft, goal: e.target.value })}
               placeholder={
                 isMobileLayout
                   ? `New goal for ${selectedProject || activeChannel.name.replace(/^#+/, "")}…`
                   : `New goal for ${selectedProject || activeChannel.name.replace(/^#+/, "")}… (Enter to run)`
               }
-              className="min-w-0 flex-1 rounded border border-gray-800 bg-gray-950 px-2.5 sm:px-3 py-1.5 text-xs sm:text-sm text-gray-100 placeholder:text-gray-500 focus:border-blue-500/60 focus:outline-none"
+              className="min-h-11 min-w-0 flex-1 rounded-md border border-gray-700 bg-gray-950 px-3 py-2 text-sm text-gray-100 placeholder:text-gray-500 focus:border-blue-500/60 focus:outline-none"
             />
 
             {!showComposerControls ? (
-              <button
-                type="button"
-                onClick={() => setMobileComposerExpanded(true)}
-                className="rounded border border-gray-700 bg-gray-800 px-2.5 py-1.5 text-xs font-medium text-gray-300 hover:text-white whitespace-nowrap flex-shrink-0"
-                title="Expand goal options and recipes"
-              >
-                ⚙
-              </button>
+              <button type="button" onClick={() => setShowOptions(true)}
+                className="min-h-11 shrink-0 rounded-md px-4 text-sm text-gray-300 hover:bg-gray-800"
+                title="Show goal settings and run controls">Options</button>
             ) : (
-              <div className="flex w-full sm:w-auto items-center justify-between sm:justify-end gap-1.5 flex-shrink-0 sm:ml-auto">
+              <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto sm:flex-nowrap sm:justify-end sm:ml-auto">
                 <button
                   type="button"
                   onClick={cycleMaxRounds}
-                  className={`rounded border px-2 py-1 text-[11px] font-mono whitespace-nowrap transition-colors ${
+                  className={`min-h-10 rounded-md border px-3 py-2 text-xs whitespace-nowrap transition-colors ${
                     effectiveVerifyRounds > 1
                       ? "border-emerald-500/40 bg-emerald-950/30 text-emerald-300 hover:bg-emerald-950/50"
                       : "border-gray-700 bg-gray-800 text-gray-400 hover:text-gray-200"
@@ -813,7 +806,7 @@ export function SessionsCard({
                       return next
                     })
                   }}
-                  className={`rounded border px-2 py-1 text-[11px] whitespace-nowrap transition-colors ${
+                  className={`min-h-10 rounded-md border px-3 py-2 text-xs whitespace-nowrap transition-colors ${
                     showOptions || chosenFiles.length > 0 || draft.criteria.trim()
                       ? "border-blue-500/50 bg-blue-950/40 text-blue-300"
                       : "border-gray-700 bg-gray-800 text-gray-400 hover:text-gray-200"
@@ -823,23 +816,13 @@ export function SessionsCard({
                   ⚙ Options{chosenFiles.length > 0 ? ` (${chosenFiles.length})` : ""}
                 </button>
 
-                <div className="flex items-center gap-1.5 ml-auto sm:ml-0">
-                  {isMobileLayout && !draft.goal.trim() && !showOptions && chosenFiles.length === 0 && (
-                    <button
-                      type="button"
-                      onClick={() => setMobileComposerExpanded(false)}
-                      className="rounded border border-gray-800 px-1.5 py-1 text-[11px] text-gray-500 hover:text-gray-300"
-                      title="Collapse composer"
-                      aria-label="Collapse composer"
-                    >
-                      ▴
-                    </button>
-                  )}
+                <div className="flex items-center gap-2 sm:ml-auto">
+
                   <button
                     type="button"
                     disabled={creating || !draft.goal.trim() || !selectedProject}
                     onClick={() => void handleCreate(true)}
-                    className="rounded border border-purple-500/40 bg-purple-950/30 px-2.5 py-1 text-xs font-medium text-purple-300 hover:bg-purple-900/40 disabled:opacity-40 whitespace-nowrap"
+                    className="min-h-10 rounded-md border border-gray-700 px-3 py-2 text-sm text-gray-300 hover:bg-purple-900/40 disabled:opacity-40 whitespace-nowrap"
                     title="Stage goal on board without starting an agent immediately"
                   >
                     Stage
@@ -848,7 +831,7 @@ export function SessionsCard({
                   <button
                     type="submit"
                     disabled={creating || !draft.goal.trim() || !selectedProject}
-                    className="rounded bg-blue-600 px-3 py-1 text-xs font-semibold text-white hover:bg-blue-500 disabled:opacity-40 whitespace-nowrap"
+                    className="min-h-10 rounded-md bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-500 disabled:opacity-40 whitespace-nowrap"
                   >
                     {creating ? "Starting…" : "⚡ Run"}
                   </button>
@@ -859,7 +842,7 @@ export function SessionsCard({
 
           {/* Compact Recipe + Multi-Model Routing Strip (adapts to project kind) */}
           {showComposerControls && (
-          <div className="mt-1.5 flex items-center gap-1 overflow-x-auto no-scrollbar sm:flex-wrap border-t border-gray-800/70 pt-1.5">
+          <div className="mt-3 flex items-center gap-2 overflow-x-auto no-scrollbar border-t border-gray-800 pt-3 sm:flex-wrap">
             {recipePills.map((r) => {
               const selected = effectiveRecipeId === r.id
               return (
@@ -874,7 +857,7 @@ export function SessionsCard({
                     }))
                   }}
                   title={r.hint}
-                  className={`rounded-full border px-2 py-0.5 text-[10px] transition-colors whitespace-nowrap ${
+                  className={`min-h-9 rounded-md border px-3 py-1.5 text-xs transition-colors whitespace-nowrap ${
                     selected
                       ? "border-blue-500/60 bg-blue-950/60 text-blue-200 font-medium"
                       : "border-gray-800 bg-gray-950/60 text-gray-400 hover:border-gray-700 hover:text-gray-200"
@@ -890,7 +873,7 @@ export function SessionsCard({
               type="button"
               onClick={cycleRoutingProfile}
               title={activeRoutingMeta.title}
-              className="ml-auto rounded-full border border-indigo-700/50 bg-indigo-950/40 px-2 py-0.5 text-[10px] font-medium text-indigo-200 hover:bg-indigo-900/50 whitespace-nowrap"
+              className="min-h-9 ml-auto rounded-md border border-indigo-700/50 bg-indigo-950/40 px-3 py-1.5 text-xs font-medium text-indigo-200 hover:bg-indigo-900/50 whitespace-nowrap"
             >
               {activeRoutingMeta.label}
             </button>
@@ -1507,11 +1490,14 @@ function AttentionColumnsGrid({
         )}
       </div>
       {view.board ? (
-        <div className={filter === "All" ? "grid gap-3 @lg:grid-cols-2 @min-[52rem]:grid-cols-4" : "grid gap-3"}>
-          {visible.map(({ label, cards }) => (
-            <section key={label} className="min-w-0 space-y-2 rounded-lg bg-gray-950/50 p-2">
-              <h3 className="px-1 text-xs font-medium text-gray-300">{label} · {cards.length}</h3>
-              {cards.map(renderCard)}
+        <div className={filter === "All" ? "grid grid-cols-1 gap-3 @lg:grid-cols-2" : "grid grid-cols-1 gap-3 @lg:grid-cols-2 @min-[52rem]:grid-cols-3"}>
+          {visible.filter(({ cards }) => cards.length > 0).map(({ label, cards }) => (
+            <section key={label} className="min-w-0 overflow-hidden rounded-lg border border-gray-800 bg-gray-900/60">
+              <header className="flex items-center justify-between gap-2 border-b border-gray-800 px-3 py-2">
+                <h3 className="text-sm font-medium text-gray-200">{label}</h3>
+                <span className="text-xs tabular-nums text-gray-500">{cards.length}</span>
+              </header>
+              <div className="divide-y divide-gray-800">{cards.map(renderCard)}</div>
             </section>
           ))}
         </div>
@@ -1520,9 +1506,7 @@ function AttentionColumnsGrid({
           {visible.flatMap(({ cards }) => cards.map(renderCard))}
         </div>
       )}
-      {!visible.some(({ cards }) => cards.length) && (
-        <button type="button" className="p-2 text-xs text-blue-300" onClick={() => setFilter("All")}>No goals left here. Show all</button>
-      )}
+      {!visible.some(({ cards }) => cards.length) && filter !== "All" && <p className="rounded-lg border border-dashed border-gray-800 px-4 py-5 text-center text-sm text-gray-500">No goals in {filter.toLowerCase()}.</p>}
       {onArchiveAllAccepted && accepted.length > 0 && (filter === "All" || filter === "Accepted") && (
         <div className="text-right">
           <button type="button" disabled={archivingAll} onClick={() => onArchiveAllAccepted(accepted)}
@@ -1589,6 +1573,7 @@ function GoalCardItem({
             : "bg-blue-500/20 text-blue-300 border-blue-500/40"
 
   const loop = latest.loop
+  const currentAgent = latest.agent_provider || "orchestrated"
   const blockedLabel = isVerifying ? loopStatusLabel(loop?.status) : null
   const statusText = blockedLabel
     ? blockedLabel
@@ -1603,8 +1588,8 @@ function GoalCardItem({
           : latest.status === "completed" ? "Accepted" : latest.status
 
   const summary = isStream && (
-    <div className="flex min-w-0 items-center gap-2 px-3 py-2 hover:bg-gray-800/40">
-      <button type="button" onClick={() => onOpenSession(latest.id)} className="min-w-0 flex-1 py-1 text-left">
+    <div className="flex min-w-0 items-center gap-3 px-4 py-3 hover:bg-gray-800/40">
+      <button type="button" onClick={() => onOpenSession(latest.id)} className="min-w-0 flex-1 text-left">
         <span className="line-clamp-2 break-words text-sm font-medium text-gray-100 hover:text-blue-300">{goalText}</span>
         <span className="mt-1 flex flex-wrap items-center gap-x-2 text-xs text-gray-400">
           <span className={`rounded border px-1.5 py-0.5 capitalize ${badgeStyle}`}>{statusText}</span>
@@ -1612,17 +1597,90 @@ function GoalCardItem({
         </span>
       </button>
       <button type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}
-        className="shrink-0 rounded-md px-2 py-3 text-xs text-gray-400 hover:bg-gray-800 hover:text-white">
+        className="min-h-11 shrink-0 rounded-md px-3 text-xs text-gray-400 hover:bg-gray-800 hover:text-white">
         {expanded ? "Less ▴" : "Details ▾"}
       </button>
     </div>
   )
-  if (isStream && !expanded) return summary
+  if (isStream) {
+    const primaryAction = isProposed
+      ? { label: isStarting ? "Starting…" : "Start", run: () => onStartSession(latest.id) }
+      : isVerifying
+        ? { label: "Review", run: () => onOpenSession(latest.id) }
+        : isWaiting
+          ? {
+              label: "Respond",
+              run: () => latest.terminal_ids?.[0] && onOpenTerminal
+                ? onOpenTerminal(latest.terminal_ids[0])
+                : onOpenSession(latest.id),
+            }
+          : isFailed
+            ? { label: isStarting ? "Retrying…" : "Retry", run: () => onStartSession(latest.id) }
+            : latest.status === "completed" && onNewRun
+              ? { label: "Follow up", run: () => onNewRun(card) }
+              : latest.status === "running" && latest.terminal_ids?.[0]
+                ? {
+                    label: "Open terminal",
+                    run: () => onOpenTerminal
+                      ? onOpenTerminal(latest.terminal_ids![0])
+                      : useTerminalStore.getState().setActiveTerminalId(latest.terminal_ids![0]),
+                  }
+                : null
+
+    return (
+      <div className="min-w-0">
+        {summary}
+        {expanded && (
+          <div className="space-y-3 border-t border-gray-800 px-4 py-3">
+            {latest.output_summary && (
+              <p className="line-clamp-3 whitespace-pre-wrap text-sm leading-5 text-gray-300">{latest.output_summary.replace(/[*_#]/g, "")}</p>
+            )}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              {isProposed && onAssignProvider ? (
+                <select aria-label="Agent" title="Change the agent. The goal stays staged."
+                  value={currentAgent} onChange={(event) => onAssignProvider(latest.id, event.target.value)}
+                  className="min-h-9 max-w-48 truncate rounded-md border border-gray-700 bg-gray-950 px-2 text-xs text-gray-300">
+                  <option value="orchestrated">Orchestrated</option>
+                  {providerOptions.filter((option) => option.id !== "orchestrated" && option.id !== "shell").map((option) => (
+                    <option key={option.id} value={option.id}>{option.label}</option>
+                  ))}
+                </select>
+              ) : (
+                <span className="min-w-0 truncate text-xs text-gray-500" title={latest.worktree_branch || undefined}>
+                  {latest.agent_name || latest.agent_provider || "Orchestrated"}
+                  {latest.worktree_branch ? ` · ${latest.worktree_branch}` : ""}
+                </span>
+              )}
+              <div className="flex items-center gap-2">
+                {primaryAction && (
+                  <button type="button" disabled={isStarting} onClick={primaryAction.run}
+                    className="min-h-9 rounded-md bg-blue-600 px-3 text-sm font-medium text-white hover:bg-blue-500 disabled:opacity-50">
+                    {primaryAction.label}
+                  </button>
+                )}
+                {isArchived && onUnarchiveCard ? (
+                  <button type="button" disabled={isArchiving} onClick={() => onUnarchiveCard(card)}
+                    className="min-h-9 rounded-md border border-gray-700 px-3 text-sm text-gray-300 hover:bg-gray-800 disabled:opacity-50">
+                    {isArchiving ? "Restoring…" : "Restore"}
+                  </button>
+                ) : canArchive && onArchiveCard ? (
+                  <button type="button" disabled={isArchiving} onClick={() => onArchiveCard(card)}
+                    aria-label="Archive goal" title="Archive goal"
+                    className="min-h-9 rounded-md border border-gray-700 px-3 text-sm text-gray-400 hover:bg-gray-800 hover:text-gray-200 disabled:opacity-50">
+                    {isArchiving ? "…" : "Archive"}
+                  </button>
+                ) : null}
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+    )
+  }
 
   const channels = useChannelStore.getState().channels
   const ch = channels.find((c) => c.id === card.channel_id)
   const channelName = ch ? ch.name.replace(/^#+/, "") : null
-  const currentAgent = latest.agent_provider || "orchestrated"
   const agentChoices = [
     { id: "orchestrated", label: "Orchestrated" },
     ...providerOptions.filter((option) => option.id !== "orchestrated" && option.id !== "shell"),
@@ -1669,15 +1727,14 @@ function GoalCardItem({
 
   return (
     <div className="min-w-0">
-      {summary}
       <div
         onClick={() => onOpenSession(latest.id)}
-        className={isStream ? "cursor-pointer space-y-2 px-3 pb-3" : "group cursor-pointer rounded-lg border border-gray-800 bg-gray-900/90 p-2.5 hover:border-gray-700"}
+        className="group cursor-pointer rounded-lg border border-gray-800 bg-gray-900/90 p-2.5 hover:border-gray-700"
       >
       {/* Badges: Project, Channel, Loop, Status */}
       <div className="flex items-start justify-between gap-1.5">
         <div className="flex flex-wrap items-center gap-1 min-w-0 flex-1">
-          {!isStream && <span className="text-[10px] font-semibold text-gray-400 truncate max-w-[110px]">{card.project}</span>}
+          <span className="text-xs font-medium text-gray-300 truncate max-w-[140px]">{card.project}</span>
           {channelName && (
             <button
               type="button"
@@ -1714,25 +1771,18 @@ function GoalCardItem({
             </span>
           )}
         </div>
-        {!isStream && <span className={`rounded border px-1.5 py-0.5 text-[10px] font-medium leading-tight capitalize ${badgeStyle}`}>
+        <span className={`rounded border px-1.5 py-0.5 text-[10px] font-medium leading-tight capitalize ${badgeStyle}`}>
           {statusText}
-        </span>}
+        </span>
       </div>
 
       {/* Goal Title */}
-      {!isStream && <p
-        className="mt-1 line-clamp-2 text-xs font-medium text-gray-100 group-hover:text-blue-300"
+      <p
+        className="mt-1 line-clamp-2 text-sm font-medium text-gray-100 group-hover:text-blue-300"
         title={goalText}
       >
         {goalText}
-      </p>}
-      {/* Acceptance Criteria count in stream mode */}
-      {isStream && card.acceptance_criteria && card.acceptance_criteria.length > 0 && (
-        <div className="text-[11px] text-gray-400 flex items-center gap-1.5">
-          <span className="text-emerald-400 font-bold">✓</span>
-          <span>{card.acceptance_criteria.length} acceptance criteria</span>
-        </div>
-      )}
+      </p>
 
       {/* Multiple Runs Badge and Chips */}
       {card.runsCount > 1 && (
@@ -1775,9 +1825,7 @@ function GoalCardItem({
       )}
 
       {latest.output_summary && latest.status === "completed" && (
-        <p className={`text-gray-400 italic bg-gray-950/40 rounded border border-gray-800/40 ${
-          isStream ? "mt-1.5 px-2.5 py-1.5 text-xs line-clamp-2" : "mt-1 px-1.5 py-0.5 text-[10px] line-clamp-1"
-        }`}>
+        <p className="mt-1 rounded border border-gray-800/40 bg-gray-950/40 px-1.5 py-0.5 text-[10px] italic text-gray-400 line-clamp-1">
           {latest.output_summary.replace(/[*_#]/g, "")}
         </p>
       )}
@@ -1795,9 +1843,7 @@ function GoalCardItem({
               event.stopPropagation()
               onAssignProvider(latest.id, event.target.value)
             }}
-            className={`min-w-0 truncate rounded border border-gray-700 bg-gray-950 text-gray-200 ${
-              isStream ? "max-w-[12rem] px-1.5 py-1 text-xs" : "max-w-[8rem] px-1 py-0.5 text-[10px]"
-            }`}
+            className="min-w-0 max-w-[8rem] truncate rounded border border-gray-700 bg-gray-950 px-1 py-0.5 text-[10px] text-gray-200"
           >
             {agentChoices.map((option) => (
               <option key={option.id} value={option.id}>{option.label}</option>
@@ -1811,15 +1857,13 @@ function GoalCardItem({
           </span>
         )}
 
-        <div className="flex items-center gap-1 flex-shrink-0 whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
+        <div className="flex flex-shrink-0 items-center gap-1 whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
           {isArchived && onUnarchiveCard ? (
             <button
               type="button"
               disabled={isArchiving}
               onClick={() => onUnarchiveCard(card)}
-              className={`rounded border border-gray-700 bg-gray-800 text-gray-200 hover:bg-gray-700 disabled:opacity-50 whitespace-nowrap transition-colors ${
-                isStream ? "px-2.5 py-1 text-xs min-h-[30px]" : "px-2 py-0.5 text-[10px]"
-              }`}
+              className="rounded border border-gray-700 bg-gray-800 px-2 py-0.5 text-[10px] text-gray-200 hover:bg-gray-700 disabled:opacity-50 whitespace-nowrap transition-colors"
               title="Restore goal to active board"
             >
               {isArchiving ? "Restoring…" : "↩ Restore"}
@@ -1831,9 +1875,7 @@ function GoalCardItem({
                   type="button"
                   disabled={isStarting}
                   onClick={() => onStartSession(latest.id)}
-                  className={`rounded bg-purple-600 font-semibold text-white hover:bg-purple-500 disabled:opacity-50 whitespace-nowrap transition-colors ${
-                    isStream ? "px-3 py-1 text-xs min-h-[30px]" : "px-2 py-0.5 text-[10px]"
-                  }`}
+                  className="rounded bg-purple-600 px-2 py-0.5 text-[10px] font-semibold text-white hover:bg-purple-500 disabled:opacity-50 whitespace-nowrap transition-colors"
                 >
                   {isStarting ? "Starting…" : "▶ Start"}
                 </button>
@@ -1846,9 +1888,7 @@ function GoalCardItem({
                       type="button"
                       disabled={isStarting}
                       onClick={() => onStartSession(latest.id)}
-                      className={`rounded border border-blue-500/40 bg-blue-950/40 font-semibold text-blue-200 hover:bg-blue-900/50 disabled:opacity-50 whitespace-nowrap transition-colors ${
-                        isStream ? "px-2.5 py-1 text-xs min-h-[30px]" : "px-2 py-0.5 text-[10px]"
-                      }`}
+                      className="rounded border border-blue-500/40 bg-blue-950/40 px-2 py-0.5 text-[10px] font-semibold text-blue-200 hover:bg-blue-900/50 disabled:opacity-50 whitespace-nowrap transition-colors"
                       title="Retry this goal session"
                     >
                       ↺ Retry
@@ -1857,9 +1897,7 @@ function GoalCardItem({
                   <button
                     type="button"
                     onClick={() => onOpenSession(latest.id)}
-                    className={`rounded bg-amber-600 font-semibold text-white hover:bg-amber-500 whitespace-nowrap transition-colors ${
-                      isStream ? "px-3 py-1 text-xs min-h-[30px]" : "px-2 py-0.5 text-[10px]"
-                    }`}
+                    className="rounded bg-amber-600 px-2 py-0.5 text-[10px] font-semibold text-white hover:bg-amber-500 whitespace-nowrap transition-colors"
                   >
                     🔍 Review
                   </button>
@@ -1872,9 +1910,7 @@ function GoalCardItem({
                     type="button"
                     disabled={isStarting}
                     onClick={() => onStartSession(latest.id)}
-                    className={`rounded border border-blue-500/40 bg-blue-950/40 font-semibold text-blue-200 hover:bg-blue-900/50 disabled:opacity-50 whitespace-nowrap transition-colors ${
-                      isStream ? "px-2.5 py-1 text-xs min-h-[30px]" : "px-2 py-0.5 text-[10px]"
-                    }`}
+                      className="rounded border border-blue-500/40 bg-blue-950/40 px-2 py-0.5 text-[10px] font-semibold text-blue-200 hover:bg-blue-900/50 disabled:opacity-50 whitespace-nowrap transition-colors"
                     title="Retry this goal session"
                   >
                     ↺ Retry
@@ -1888,9 +1924,7 @@ function GoalCardItem({
                         onOpenSession(latest.id)
                       }
                     }}
-                    className={`rounded bg-yellow-600 font-semibold text-white hover:bg-yellow-500 whitespace-nowrap transition-colors ${
-                      isStream ? "px-3 py-1 text-xs min-h-[30px]" : "px-2 py-0.5 text-[10px]"
-                    }`}
+                    className="rounded bg-yellow-600 px-2 py-0.5 text-[10px] font-semibold text-white hover:bg-yellow-500 whitespace-nowrap transition-colors"
                   >
                     💬 Input
                   </button>
@@ -1903,9 +1937,7 @@ function GoalCardItem({
                     type="button"
                     disabled={isStarting}
                     onClick={() => onStartSession(latest.id)}
-                    className={`rounded bg-red-600 font-semibold text-white hover:bg-red-500 disabled:opacity-50 whitespace-nowrap transition-colors ${
-                      isStream ? "px-3 py-1 text-xs min-h-[30px]" : "px-2 py-0.5 text-[10px]"
-                    }`}
+                    className="rounded bg-red-600 px-2 py-0.5 text-[10px] font-semibold text-white hover:bg-red-500 disabled:opacity-50 whitespace-nowrap transition-colors"
                   >
                     ↺ Retry
                   </button>
@@ -1913,9 +1945,7 @@ function GoalCardItem({
                     <button
                       type="button"
                       onClick={() => onNewRun(card)}
-                      className={`rounded border border-gray-700 bg-gray-800 text-gray-300 hover:bg-gray-700 whitespace-nowrap transition-colors ${
-                        isStream ? "px-2.5 py-1 text-xs min-h-[30px]" : "px-1.5 py-0.5 text-[10px]"
-                      }`}
+                      className="rounded border border-gray-700 bg-gray-800 px-1.5 py-0.5 text-[10px] text-gray-300 hover:bg-gray-700 whitespace-nowrap transition-colors"
                       title="Launch follow-up run on this goal"
                     >
                       + Run
@@ -1928,12 +1958,10 @@ function GoalCardItem({
                 <button
                   type="button"
                   onClick={() => onNewRun(card)}
-                  className={`rounded border border-emerald-500/40 bg-emerald-950/30 text-emerald-300 hover:bg-emerald-900/40 whitespace-nowrap transition-colors ${
-                    isStream ? "px-3 py-1 text-xs font-semibold min-h-[30px]" : "px-1.5 py-0.5 text-[10px]"
-                  }`}
+                  className="rounded border border-emerald-500/40 bg-emerald-950/30 px-1.5 py-0.5 text-[10px] text-emerald-300 hover:bg-emerald-900/40 whitespace-nowrap transition-colors"
                   title="Launch follow-up run"
                 >
-                  {isStream ? "+ Follow-up" : "+ Run"}
+                  + Run
                 </button>
               )}
 
@@ -1945,9 +1973,7 @@ function GoalCardItem({
                     if (onOpenTerminal) onOpenTerminal(tid)
                     else useTerminalStore.getState().setActiveTerminalId(tid)
                   }}
-                  className={`rounded border border-gray-700 bg-gray-800 font-mono text-gray-300 hover:bg-gray-700 whitespace-nowrap transition-colors ${
-                    isStream ? "px-2.5 py-1 text-xs min-h-[30px]" : "px-1.5 py-0.5 text-[10px]"
-                  }`}
+                  className="rounded border border-gray-700 bg-gray-800 px-1.5 py-0.5 text-[10px] font-mono text-gray-300 hover:bg-gray-700 whitespace-nowrap transition-colors"
                 >
                   &gt;_ Term
                 </button>
@@ -1958,9 +1984,7 @@ function GoalCardItem({
                   type="button"
                   disabled={isArchiving}
                   onClick={() => onArchiveCard(card)}
-                  className={`rounded border border-gray-700/80 bg-gray-800/80 text-gray-400 hover:border-gray-600 hover:bg-gray-700 hover:text-gray-200 disabled:opacity-50 whitespace-nowrap transition-colors ${
-                    isStream ? "px-2 py-1 text-xs min-h-[30px]" : "px-1.5 py-0.5 text-[10px]"
-                  }`}
+                  className="rounded border border-gray-700/80 bg-gray-800/80 px-1.5 py-0.5 text-[10px] text-gray-400 hover:border-gray-600 hover:bg-gray-700 hover:text-gray-200 disabled:opacity-50 whitespace-nowrap transition-colors"
                   title="Archive goal"
                   aria-label="Archive goal"
                 >

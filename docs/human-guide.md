@@ -93,6 +93,8 @@ Choose a layout in the desktop header or under **Menu → Layout** on mobile and
 
 **Mobile** keeps live tabs above the conversation. Tap a tab to open it full screen or **+ Tab** to start a session. The bottom bar has **Control**, **Goals**, **Services**, and **Hold**. Tap the camera beside the Control input to upload a photo and post an attachment to the selected workstream.
 
+<p><img src="assets/rdc-mobile-goals.png" alt="Mobile Goals with inset stream cards and controls" width="300" /></p>
+
 ### Find active workstreams
 
 Select **Active** in the sidebar or **Active only** in the mobile or kiosk workstream picker. RDC checks all visible collections for running terminals, services, commands and active agents. Turn the filter off to return to the selected collection. Choosing a collection exits Active mode. Failed sessions appear under **Errors**.
@@ -192,6 +194,8 @@ RDC organizes work around **Goal Sessions** within dedicated Workstream channels
 **Stream** opens by default. Select a goal title to open the run, or **Details** to see its actions and evidence. Work needing a decision appears first. Each group shows the most recently updated goals first.
 
 On desktop and kiosk, **Board** lets you compare the groups side by side. RDC remembers the view in your browser. Both views use the same filters.
+
+![The Goals Board groups cards by work state](assets/rdc-desktop-board.png)
 
 | Group | What it includes |
 |---|---|

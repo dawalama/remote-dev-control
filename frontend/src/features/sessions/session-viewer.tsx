@@ -158,6 +158,7 @@ export function SessionViewer({
   const [approvals, setApprovals] = useState<SessionApproval[]>([])
   const [guidance, setGuidance] = useState("")
   const [showMoreActions, setShowMoreActions] = useState(false)
+  const [showAllNextSteps, setShowAllNextSteps] = useState(false)
   const [terminalGeneration, setTerminalGeneration] = useState(0)
   const [retryProvider, setRetryProvider] = useState("orchestrated")
   const startingStagedRef = useRef(false)
@@ -696,9 +697,6 @@ export function SessionViewer({
     : session.status === "failed" ? "bg-red-500"
     : "bg-purple-400"
 
-  const duration = session.completed_at
-    ? formatDuration(new Date(session.created_at), new Date(session.completed_at))
-    : `Updated ${formatAge(session.updated_at)}`
   const hasGitEvidence = evidence.some((item) => item.evidence_type === "git")
   const hasPassingVerification = evidence.some((item) => item.evidence_type === "verification" && item.data.exit_code === 0)
   const criteriaResolved = criteria.every((criterion) => ["passed", "waived"].includes(criterion.status))
@@ -713,14 +711,19 @@ export function SessionViewer({
   const runnableVerificationCommand = verificationCommand.trim() || session.verification_command
   const activeBlocker = session.blocker || gitStatus?.detected_blocker || null
   const changedCount = gitStatus?.changed_files?.length ?? 0
+  const hasReviewActionBar = ["verifying", "completed", "done"].includes(session.status)
+  const suggestedNextSteps = (gitStatus?.suggested_next_steps ?? []).filter((step) =>
+    !(hasReviewActionBar && gitStatus?.dirty && step.kind === "host_commit")
+    && !(hasReviewActionBar && needsImplementationEvidence && step.kind === "host_verify"),
+  )
 
   return (
     <div className="flex-1 flex flex-col min-h-0 rounded-lg overflow-hidden bg-gray-950">
       {/* 1. Compact Session Header Bar (wraps cleanly on mobile so title & actions stay visible) */}
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 px-3 py-2 bg-gray-800 border-b border-gray-700 flex-shrink-0">
-        <button onClick={onClose} className="text-xs text-blue-400 hover:text-blue-300 flex-shrink-0 py-0.5">← Goals</button>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3 bg-gray-900 border-b border-gray-800 flex-shrink-0">
+        <button onClick={onClose} className="min-h-10 rounded-md px-3 text-sm text-blue-300 hover:bg-gray-800 flex-shrink-0">← Goals</button>
         <span className={`w-2 h-2 rounded-full flex-shrink-0 ${statusColor}`} />
-        <span className="text-xs font-medium text-gray-100 truncate flex-1 min-w-[140px]" title={session.description}>{shortDesc}</span>
+        <span className="text-sm font-medium text-gray-100 truncate flex-1 min-w-[140px]" title={session.description}>{shortDesc}</span>
         <span className={`rounded px-1.5 py-0.5 text-[10px] font-medium flex-shrink-0 ${
           activeBlocker ? "bg-amber-500/20 text-amber-300 border border-amber-500/30" : "bg-gray-700 text-gray-300"
         }`}>
@@ -731,54 +734,11 @@ export function SessionViewer({
             📦 Archived
           </span>
         )}
-        {session.loop && (
-          <span
-            className={`rounded border px-1.5 py-0.5 text-[10px] font-mono flex-shrink-0 ${
-              session.loop.status === "passed"
-                ? "border-emerald-500/40 bg-emerald-500/20 text-emerald-300"
-                : session.loop.status === "stalled" || session.loop.status === "budget_exhausted" || session.loop.status === "unverified"
-                  ? "border-amber-500/40 bg-amber-500/20 text-amber-300"
-                  : "border-blue-500/40 bg-blue-500/20 text-blue-300"
-            }`}
-            title={session.loop.last_summary || "Autonomous verify-and-retry loop status"}
-          >
-            {session.loop.status === "passed"
-              ? `✓ Verified (${session.loop.round || 1}/${session.loop.max_rounds || 1})`
-              : session.loop.status === "stalled"
-                ? `⚠️ Stalled (${session.loop.round || 1}/${session.loop.max_rounds || 1})`
-                : session.loop.status === "budget_exhausted"
-                  ? `⏱ ${session.loop.round || 1}/${session.loop.max_rounds || 1} rounds`
-                  : session.loop.status === "unverified"
-                    ? "Checks not run"
-                    : `↻ Round ${session.loop.round || 1}/${session.loop.max_rounds || 1}`}
-          </span>
-        )}
         <span className="text-[10px] text-gray-400 flex-shrink-0">{session.project}</span>
-        {session.recipe_name && (
-          <span
-            className="rounded border border-blue-800/50 bg-blue-950/50 px-1.5 py-0.5 text-[10px] text-blue-200 flex-shrink-0"
-            title={`Recipe: ${session.recipe_name} · Routing: ${session.routing_profile || "balanced"}`}
-          >
-            {session.recipe_icon || "⚡"} {session.recipe_name}
-          </span>
-        )}
-        {session.worktree_branch ? (
-          <span
-            className="rounded border border-indigo-800/50 bg-indigo-950/50 px-1.5 py-0.5 text-[10px] font-mono text-indigo-300 flex-shrink-0"
-            title={`Worktree: ${session.worktree_path || session.worktree_branch}`}
-          >
-            ⎇ {session.worktree_branch}
-          </span>
-        ) : session.worktree_mode === "direct" ? (
-          <span className="rounded bg-gray-800 px-1.5 py-0.5 text-[10px] font-mono text-gray-400 flex-shrink-0" title="Direct repository checkout">
-            📁 direct
-          </span>
-        ) : null}
-        <span className="text-[10px] text-gray-500 flex-shrink-0">{duration}</span>
         {terminalId && (
           <button
             onClick={() => setShowTerminal((v) => !v)}
-            className={`rounded px-2 py-0.5 text-[10px] font-mono transition-colors ${
+            className={`min-h-9 rounded-md px-3 text-xs font-medium transition-colors ${
               showTerminal || session.status === "waiting" || session.control_owner === "human"
                 ? "bg-blue-600 text-white"
                 : "border border-gray-600 bg-gray-900 text-gray-300 hover:bg-gray-700"
@@ -792,7 +752,7 @@ export function SessionViewer({
           <button onClick={takeControl} className="rounded bg-yellow-600/20 px-2 py-0.5 text-[10px] text-yellow-300">Take control</button>
         )}
         {session.status === "pending" && (
-          <button onClick={retry} className="text-[10px] px-2 py-0.5 rounded bg-yellow-600/20 text-yellow-400 hover:bg-yellow-600/30 flex-shrink-0">
+          <button onClick={retry} className="min-h-9 rounded-md bg-yellow-600/20 px-3 text-xs text-yellow-300 hover:bg-yellow-600/30 flex-shrink-0">
             Start
           </button>
         )}
@@ -1025,25 +985,9 @@ export function SessionViewer({
 
       {/* 3. Sleek 1-Click Host Action Bar (Git, Verification, Acceptance) */}
       {["verifying", "completed", "done"].includes(session.status) && (
-        <div className="border-b border-gray-800 bg-gray-900/90 px-3 py-2 flex-shrink-0 space-y-2">
+        <div className="border-b border-gray-800 bg-gray-900/90 px-4 py-3 flex-shrink-0 space-y-3">
           <div className="flex flex-wrap items-center gap-2 text-[11px]">
-            {/* Live Git Status Pill */}
-            {gitStatus?.has_git && (
-              <div className="flex items-center gap-1.5 rounded border border-gray-700 bg-gray-950 px-2 py-1 text-[10px]">
-                <span className={`h-1.5 w-1.5 rounded-full ${gitStatus.dirty ? "bg-amber-400" : "bg-emerald-400"}`} />
-                <span className="font-mono text-gray-300">{gitStatus.branch || "main"}</span>
-                <span className="text-gray-600">·</span>
-                <span className={gitStatus.dirty ? "text-amber-300 font-medium" : "text-emerald-300"}>
-                  {gitStatus.dirty ? `${changedCount} uncommitted file${changedCount === 1 ? "" : "s"}` : `Committed (${gitStatus.head || "clean"})`}
-                </span>
-                <span className="text-gray-600">·</span>
-                <span className="text-gray-500" title={gitStatus.remote_url || "No git remote configured"}>
-                  {gitStatus.has_remote ? `Remote: ${gitStatus.remote_name}` : "Local repo only (no remote)"}
-                </span>
-              </div>
-            )}
-
-            <div className="ml-auto flex flex-wrap items-center gap-1.5">
+            <div className="ml-auto flex flex-wrap items-center gap-2">
               {/* 1-Click Host Commit Button */}
               {gitStatus?.dirty && (
                 <button
@@ -1051,9 +995,9 @@ export function SessionViewer({
                     if (showCommitBox) setShowCommitBox(false)
                     else openCommitBox()
                   }}
-                  className="rounded bg-blue-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-blue-500"
+                  className="min-h-9 rounded-md border border-gray-700 px-2.5 text-xs font-medium text-gray-200 hover:bg-gray-800"
                 >
-                  ✓ Commit Changes ({changedCount})
+                  ✓ Commit ({changedCount})
                 </button>
               )}
 
@@ -1062,10 +1006,10 @@ export function SessionViewer({
                 <button
                   disabled={spawningChild !== null}
                   onClick={() => { void handleRunCrossModelReview() }}
-                  className="rounded border border-purple-700/60 bg-purple-950/40 px-2.5 py-1 text-[11px] font-medium text-purple-200 hover:bg-purple-900/50 disabled:opacity-40"
+                  className="min-h-9 rounded-md border border-gray-700 px-2.5 text-xs font-medium text-gray-300 hover:bg-gray-800 disabled:opacity-40"
                   title="Spawn an independent cross-model Code Review session on this diff"
                 >
-                  {spawningChild === "review" ? "Starting Review…" : "🔍 Cross-Model Review"}
+                  {spawningChild === "review" ? "Starting…" : "Review diff"}
                 </button>
               )}
 
@@ -1074,10 +1018,10 @@ export function SessionViewer({
                 <button
                   disabled={spawningChild !== null}
                   onClick={() => { void handleExecutePlan() }}
-                  className="rounded border border-blue-600/60 bg-blue-950/50 px-2.5 py-1 text-[11px] font-medium text-blue-200 hover:bg-blue-900/50 disabled:opacity-40"
+                  className="min-h-9 rounded-md border border-gray-700 px-2.5 text-xs font-medium text-gray-300 hover:bg-gray-800 disabled:opacity-40"
                   title="Promote this plan into a bounded coding Session inheriting its findings"
                 >
-                  {spawningChild === "plan" ? "Launching…" : "⚡ Execute Plan"}
+                  {spawningChild === "plan" ? "Launching…" : "Execute plan"}
                 </button>
               )}
 
@@ -1092,13 +1036,13 @@ export function SessionViewer({
                     }
                     void verify()
                   }}
-                  className={`rounded px-2.5 py-1 text-[11px] font-medium border transition-colors ${
+                  className={`min-h-9 rounded-md px-2.5 text-xs font-medium border transition-colors ${
                     hasPassingVerification
                       ? "border-emerald-700/60 bg-emerald-950/30 text-emerald-300 hover:bg-emerald-900/40"
                       : "border-gray-600 bg-gray-800 text-gray-200 hover:bg-gray-700"
                   }`}
                 >
-                  {verifyingEvidence ? "Running Checks…" : hasPassingVerification ? "✓ Checks Passed" : "▶ Run Checks"}
+                  {verifyingEvidence ? "Checking…" : hasPassingVerification ? "Rerun checks" : "Run checks"}
                 </button>
               )}
 
@@ -1106,7 +1050,7 @@ export function SessionViewer({
               {["verifying", "waiting", "failed"].includes(session.status) && (
                 <button
                   onClick={() => { void markDone(false) }}
-                  className={`rounded px-3 py-1 text-[11px] font-semibold text-white transition-colors ${
+                  className={`min-h-9 rounded-md px-3 text-xs font-semibold text-white transition-colors ${
                     canComplete
                       ? "bg-emerald-600 hover:bg-emerald-500"
                       : "bg-emerald-700/80 hover:bg-emerald-600"
@@ -1124,7 +1068,7 @@ export function SessionViewer({
               {/* Toggle extra review tools (screenshots, custom check command, criteria) */}
               <button
                 onClick={() => setShowReviewTools((v) => !v)}
-                className="rounded border border-gray-700 bg-gray-950 px-2 py-1 text-[10px] text-gray-400 hover:text-gray-200"
+                className="min-h-9 rounded-md px-2 text-xs text-gray-400 hover:bg-gray-800 hover:text-gray-200"
               >
                 {showReviewTools ? "Hide Options ▴" : "Options ▾"}
               </button>
@@ -1397,7 +1341,7 @@ export function SessionViewer({
 
       {/* 5. Bottom Contextual Next Steps Dock (1-Click Chips + Compact Follow-up Input) */}
       {["verifying", "completed", "done", "failed", "cancelled"].includes(session.status) && (
-        <div className="border-t border-gray-800 bg-gray-900/95 px-3 py-2 flex-shrink-0 space-y-2">
+        <div className="border-t border-gray-800 bg-gray-900/95 px-4 py-3 flex-shrink-0 space-y-3">
           {/* 1-Click Suggested Next-Step Chips */}
           <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
             <span className="text-[10px] font-medium uppercase tracking-wider text-gray-500 flex-shrink-0 mr-1">Next steps:</span>
@@ -1409,7 +1353,9 @@ export function SessionViewer({
                 ⚠️ {gitStatus.decision_triage.blocker_type.value.replace(/_/g, " ")}
               </span>
             )}
-            {gitStatus?.suggested_next_steps && gitStatus.suggested_next_steps.map((step) => (
+            {suggestedNextSteps
+              .filter((_, index) => showAllNextSteps || index < 2)
+              .map((step) => (
                 <button
                   key={step.id}
                   disabled={sendingInstruction || committingGit || verifyingEvidence}
@@ -1435,6 +1381,12 @@ export function SessionViewer({
                   {step.label}
                 </button>
               ))}
+            {suggestedNextSteps.length > 2 && (
+              <button type="button" onClick={() => setShowAllNextSteps((value) => !value)}
+                className="min-h-8 flex-shrink-0 rounded-md px-2.5 text-xs text-gray-400 hover:bg-gray-800 hover:text-gray-200">
+                {showAllNextSteps ? "Fewer" : `More (${suggestedNextSteps.length - 2})`}
+              </button>
+            )}
               {["completed", "done"].includes(session.status) && (
                 continuation ? (
                   <button
@@ -1455,7 +1407,7 @@ export function SessionViewer({
             </div>
 
           {/* Compact Single-Line Follow-Up Bar */}
-          <div className="flex items-center gap-2">
+          <div className="flex flex-col gap-2 sm:flex-row">
             <input
               value={nextInstruction}
               onChange={(event) => setNextInstruction(event.target.value)}
@@ -1466,12 +1418,12 @@ export function SessionViewer({
                 }
               }}
               placeholder="Ask the agent to iterate, refine code, or fix another issue in this session…"
-              className="min-w-0 flex-1 rounded border border-gray-700 bg-gray-950 px-3 py-1.5 text-xs text-gray-200 placeholder-gray-500 focus:border-blue-500 focus:outline-none"
+              className="min-h-10 min-w-0 flex-1 rounded-md border border-gray-700 bg-gray-950 px-3 py-2 text-sm text-gray-200 placeholder-gray-500 focus:border-blue-500 focus:outline-none"
             />
             <button
               disabled={sendingInstruction || !nextInstruction.trim()}
               onClick={() => { void instructCurrentSession() }}
-              className="rounded bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-500 disabled:opacity-40"
+              className="min-h-10 rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-500 disabled:opacity-40"
             >
               {sendingInstruction ? "Running…" : "Send Follow-Up"}
             </button>
@@ -1648,7 +1600,7 @@ function SessionTabs({
   return (
     <div className={compact ? "" : "flex-1 flex flex-col min-h-0"}>
       {/* Tab bar */}
-      <div className="flex items-center gap-1 px-3 pt-1 flex-shrink-0 border-b border-gray-800">
+      <div className="flex flex-wrap items-center gap-1.5 px-4 py-2 flex-shrink-0 border-b border-gray-800">
         {(["artifact", "summary", "timeline", "log"] as const).map((t) => (
           <button
             key={t}
@@ -1657,16 +1609,16 @@ function SessionTabs({
               if (t === "timeline" && events === null) loadEvents()
               if (t === "log" && log === null) loadLog()
             }}
-            className={`px-2.5 py-1.5 text-[11px] font-medium border-b-2 transition-colors ${
+            className={`min-h-10 px-3 text-sm font-medium border-b-2 transition-colors ${
               tab === t ? "border-blue-500 text-white" : "border-transparent text-gray-500 hover:text-gray-300"
             }`}
           >
             {t === "artifact"
               ? (showingFollowup ? "This run" : "Review")
               : t === "summary"
-                ? "Details & Evidence"
+                ? "Summary"
                 : t === "log"
-                  ? "Raw log"
+                  ? "Log"
                   : (
                     <span className="inline-flex items-center gap-1.5">
                       Timeline
@@ -1683,12 +1635,12 @@ function SessionTabs({
           </span>
         )}
         {runCount > 1 && onSelectRun && (
-          <div className="ml-auto flex items-center gap-1">
+          <div className="ml-auto flex items-center gap-2">
             <button
               type="button"
               disabled={activeRun === 0}
               onClick={() => onSelectRun(activeRun - 1)}
-              className="rounded border border-gray-700 px-1.5 py-0.5 text-[10px] text-gray-300 disabled:opacity-30"
+              className="min-h-9 rounded-md border border-gray-700 px-3 text-xs text-gray-300 disabled:opacity-30"
             >
               Previous run
             </button>
@@ -1701,7 +1653,7 @@ function SessionTabs({
               type="button"
               disabled={activeRun >= runCount - 1}
               onClick={() => onSelectRun(activeRun + 1 >= runCount - 1 ? null : activeRun + 1)}
-              className="rounded border border-gray-700 px-1.5 py-0.5 text-[10px] text-gray-300 disabled:opacity-30"
+              className="min-h-9 rounded-md border border-gray-700 px-3 text-xs text-gray-300 disabled:opacity-30"
             >
               Next run
             </button>
@@ -1817,25 +1769,6 @@ function apiErrorDetail(error: unknown, fallback: string): string {
 }
 
 // ── Helpers ──
-
-function formatAge(iso: string): string {
-  const diff = Date.now() - new Date(iso).getTime()
-  const mins = Math.floor(diff / 60000)
-  if (mins < 1) return "just now"
-  if (mins < 60) return `${mins}m`
-  const hours = Math.floor(mins / 60)
-  if (hours < 24) return `${hours}h`
-  return `${Math.floor(hours / 24)}d`
-}
-
-function formatDuration(start: Date, end: Date): string {
-  const diff = end.getTime() - start.getTime()
-  const secs = Math.floor(diff / 1000)
-  if (secs < 60) return `${secs}s`
-  const mins = Math.floor(secs / 60)
-  if (mins < 60) return `${mins}m ${secs % 60}s`
-  return `${Math.floor(mins / 60)}h ${mins % 60}m`
-}
 
 function statusLabel(status: SessionStatusValue): string {
   return ({ pending: "Queued", proposed: "Staged", running: "Working", waiting: "Needs you", verifying: "Ready for review", done: "Completed", completed: "Completed", failed: "Failed", cancelled: "Cancelled" })[status]

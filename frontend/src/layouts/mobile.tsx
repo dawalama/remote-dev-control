@@ -470,13 +470,15 @@ export function MobileLayout() {
               </div>
             )}
             {viewingSessionId ? (
-              <SessionViewer
-                key={viewingSessionId}
-                sessionId={viewingSessionId}
-                onClose={closeSessionViewer}
-              />
+              <div className="flex-1 min-h-0 p-3">
+                <SessionViewer
+                  key={viewingSessionId}
+                  sessionId={viewingSessionId}
+                  onClose={closeSessionViewer}
+                />
+              </div>
             ) : (
-              <div className="flex-1 overflow-y-auto min-h-0">
+              <div className="flex-1 overflow-y-auto min-h-0 p-3">
                 <SessionsCard onOpenTerminal={(id) => setTerminalOverlayId(id)} />
               </div>
             )}
