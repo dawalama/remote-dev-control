@@ -204,8 +204,8 @@ export function DesktopLayout() {
 
   return (
     <div className="h-app flex flex-col bg-gray-900 text-gray-100 overflow-hidden">
-      <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-gray-800 px-3 py-2">
-        <div className="flex items-baseline gap-2 whitespace-nowrap">
+      <header className="flex shrink-0 items-center justify-between gap-3 border-b border-gray-800 px-4 py-2">
+        <div className="flex shrink-0 items-baseline gap-2 whitespace-nowrap">
           <h1 className="text-sm font-bold tracking-tight">Remote Ctrl</h1>
           <span
             className={`font-mono text-xs ${versionMismatch ? "text-amber-400" : "text-gray-400"}`}
@@ -218,7 +218,7 @@ export function DesktopLayout() {
             HomeBase {connected ? "connected" : "offline"}
           </span>
         </div>
-        <div className="flex flex-wrap items-center gap-1">
+        <div className="flex min-w-0 items-center gap-1">
           <SessionErrors />
           <HoldToTalk key={activeChannelId} transcript={voiceIndicator} onTranscript={submitTranscript} />
           <Button variant="utility" size="toolbar" onClick={toggleCommandPalette} aria-label="Search projects" title="Search projects (⌘K)">

@@ -28,7 +28,7 @@ export function HoldToTalk({ onTranscript, transcript, dictation }: Props) {
         aria-label={label}
         title={`${label} · ${hint} · Slide left to cancel`}
         disabled={busy}
-        className={`touch-none select-none ${dictation ? "min-h-11 px-2" : ""} ${recording
+        className={`touch-none select-none ${dictation ? "min-h-11 px-2" : "px-3"} ${recording
           ? ptt.cancelling ? "bg-amber-400 text-black" : "bg-red-700 text-white"
           : ""}`}
       >

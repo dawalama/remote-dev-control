@@ -12,7 +12,7 @@ const buttonVariants = cva(
         // Primary action, utility action, and persistent toggle share toolbar sizing.
         action: "bg-[var(--t-accent)] text-[var(--action-ink)] hover:brightness-110",
         utility: "text-[var(--t-text2)] hover:bg-[var(--t-surface2)] hover:text-[var(--t-text)]",
-        toggle: "text-[var(--t-text2)] hover:bg-[var(--t-surface2)] aria-pressed:bg-[var(--t-surface3)] aria-pressed:text-[var(--t-text)] aria-pressed:shadow-sm",
+        toggle: "text-[var(--t-text2)] hover:bg-[var(--t-surface2)] aria-pressed:bg-blue-600/20 aria-pressed:text-blue-200 aria-pressed:shadow-sm",
         default: "bg-primary text-primary-foreground hover:bg-primary/90",
         destructive:
           "bg-destructive text-white hover:bg-destructive/90 focus-visible:ring-destructive/20 dark:focus-visible:ring-destructive/40 dark:bg-destructive/60",
