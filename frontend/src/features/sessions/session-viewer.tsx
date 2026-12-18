@@ -691,12 +691,6 @@ export function SessionViewer({
   const terminalId = session.terminal_ids[0] || null
   const shortDesc = session.description.split(/[.\n]/)[0].slice(0, 120) || "Untitled"
 
-  const statusColor = session.status === "running" ? "bg-blue-500 animate-pulse"
-    : session.status === "waiting" ? "bg-yellow-500 animate-pulse"
-    : ["done", "completed"].includes(session.status) ? "bg-green-500"
-    : session.status === "failed" ? "bg-red-500"
-    : "bg-purple-400"
-
   const hasGitEvidence = evidence.some((item) => item.evidence_type === "git")
   const hasPassingVerification = evidence.some((item) => item.evidence_type === "verification" && item.data.exit_code === 0)
   const criteriaResolved = criteria.every((criterion) => ["passed", "waived"].includes(criterion.status))
@@ -722,7 +716,6 @@ export function SessionViewer({
       {/* 1. Compact Session Header Bar (wraps cleanly on mobile so title & actions stay visible) */}
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3 bg-gray-900 border-b border-gray-800 flex-shrink-0">
         <button onClick={onClose} className="min-h-10 rounded-md px-3 text-sm text-blue-300 hover:bg-gray-800 flex-shrink-0">← Goals</button>
-        <span className={`w-2 h-2 rounded-full flex-shrink-0 ${statusColor}`} />
         <span className="text-sm font-medium text-gray-100 truncate flex-1 min-w-[140px]" title={session.description}>{shortDesc}</span>
         <span className={`rounded px-1.5 py-0.5 text-[10px] font-medium flex-shrink-0 ${
           activeBlocker ? "bg-amber-500/20 text-amber-300 border border-amber-500/30" : "bg-gray-700 text-gray-300"
@@ -733,20 +726,6 @@ export function SessionViewer({
           <span className="rounded border border-gray-600 bg-gray-700/60 px-1.5 py-0.5 text-[10px] font-medium text-gray-300 flex-shrink-0">
             📦 Archived
           </span>
-        )}
-        <span className="text-[10px] text-gray-400 flex-shrink-0">{session.project}</span>
-        {terminalId && (
-          <button
-            onClick={() => setShowTerminal((v) => !v)}
-            className={`min-h-9 rounded-md px-3 text-xs font-medium transition-colors ${
-              showTerminal || session.status === "waiting" || session.control_owner === "human"
-                ? "bg-blue-600 text-white"
-                : "border border-gray-600 bg-gray-900 text-gray-300 hover:bg-gray-700"
-            }`}
-            title="Toggle Live PTY Terminal fallback"
-          >
-            &gt;_ {showTerminal ? "Hide Terminal" : "Live Terminal"}
-          </button>
         )}
         {["running", "waiting"].includes(session.status) && session.control_owner !== "human" && (
           <button onClick={takeControl} className="rounded bg-yellow-600/20 px-2 py-0.5 text-[10px] text-yellow-300">Take control</button>
@@ -806,6 +785,14 @@ export function SessionViewer({
           <button onClick={() => setShowMoreActions((value) => !value)} className="rounded px-2 py-1 text-sm text-gray-500 hover:bg-gray-700 hover:text-gray-200" aria-label="More session actions">•••</button>
           {showMoreActions && (
             <div className="absolute right-0 top-full z-20 mt-1 min-w-40 rounded border border-gray-700 bg-gray-800 p-1 shadow-xl">
+              {terminalId && (
+                <button
+                  onClick={() => { setShowMoreActions(false); setShowTerminal((value) => !value) }}
+                  className="w-full rounded px-2 py-1.5 text-left text-xs text-gray-200 hover:bg-gray-700"
+                >
+                  {showTerminal ? "Hide terminal" : "Live terminal"}
+                </button>
+              )}
               {isOpen && (
                 <button onClick={() => { setShowMoreActions(false); setConfirmCancel(true) }} className="w-full rounded px-2 py-1.5 text-left text-xs text-red-400 hover:bg-gray-700">
                   {session.status === "pending" ? "Cancel goal" : "Stop goal"}
