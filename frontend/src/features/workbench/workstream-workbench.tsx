@@ -330,7 +330,7 @@ export function WorkstreamWorkbench({
             const tabKey = `term:${term.id}`
             const isActive = resolvedTab === tabKey
             const meta = tabLabels.get(term.id) ?? describeTerminalTab(term)
-            const dotClass = term.waiting_for_input
+            const dotClass = term.status === "error" ? "bg-red-500" : term.waiting_for_input
               ? "bg-amber-400 animate-pulse"
               : term.status === "running"
                 ? "bg-emerald-400"
@@ -361,7 +361,7 @@ export function WorkstreamWorkbench({
                   ) : (
                     <TerminalSquare className="w-3.5 h-3.5 text-gray-400 flex-shrink-0" />
                   )}
-                  <span className="truncate max-w-[120px]">{meta.label}</span>
+                  <span className="truncate max-w-[120px]">{meta.label}{term.status === "error" && " · Error"}</span>
                   {showProjectTag && (
                     <span className="text-[10px] text-gray-500 truncate max-w-[80px]">
                       {term.project}

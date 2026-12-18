@@ -2197,6 +2197,17 @@ async def spawn_agent(req: SpawnRequest, request: Request):
         raise HTTPException(status_code=400, detail=str(e))
 
 
+@app.post("/agents/{project}/clear-error")
+async def clear_agent_error(project: str):
+    """Clear a failed agent record without stopping a running process."""
+    if not agent_manager or not agent_manager.get(project):
+        raise HTTPException(404, "Agent not found")
+    if not agent_manager.clear_error(project):
+        raise HTTPException(409, "Agent is no longer an inactive failure")
+    await get_state_machine()._broadcast_state()
+    return {"success": True}
+
+
 @app.post("/agents/{project}/stop")
 async def stop_agent(project: str, force: bool = False):
     """Stop an agent."""
@@ -7296,13 +7307,28 @@ async def get_terminal(session_id: str):
     }
 
 
+@app.delete("/terminals/{session_id}/error")
+async def remove_failed_terminal(session_id: str):
+    """Remove a failed terminal only when there is no process or relay attached."""
+    from .terminal import TerminalStatus, get_terminal_manager
+
+    session = get_terminal_manager().get(session_id)
+    if not session:
+        raise HTTPException(404, "Terminal not found")
+    if (
+        session.status != TerminalStatus.ERROR or session.pid is not None
+        or session.relay_name or session.fd is not None
+    ):
+        raise HTTPException(409, "Terminal is no longer an inactive failure")
+    return await destroy_terminal(session_id)
+
+
 @app.delete("/terminals/{session_id}")
 async def destroy_terminal(session_id: str):
     """Destroy a terminal session."""
     from .terminal import get_terminal_manager
 
     tm = get_terminal_manager()
-    # Get project name before destroying
     session = tm.get(session_id)
     project_name = session.project if session else session_id.removeprefix("term-")
     success = tm.destroy(session_id)
@@ -13092,6 +13118,18 @@ async def list_channel_messages(channel_id: str, limit: int = 50, before: str | 
         }
         for m in messages
     ]
+
+
+@app.delete("/channels/{channel_id}/messages")
+async def clear_channel_messages(channel_id: str, through_id: str = Body(embed=True, min_length=1)):
+    """Clear this workstream's shared Control log through a confirmed message."""
+    from .channel_manager import get_channel_manager
+
+    cleared = get_channel_manager().clear_messages(channel_id, through_id)
+    if not cleared:
+        raise HTTPException(409, "Log changed. Refresh and try again.")
+    await get_state_machine()._broadcast_event("channel_message", {"channel_id": channel_id})
+    return {"cleared": cleared}
 
 
 @app.post("/channels/{channel_id}/messages")

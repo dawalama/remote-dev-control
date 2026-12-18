@@ -312,6 +312,14 @@ export function SessionsCard({
   const setNeedsAttentionCount = useUIStore((s) => s.setNeedsAttentionCount)
   const layout = useUIStore((s) => s.layout)
   const isMobileLayout = layout === "mobile"
+  const [board, setBoard] = useState(() => localStorage.getItem("rdc_goals_view") === "board")
+  const view = {
+    board: !isMobileLayout && board,
+    change: isMobileLayout ? undefined : (next: boolean) => {
+      setBoard(next)
+      localStorage.setItem("rdc_goals_view", next ? "board" : "stream")
+    },
+  }
   const [mobileComposerExpanded, setMobileComposerExpanded] = useState(false)
 
   // System vs Focused Workstream Mode
@@ -1238,6 +1246,7 @@ export function SessionsCard({
 
                         {wsGroup.cards.length > 0 ? (
                           <AttentionColumnsGrid
+                            view={view}
                             needsAttention={wsGroup.needsAttention}
                             running={wsGroup.running}
                             staged={wsGroup.staged}
@@ -1266,6 +1275,7 @@ export function SessionsCard({
                           <span className="text-xs font-medium text-gray-400">Other Goals</span>
                         </div>
                         <AttentionColumnsGrid
+                          view={view}
                           needsAttention={group.orphanCards.filter((card) => card.attention_state === "needs_attention")}
                           running={group.orphanCards.filter((card) => card.attention_state === "running")}
                           staged={group.orphanCards.filter((card) => card.attention_state === "staged")}
@@ -1288,6 +1298,7 @@ export function SessionsCard({
                   </div>
                 ) : (
                   <AttentionColumnsGrid
+                    view={view}
                     needsAttention={group.needsAttention}
                     running={group.running}
                     staged={group.staged}
@@ -1315,6 +1326,7 @@ export function SessionsCard({
       {/* Flat Attention Board Grid (Used in Focused Workstream Mode OR Flat Overview Mode) */}
       {(!isSystemWorkstream || groupBy === "none") && activeGoalCards.length > 0 && (
         <AttentionColumnsGrid
+          view={view}
           needsAttention={needsAttention}
           running={running}
           staged={staged}
@@ -1343,7 +1355,7 @@ export function SessionsCard({
             className="flex items-center gap-1.5 text-xs text-gray-500 hover:text-gray-300 transition-colors"
           >
             <span>{showClosed ? "▾" : "▸"}</span>
-            <span>Closed / Cancelled ({closed.length})</span>
+            <span>Closed · Done and cancelled ({closed.length})</span>
           </button>
           {showClosed && (
             <div className="mt-2 space-y-1.5">
@@ -1404,6 +1416,7 @@ export function SessionsCard({
 }
 
 function AttentionColumnsGrid({
+  view,
   needsAttention,
   running,
   staged,
@@ -1421,6 +1434,7 @@ function AttentionColumnsGrid({
   archivingId,
   archivingAll = false,
 }: {
+  view: { board: boolean; change?: (board: boolean) => void }
   needsAttention: GoalCard[]
   running: GoalCard[]
   staged: GoalCard[]
@@ -1438,459 +1452,82 @@ function AttentionColumnsGrid({
   archivingId?: string | null
   archivingAll?: boolean
 }) {
-  const layout = useUIStore((state) => state.layout)
-  const isMobile = layout === "mobile"
-  const [viewMode, setViewMode] = useState<"stream" | "board">(isMobile ? "stream" : "board")
-  const effectiveViewMode = isMobile ? "stream" : viewMode
-  const [laneFilter, setLaneFilter] = useState<"all" | "needs_attention" | "running" | "staged" | "accepted">("all")
+  const lanes = [
+    { label: "Needs you", cards: needsAttention },
+    { label: "In progress", cards: running },
+    { label: "Staged", cards: staged },
+    { label: "Accepted", cards: accepted },
+  ]
+  const [filter, setFilter] = useState("All")
+  const total = lanes.reduce((sum, lane) => sum + lane.cards.length, 0)
+  if (!total) return null
 
-  const totalCards = needsAttention.length + running.length + staged.length + accepted.length
-
-  const emptyLanes: string[] = []
-  if (needsAttention.length === 0) emptyLanes.push("Needs Attention")
-  if (running.length === 0) emptyLanes.push("Running")
-  if (staged.length === 0) emptyLanes.push("Staged")
-  if (accepted.length === 0) emptyLanes.push("Accepted")
-  const allClear = emptyLanes.length === 4
-  const emptyLanesText =
-    emptyLanes.length > 0 && !allClear
-      ? `${emptyLanes.join(", ")} all clear`
-      : null
-
+  const visible = lanes.filter((lane) => filter === "All" || lane.label === filter)
+  const renderCard = (card: GoalCard) => (
+    <GoalCardItem
+      key={card.id}
+      card={card}
+      isStream={!view.board}
+      onOpenSession={onOpenSession}
+      onStartSession={onStartSession}
+      onNewRun={onNewRun}
+      onSelectWorkstream={onSelectWorkstream}
+      startingSessionId={startingSessionId}
+      onOpenTerminal={onOpenTerminal}
+      providerOptions={providerOptions}
+      onAssignProvider={onAssignProvider}
+      onArchiveCard={onArchiveCard}
+      archivingId={archivingId}
+    />
+  )
   return (
-    <div className="space-y-3">
-      {/* ── Responsive Lane Filter & View Switcher ── */}
-      <div className="flex items-center justify-between gap-2 border-b border-gray-800 pb-2">
-        <div className="flex items-center gap-1.5 overflow-x-auto py-0.5 no-scrollbar flex-1 min-w-0">
-          <button
-            type="button"
-            onClick={() => setLaneFilter("all")}
-            className={`rounded-full px-2.5 py-1 text-xs font-medium whitespace-nowrap flex-shrink-0 transition-all ${
-              laneFilter === "all"
-                ? "bg-blue-600 text-white shadow-sm"
-                : "border border-gray-700 bg-gray-800 text-gray-300 hover:text-white"
-            }`}
-          >
-            All ({totalCards})
-          </button>
-          <button
-            type="button"
-            onClick={() => setLaneFilter("needs_attention")}
-            className={`flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium whitespace-nowrap flex-shrink-0 transition-all ${
-              laneFilter === "needs_attention"
-                ? "bg-amber-600 text-white shadow-sm"
-                : "border border-amber-500/30 bg-amber-950/20 text-amber-300 hover:bg-amber-950/40"
-            }`}
-          >
-            <span className="h-1.5 w-1.5 rounded-full bg-amber-400 animate-pulse" />
-            Attention ({needsAttention.length})
-          </button>
-          <button
-            type="button"
-            onClick={() => setLaneFilter("running")}
-            className={`flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium whitespace-nowrap flex-shrink-0 transition-all ${
-              laneFilter === "running"
-                ? "bg-blue-600 text-white shadow-sm"
-                : "border border-blue-500/30 bg-blue-950/20 text-blue-300 hover:bg-blue-950/40"
-            }`}
-          >
-            <span className="h-1.5 w-1.5 rounded-full bg-blue-400" />
-            Running ({running.length})
-          </button>
-          <button
-            type="button"
-            onClick={() => setLaneFilter("staged")}
-            className={`flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium whitespace-nowrap flex-shrink-0 transition-all ${
-              laneFilter === "staged"
-                ? "bg-purple-600 text-white shadow-sm"
-                : "border border-purple-500/30 bg-purple-950/20 text-purple-300 hover:bg-purple-950/40"
-            }`}
-          >
-            <span className="h-1.5 w-1.5 rounded-full bg-purple-400" />
-            Staged ({staged.length})
-          </button>
-          <button
-            type="button"
-            onClick={() => setLaneFilter("accepted")}
-            className={`flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium whitespace-nowrap flex-shrink-0 transition-all ${
-              laneFilter === "accepted"
-                ? "bg-emerald-600 text-white shadow-sm"
-                : "border border-emerald-500/30 bg-emerald-950/20 text-emerald-300 hover:bg-emerald-950/40"
-            }`}
-          >
-            <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
-            Accepted ({accepted.length})
-          </button>
+    <div className="@container min-w-0 space-y-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Filter goals">
+          {[{ label: "All", count: total }, ...lanes.map(({ label, cards }) => ({ label, count: cards.length }))]
+            .filter(({ label, count }) => count || label === filter)
+            .map(({ label, count }) => (
+              <button key={label} type="button" aria-pressed={filter === label} onClick={() => setFilter(label)}
+                className="rounded-md px-2 py-2 text-xs text-gray-400 hover:text-white aria-pressed:bg-blue-600/20 aria-pressed:text-blue-200">
+                {label} <span className="ml-0.5 tabular-nums text-gray-400">{count}</span>
+              </button>
+            ))}
         </div>
-
-        {/* View Switcher: Stream vs Kanban Board (hidden on phone — always Stream) */}
-        {!isMobile && (
-          <div className="flex rounded-md border border-gray-700 bg-gray-800 p-0.5 flex-shrink-0">
-            <button
-              type="button"
-              onClick={() => setViewMode("stream")}
-              className={`rounded px-2.5 py-0.5 text-xs font-medium transition-colors ${
-                effectiveViewMode === "stream" ? "bg-blue-600 text-white" : "text-gray-400 hover:text-gray-200"
-              }`}
-              title="Stream View (Full-width touch cards)"
-            >
-              ≡ Stream
-            </button>
-            <button
-              type="button"
-              onClick={() => setViewMode("board")}
-              className={`rounded px-2.5 py-0.5 text-xs font-medium transition-colors ${
-                effectiveViewMode === "board" ? "bg-blue-600 text-white" : "text-gray-400 hover:text-gray-200"
-              }`}
-              title="Kanban Board View (Side-by-side columns)"
-            >
-              ⊞ Board
-            </button>
+        {view.change && (
+          <div className="flex rounded-lg border border-gray-800 p-0.5">
+            {["Stream", "Board"].map((label) => (
+              <button key={label} type="button" aria-pressed={view.board === (label === "Board")}
+                onClick={() => view.change?.(label === "Board")}
+                className="rounded-md px-3 py-1.5 text-xs text-gray-400 hover:text-white aria-pressed:bg-blue-600/20 aria-pressed:text-blue-200">
+                {label}
+              </button>
+            ))}
           </div>
         )}
       </div>
-
-      {effectiveViewMode === "stream" ? (
-        /* ── Stream Mode (Touch-first Full-Width Cards) ── */
-        <div className="space-y-4">
-          {totalCards === 0 && (
-            <div className="rounded-lg border border-dashed border-gray-800 p-8 text-center text-xs text-gray-500 space-y-1">
-              <p className="font-semibold text-gray-300 text-sm">No active goals on this board</p>
-              <p>Stage or start a goal using "+ New Goal" above.</p>
-            </div>
-          )}
-
-          {/* Lane: Needs Attention */}
-          {(laneFilter === "all" || laneFilter === "needs_attention") && (
-            needsAttention.length > 0 ? (
-              <div className="space-y-2">
-                <div className="flex items-center justify-between border-b border-amber-500/30 pb-1 pt-1">
-                  <span className="flex items-center gap-1.5 text-xs font-bold text-amber-300">
-                    <span className="h-2 w-2 rounded-full bg-amber-400 animate-pulse" />
-                    Needs Attention ({needsAttention.length})
-                  </span>
-                  <span className="text-[10px] text-amber-400/80">Requires verification or user input</span>
-                </div>
-                <div className="space-y-2.5">
-                  {needsAttention.map((card) => (
-                    <GoalCardItem
-                      key={card.id}
-                      card={card}
-                      onOpenSession={onOpenSession}
-                      onStartSession={onStartSession}
-                      onNewRun={onNewRun}
-                      onSelectWorkstream={onSelectWorkstream}
-                      startingSessionId={startingSessionId}
-                      onOpenTerminal={onOpenTerminal}
-                      providerOptions={providerOptions}
-                      onAssignProvider={onAssignProvider}
-                      onArchiveCard={onArchiveCard}
-                      archivingId={archivingId}
-                      isStream
-                    />
-                  ))}
-                </div>
-              </div>
-            ) : laneFilter === "needs_attention" ? (
-              <div className="rounded-lg border border-amber-500/20 bg-amber-950/10 p-6 text-center text-xs text-amber-200/90 space-y-1">
-                <div className="text-sm font-semibold">🎉 All Clear!</div>
-                <p className="text-amber-300/70">No goals currently need attention or human review.</p>
-              </div>
-            ) : null
-          )}
-
-          {/* Lane: Running */}
-          {(laneFilter === "all" || laneFilter === "running") && (
-            running.length > 0 ? (
-              <div className="space-y-2">
-                <div className="flex items-center justify-between border-b border-blue-500/30 pb-1 pt-1">
-                  <span className="flex items-center gap-1.5 text-xs font-bold text-blue-300">
-                    <span className="h-2 w-2 rounded-full bg-blue-400" />
-                    Running ({running.length})
-                  </span>
-                  <span className="text-[10px] text-blue-400/80">Active agent runs executing now</span>
-                </div>
-                <div className="space-y-2.5">
-                  {running.map((card) => (
-                    <GoalCardItem
-                      key={card.id}
-                      card={card}
-                      onOpenSession={onOpenSession}
-                      onStartSession={onStartSession}
-                      onNewRun={onNewRun}
-                      onSelectWorkstream={onSelectWorkstream}
-                      startingSessionId={startingSessionId}
-                      onOpenTerminal={onOpenTerminal}
-                      providerOptions={providerOptions}
-                      onAssignProvider={onAssignProvider}
-                      onArchiveCard={onArchiveCard}
-                      archivingId={archivingId}
-                      isStream
-                    />
-                  ))}
-                </div>
-              </div>
-            ) : laneFilter === "running" ? (
-              <div className="rounded-lg border border-blue-500/20 bg-blue-950/10 p-6 text-center text-xs text-blue-200/90 space-y-1">
-                <div className="text-sm font-semibold">No Active Runs</div>
-                <p className="text-blue-300/70">No agents are actively executing in this workstream.</p>
-              </div>
-            ) : null
-          )}
-
-          {/* Lane: Staged */}
-          {(laneFilter === "all" || laneFilter === "staged") && (
-            staged.length > 0 ? (
-              <div className="space-y-2">
-                <div className="flex items-center justify-between border-b border-purple-500/30 pb-1 pt-1">
-                  <span className="flex items-center gap-1.5 text-xs font-bold text-purple-300">
-                    <span className="h-2 w-2 rounded-full bg-purple-400" />
-                    Staged ({staged.length})
-                  </span>
-                  <span className="text-[10px] text-purple-400/80">Planned goals ready to launch</span>
-                </div>
-                <div className="space-y-2.5">
-                  {staged.map((card) => (
-                    <GoalCardItem
-                      key={card.id}
-                      card={card}
-                      onOpenSession={onOpenSession}
-                      onStartSession={onStartSession}
-                      onNewRun={onNewRun}
-                      onSelectWorkstream={onSelectWorkstream}
-                      startingSessionId={startingSessionId}
-                      onOpenTerminal={onOpenTerminal}
-                      providerOptions={providerOptions}
-                      onAssignProvider={onAssignProvider}
-                      onArchiveCard={onArchiveCard}
-                      archivingId={archivingId}
-                      isStream
-                    />
-                  ))}
-                </div>
-              </div>
-            ) : laneFilter === "staged" ? (
-              <div className="rounded-lg border border-purple-500/20 bg-purple-950/10 p-6 text-center text-xs text-purple-200/90 space-y-1">
-                <div className="text-sm font-semibold">None Staged</div>
-                <p className="text-purple-300/70">No proposed goals waiting to be started.</p>
-              </div>
-            ) : null
-          )}
-
-          {/* Lane: Accepted */}
-          {(laneFilter === "all" || laneFilter === "accepted") && (
-            accepted.length > 0 ? (
-              <div className="space-y-2">
-                <div className="flex items-center justify-between border-b border-emerald-500/30 pb-1 pt-1">
-                  <span className="flex items-center gap-1.5 text-xs font-bold text-emerald-300">
-                    <span className="h-2 w-2 rounded-full bg-emerald-400" />
-                    Accepted ({accepted.length})
-                  </span>
-                  <div className="flex items-center gap-2">
-                    <span className="text-[10px] text-emerald-400/80 hidden sm:inline">Completed and verified outcomes</span>
-                    {onArchiveAllAccepted && (
-                      <button
-                        type="button"
-                        disabled={archivingAll}
-                        onClick={() => onArchiveAllAccepted(accepted)}
-                        className="rounded border border-emerald-500/30 bg-emerald-950/30 px-2 py-0.5 text-[10px] text-emerald-300 hover:bg-emerald-900/40 disabled:opacity-50 transition-colors"
-                        title="Archive all accepted goals in this view"
-                      >
-                        {archivingAll ? "Archiving…" : "📦 Archive all"}
-                      </button>
-                    )}
-                  </div>
-                </div>
-                <div className="space-y-2.5">
-                  {accepted.map((card) => (
-                    <GoalCardItem
-                      key={card.id}
-                      card={card}
-                      onOpenSession={onOpenSession}
-                      onStartSession={onStartSession}
-                      onNewRun={onNewRun}
-                      onSelectWorkstream={onSelectWorkstream}
-                      startingSessionId={startingSessionId}
-                      onOpenTerminal={onOpenTerminal}
-                      providerOptions={providerOptions}
-                      onAssignProvider={onAssignProvider}
-                      onArchiveCard={onArchiveCard}
-                      archivingId={archivingId}
-                      isStream
-                    />
-                  ))}
-                </div>
-              </div>
-            ) : laneFilter === "accepted" ? (
-              <div className="rounded-lg border border-emerald-500/20 bg-emerald-950/10 p-6 text-center text-xs text-emerald-200/90 space-y-1">
-                <div className="text-sm font-semibold">No Accepted Goals</div>
-                <p className="text-emerald-300/70">Completed goals will appear here once accepted.</p>
-              </div>
-            ) : null
-          )}
-
-          {/* Subtle footer summary when in All view and some lanes are empty */}
-          {laneFilter === "all" && emptyLanesText && totalCards > 0 && (
-            <div className="rounded-lg border border-gray-800/80 bg-gray-900/40 px-3 py-2 text-center text-[11px] text-gray-500">
-              ✓ {emptyLanesText}
-            </div>
-          )}
+      {view.board ? (
+        <div className={filter === "All" ? "grid gap-3 @lg:grid-cols-2 @min-[52rem]:grid-cols-4" : "grid gap-3"}>
+          {visible.map(({ label, cards }) => (
+            <section key={label} className="min-w-0 space-y-2 rounded-lg bg-gray-950/50 p-2">
+              <h3 className="px-1 text-xs font-medium text-gray-300">{label} · {cards.length}</h3>
+              {cards.map(renderCard)}
+            </section>
+          ))}
         </div>
       ) : (
-        /* ── Board Mode (Responsive Kanban Grid) ── */
-        <div className="grid gap-3 grid-cols-1 sm:grid-cols-2 lg:grid-cols-4">
-          {/* 🔴 Needs Attention Column */}
-          <div className="flex flex-col rounded-lg border border-amber-500/30 bg-amber-950/10 p-2.5">
-            <div className="mb-2 flex items-center justify-between border-b border-amber-500/20 pb-1.5">
-              <span className="flex items-center gap-1.5 text-xs font-semibold text-amber-300">
-                <span className="h-2 w-2 rounded-full bg-amber-400 animate-pulse" />
-                Needs Attention
-              </span>
-              <span className="rounded-full bg-amber-500/20 px-1.5 py-0.2 text-[10px] font-bold text-amber-300">
-                {needsAttention.length}
-              </span>
-            </div>
-            <div className="flex-1 space-y-2 overflow-y-auto">
-              {needsAttention.length === 0 ? (
-                <p className="py-4 text-center text-[11px] text-gray-500">All clear</p>
-              ) : (
-                needsAttention.map((card) => (
-                  <GoalCardItem
-                    key={card.id}
-                    card={card}
-                    onOpenSession={onOpenSession}
-                    onStartSession={onStartSession}
-                    onNewRun={onNewRun}
-                    onSelectWorkstream={onSelectWorkstream}
-                    startingSessionId={startingSessionId}
-                    onOpenTerminal={onOpenTerminal}
-                    providerOptions={providerOptions}
-                    onAssignProvider={onAssignProvider}
-                    onArchiveCard={onArchiveCard}
-                    archivingId={archivingId}
-                  />
-                ))
-              )}
-            </div>
-          </div>
-
-          {/* 🟡 Running Column */}
-          <div className="flex flex-col rounded-lg border border-blue-500/20 bg-gray-900/50 p-2.5">
-            <div className="mb-2 flex items-center justify-between border-b border-gray-800 pb-1.5">
-              <span className="flex items-center gap-1.5 text-xs font-semibold text-blue-300">
-                <span className="h-2 w-2 rounded-full bg-blue-400" />
-                Running
-              </span>
-              <span className="rounded-full bg-blue-500/20 px-1.5 py-0.2 text-[10px] font-bold text-blue-300">
-                {running.length}
-              </span>
-            </div>
-            <div className="flex-1 space-y-2 overflow-y-auto">
-              {running.length === 0 ? (
-                <p className="py-4 text-center text-[11px] text-gray-500">No active runs</p>
-              ) : (
-                running.map((card) => (
-                  <GoalCardItem
-                    key={card.id}
-                    card={card}
-                    onOpenSession={onOpenSession}
-                    onStartSession={onStartSession}
-                    onNewRun={onNewRun}
-                    onSelectWorkstream={onSelectWorkstream}
-                    startingSessionId={startingSessionId}
-                    onOpenTerminal={onOpenTerminal}
-                    providerOptions={providerOptions}
-                    onAssignProvider={onAssignProvider}
-                    onArchiveCard={onArchiveCard}
-                    archivingId={archivingId}
-                  />
-                ))
-              )}
-            </div>
-          </div>
-
-          {/* ⚪ Staged Column */}
-          <div className="flex flex-col rounded-lg border border-purple-500/20 bg-gray-900/50 p-2.5">
-            <div className="mb-2 flex items-center justify-between border-b border-gray-800 pb-1.5">
-              <span className="flex items-center gap-1.5 text-xs font-semibold text-purple-300">
-                <span className="h-2 w-2 rounded-full bg-purple-400" />
-                Staged
-              </span>
-              <span className="rounded-full bg-purple-500/20 px-1.5 py-0.2 text-[10px] font-bold text-purple-300">
-                {staged.length}
-              </span>
-            </div>
-            <div className="flex-1 space-y-2 overflow-y-auto">
-              {staged.length === 0 ? (
-                <p className="py-4 text-center text-[11px] text-gray-500">None staged</p>
-              ) : (
-                staged.map((card) => (
-                  <GoalCardItem
-                    key={card.id}
-                    card={card}
-                    onOpenSession={onOpenSession}
-                    onStartSession={onStartSession}
-                    onNewRun={onNewRun}
-                    onSelectWorkstream={onSelectWorkstream}
-                    startingSessionId={startingSessionId}
-                    onOpenTerminal={onOpenTerminal}
-                    providerOptions={providerOptions}
-                    onAssignProvider={onAssignProvider}
-                    onArchiveCard={onArchiveCard}
-                    archivingId={archivingId}
-                  />
-                ))
-              )}
-            </div>
-          </div>
-
-          {/* 🟢 Accepted Column */}
-          <div className="flex flex-col rounded-lg border border-emerald-500/20 bg-gray-900/50 p-2.5">
-            <div className="mb-2 flex items-center justify-between border-b border-gray-800 pb-1.5">
-              <span className="flex items-center gap-1.5 text-xs font-semibold text-emerald-300">
-                <span className="h-2 w-2 rounded-full bg-emerald-400" />
-                Accepted
-              </span>
-              <div className="flex items-center gap-1.5">
-                {accepted.length > 0 && onArchiveAllAccepted && (
-                  <button
-                    type="button"
-                    disabled={archivingAll}
-                    onClick={() => onArchiveAllAccepted(accepted)}
-                    className="rounded border border-emerald-500/30 bg-emerald-950/30 px-1.5 py-0.2 text-[9px] font-medium text-emerald-300 hover:bg-emerald-900/40 disabled:opacity-50 transition-colors"
-                    title="Archive all accepted goals in this column"
-                  >
-                    {archivingAll ? "…" : "Archive all"}
-                  </button>
-                )}
-                <span className="rounded-full bg-emerald-500/20 px-1.5 py-0.2 text-[10px] font-bold text-emerald-300">
-                  {accepted.length}
-                </span>
-              </div>
-            </div>
-            <div className="flex-1 space-y-2 overflow-y-auto">
-              {accepted.length === 0 ? (
-                <p className="py-4 text-center text-[11px] text-gray-500">No accepted goals</p>
-              ) : (
-                accepted.map((card) => (
-                  <GoalCardItem
-                    key={card.id}
-                    card={card}
-                    onOpenSession={onOpenSession}
-                    onStartSession={onStartSession}
-                    onNewRun={onNewRun}
-                    onSelectWorkstream={onSelectWorkstream}
-                    startingSessionId={startingSessionId}
-                    onOpenTerminal={onOpenTerminal}
-                    providerOptions={providerOptions}
-                    onAssignProvider={onAssignProvider}
-                    onArchiveCard={onArchiveCard}
-                    archivingId={archivingId}
-                  />
-                ))
-              )}
-            </div>
-          </div>
+        <div className="divide-y divide-gray-800 rounded-lg border border-gray-800">
+          {visible.flatMap(({ cards }) => cards.map(renderCard))}
+        </div>
+      )}
+      {!visible.some(({ cards }) => cards.length) && (
+        <button type="button" className="p-2 text-xs text-blue-300" onClick={() => setFilter("All")}>No goals left here. Show all</button>
+      )}
+      {onArchiveAllAccepted && accepted.length > 0 && (filter === "All" || filter === "Accepted") && (
+        <div className="text-right">
+          <button type="button" disabled={archivingAll} onClick={() => onArchiveAllAccepted(accepted)}
+            className="p-2 text-xs text-gray-400 hover:text-white disabled:opacity-50">
+            {archivingAll ? "Archiving…" : `Archive accepted (${accepted.length})`}
+          </button>
         </div>
       )}
     </div>
@@ -1926,6 +1563,7 @@ function GoalCardItem({
   archivingId?: string | null
   isStream?: boolean
 }) {
+  const [expanded, setExpanded] = useState(false)
   const latest = card.latestSession
   const goalText = card.goal || "Untitled Goal"
   const isVerifying = latest.status === "verifying"
@@ -1961,7 +1599,24 @@ function GoalCardItem({
         ? "Run Failed"
         : isProposed
           ? "Staged"
-          : latest.status
+          : latest.status === "completed" ? "Accepted" : latest.status
+
+  const summary = isStream && (
+    <div className="flex min-w-0 items-center gap-2 px-3 py-2 hover:bg-gray-800/40">
+      <button type="button" onClick={() => onOpenSession(latest.id)} className="min-w-0 flex-1 py-1 text-left">
+        <span className="line-clamp-2 break-words text-sm font-medium text-gray-100 hover:text-blue-300">{goalText}</span>
+        <span className="mt-1 flex flex-wrap items-center gap-x-2 text-xs text-gray-400">
+          <span className={`rounded border px-1.5 py-0.5 capitalize ${badgeStyle}`}>{statusText}</span>
+          <span className="truncate">{card.project} · {latest.agent_provider || "orchestrated"}</span>
+        </span>
+      </button>
+      <button type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}
+        className="shrink-0 rounded-md px-2 py-3 text-xs text-gray-400 hover:bg-gray-800 hover:text-white">
+        {expanded ? "Less ▴" : "Details ▾"}
+      </button>
+    </div>
+  )
+  if (isStream && !expanded) return summary
 
   const channels = useChannelStore.getState().channels
   const ch = channels.find((c) => c.id === card.channel_id)
@@ -2012,16 +1667,16 @@ function GoalCardItem({
     : null
 
   return (
-    <div
-      onClick={() => onOpenSession(latest.id)}
-      className={`group cursor-pointer rounded-lg border border-gray-800 bg-gray-900/90 transition-all hover:border-gray-700 hover:bg-gray-850 shadow-sm ${
-        isStream ? "p-3.5 space-y-2" : "p-2.5"
-      }`}
-    >
+    <div className="min-w-0">
+      {summary}
+      <div
+        onClick={() => onOpenSession(latest.id)}
+        className={isStream ? "cursor-pointer space-y-2 px-3 pb-3" : "group cursor-pointer rounded-lg border border-gray-800 bg-gray-900/90 p-2.5 hover:border-gray-700"}
+      >
       {/* Badges: Project, Channel, Loop, Status */}
       <div className="flex items-start justify-between gap-1.5">
         <div className="flex flex-wrap items-center gap-1 min-w-0 flex-1">
-          <span className="text-[10px] font-semibold text-gray-400 truncate max-w-[110px]">{card.project}</span>
+          {!isStream && <span className="text-[10px] font-semibold text-gray-400 truncate max-w-[110px]">{card.project}</span>}
           {channelName && (
             <button
               type="button"
@@ -2058,21 +1713,18 @@ function GoalCardItem({
             </span>
           )}
         </div>
-        <span className={`rounded border px-1.5 py-0.5 text-[9px] font-medium leading-none whitespace-nowrap flex-shrink-0 ${badgeStyle}`}>
+        {!isStream && <span className={`rounded border px-1.5 py-0.5 text-[10px] font-medium leading-tight capitalize ${badgeStyle}`}>
           {statusText}
-        </span>
+        </span>}
       </div>
 
       {/* Goal Title */}
-      <p
-        className={`font-medium text-gray-100 group-hover:text-blue-300 transition-colors ${
-          isStream ? "text-sm line-clamp-3 leading-snug" : "mt-1 line-clamp-2 text-xs group-hover:text-white"
-        }`}
+      {!isStream && <p
+        className="mt-1 line-clamp-2 text-xs font-medium text-gray-100 group-hover:text-blue-300"
         title={goalText}
       >
         {goalText}
-      </p>
-
+      </p>}
       {/* Acceptance Criteria count in stream mode */}
       {isStream && card.acceptance_criteria && card.acceptance_criteria.length > 0 && (
         <div className="text-[11px] text-gray-400 flex items-center gap-1.5">
@@ -2317,6 +1969,7 @@ function GoalCardItem({
             </>
           )}
         </div>
+      </div>
       </div>
     </div>
   )

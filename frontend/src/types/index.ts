@@ -77,7 +77,7 @@ export interface Recipe {
 
 export interface Agent {
   project: string
-  status: "running" | "working" | "stopped" | "error" | "idle"
+  status: "running" | "working" | "stopped" | "error" | "idle" | "spawning" | "waiting" | "testing"
   provider: string
   pid?: number
   error?: string

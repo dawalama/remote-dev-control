@@ -285,6 +285,22 @@ class AgentManager:
         except Exception:
             return f"Agent exited with code {exit_code}"
 
+    def clear_error(self, project: str) -> bool:
+        """Acknowledge an inactive failure without sending signals or deleting logs."""
+        state = self._agents.get(project)
+        if not state or state.status != AgentStatus.ERROR or state.pid is not None:
+            return False
+        process = self._processes.get(project)
+        if process is not None and process.poll() is None:
+            return False
+        if not self._repo.clear_error(state):
+            return False
+        state.status = AgentStatus.STOPPED
+        state.error = None
+        state.current_task = None
+        self._emit("status_change", project, state)
+        return True
+
     def stop(self, project: str, force: bool = False) -> bool:
         """Stop an agent."""
         state = self._agents.get(project)

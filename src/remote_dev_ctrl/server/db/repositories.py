@@ -1262,6 +1262,18 @@ class AgentStateRepository:
         self.db.commit()
         return state
 
+    def clear_error(self, state: AgentState) -> bool:
+        """Only acknowledge the same failed run if it still has no process."""
+        with self.db:
+            result = self.db.execute("""
+                UPDATE agent_registry
+                SET status = 'stopped', error = NULL, current_task = NULL
+                WHERE project_id = ? AND status = 'error' AND pid IS NULL
+                  AND started_at IS ? AND provider = ?
+            """, (state.project_id, state.started_at.isoformat() if state.started_at else None,
+                  state.provider))
+            return result.rowcount == 1
+
     def update_status(self, project_id: str, status: str, **kwargs):
         """Lightweight status update."""
         sets = ["status = ?"]

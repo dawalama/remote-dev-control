@@ -1,10 +1,9 @@
 import { useState, useMemo } from "react"
 import { useChannelStore } from "@/stores/channel-store"
-import { useStateStore } from "@/stores/state-store"
 import { useProjectStore } from "@/stores/project-store"
 import { useUIStore } from "@/stores/ui-store"
 import { Sheet } from "@/features/mobile/sheet"
-import { isCollectionVisible } from "@/components/collection-picker"
+import { useWorkstreamFilter } from "./use-workstream-filter"
 
 type FilterMode = "all" | "active"
 
@@ -23,26 +22,18 @@ export function WorkspaceSelectorSheet({
 }) {
   const channels = useChannelStore((s) => s.channels)
   const activeChannelId = useChannelStore((s) => s.activeChannelId)
-  const terminals = useStateStore((s) => s.terminals)
-  const actions = useStateStore((s) => s.actions)
   const collections = useProjectStore((s) => s.collections)
-  const currentCollection = useProjectStore((s) => s.currentCollection)
   const selectCollection = useProjectStore((s) => s.selectCollection)
   const layout = useUIStore((s) => s.layout)
 
   const [search, setSearch] = useState("")
   const [filterMode, setFilterMode] = useState<FilterMode>("all")
 
-  const activeProjectNames = useMemo(() => {
-    const active = new Set<string>()
-    for (const t of terminals) {
-      if (t.status === "running" && t.project) active.add(t.project)
-    }
-    for (const p of actions) {
-      if (p.status === "running" && p.project) active.add(p.project)
-    }
-    return active
-  }, [terminals, actions])
+  const { workstreams, visibleCollection, activeProjectNames } = useWorkstreamFilter(filterMode)
+  const chooseCollection = (id: string | null) => {
+    setFilterMode("all")
+    selectCollection(id)
+  }
 
   const systemChannel = useMemo(
     () => channels.find((c) => c.type === "system" || c.id === "ch-system") ?? null,
@@ -57,19 +48,7 @@ export function WorkspaceSelectorSheet({
   }, [systemChannel, search])
 
   const filteredChannels = useMemo(() => {
-    let result = channels.filter(
-      (c) => c.type !== "system" && isCollectionVisible(c.collection_id, collections),
-    )
-
-    // Active filter — shows all active workstreams across collections
-    if (filterMode === "active") {
-      result = result.filter((c) =>
-        c.project_names?.some((n) => activeProjectNames.has(n))
-      )
-    } else if (currentCollection) {
-      // Collection filter — only when not in active mode
-      result = result.filter((c) => c.collection_id === currentCollection)
-    }
+    let result = workstreams.filter((c) => c.type !== "system")
 
     // Search filter
     if (search.trim()) {
@@ -81,7 +60,7 @@ export function WorkspaceSelectorSheet({
     }
 
     return result
-  }, [channels, collections, currentCollection, filterMode, search, activeProjectNames])
+  }, [workstreams, search])
 
   return (
     <Sheet title="Workstreams" onClose={onClose} position={position}>
@@ -100,9 +79,9 @@ export function WorkspaceSelectorSheet({
           {layout === "kiosk" ? (
             <>
               <button
-                onClick={() => selectCollection(null)}
+                onClick={() => chooseCollection(null)}
                 className={`px-3 py-1.5 text-xs rounded-full whitespace-nowrap border min-h-[34px] ${
-                  !currentCollection
+                  !visibleCollection
                     ? "bg-blue-600 text-white border-blue-500"
                     : "bg-gray-800 text-gray-300 border-gray-700"
                 }`}
@@ -123,9 +102,9 @@ export function WorkspaceSelectorSheet({
                 return (
                   <button
                     key={c.id}
-                    onClick={() => selectCollection(c.id)}
+                    onClick={() => chooseCollection(c.id)}
                     className={`px-3 py-1.5 text-xs rounded-full whitespace-nowrap border min-h-[34px] ${
-                      currentCollection === c.id
+                      visibleCollection === c.id
                         ? "bg-blue-600 text-white border-blue-500"
                         : "bg-gray-800 text-gray-300 border-gray-700"
                     }`}
@@ -137,8 +116,8 @@ export function WorkspaceSelectorSheet({
             </>
           ) : (
             <select
-              value={currentCollection ?? ""}
-              onChange={(e) => selectCollection(e.target.value || null)}
+              value={visibleCollection ?? ""}
+              onChange={(e) => chooseCollection(e.target.value || null)}
               className="flex-1 min-w-0 px-2.5 py-1.5 text-xs bg-gray-800 border border-gray-700 rounded-lg text-gray-300 outline-none min-h-[34px]"
             >
               <option value="">All Collections</option>

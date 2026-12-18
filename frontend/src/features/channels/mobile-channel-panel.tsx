@@ -1,4 +1,7 @@
 import { useState, useRef } from "react"
+import { api } from "@/lib/api"
+import { useAuthStore } from "@/stores/auth-store"
+import { useUIStore } from "@/stores/ui-store"
 import { Camera, Paperclip } from "lucide-react"
 import { useChannelStore } from "@/stores/channel-store"
 import { useOrchestrator } from "@/hooks/use-orchestrator"
@@ -87,6 +90,36 @@ export function MobileChannelPanel({
   const cameraInputRef = useRef<HTMLInputElement>(null)
   const bottomRef = useRef<HTMLDivElement>(null)
 
+  const canClear = useAuthStore((s) => s.hasPermission("sessions.control"))
+  const [clearing, setClearing] = useState(false)
+  const lastMessage = messages.at(-1)
+  const clearLog = async () => {
+    if (!activeChannelId || !lastMessage || lastMessage.channel_id !== activeChannelId || sending || clearing) return
+    if (!window.confirm(`Clear the entire Control log for ${scopeLabel} for everyone? This permanently deletes chat and activity messages. Project memory, goals, files and terminals stay intact.`)) return
+    setClearing(true)
+    try {
+      await api(`/channels/${encodeURIComponent(activeChannelId)}/messages`, {
+        method: "DELETE",
+        body: JSON.stringify({ through_id: lastMessage.id }),
+      })
+      const store = useChannelStore.getState()
+      if (store.activeChannelId === activeChannelId) {
+        const index = store.messages.findIndex((m) => m.id === lastMessage.id)
+        if (index >= 0) useChannelStore.setState({ messages: store.messages.slice(index + 1) })
+        await store.loadMessages(activeChannelId)
+      }
+    } catch {
+      useUIStore.getState().toast("Could not clear this log. Refresh and try again.", "error")
+    } finally {
+      setClearing(false)
+    }
+  }
+  const clearButton = canClear && lastMessage && (
+    <button type="button" disabled={sending || clearing} onClick={clearLog}
+      className="min-h-8 shrink-0 rounded-md px-2 text-xs text-gray-400 hover:text-red-300 disabled:opacity-50">
+      {clearing ? "Clearing…" : "Clear log"}
+    </button>
+  )
   const chatMessages = messages.filter((m) => !isActivityLogMessage(m))
   const activityCount = messages.length - chatMessages.length
   const visibleMessages = showActivityLogs ? messages : chatMessages
@@ -105,12 +138,12 @@ export function MobileChannelPanel({
 
   // ── Inline embedded view (Mobile & Kiosk tabs) ──
   if (inline) {
-    const showUtilityStrip = !hideHeader || !isHomebase || activityCount > 0 || Boolean(channel?.auto_mode)
+    const showUtilityStrip = clearButton || !hideHeader || !isHomebase || activityCount > 0 || Boolean(channel?.auto_mode)
 
     return (
       <div className="flex-1 flex flex-col min-h-0 bg-gray-900 overflow-hidden">
         {showUtilityStrip && (
-          <div className="flex items-center gap-2 px-3 py-1.5 border-b border-gray-800/80 bg-gray-950/50 flex-shrink-0">
+          <div className="flex flex-wrap items-center gap-2 px-3 py-1.5 border-b border-gray-800/80 bg-gray-950/50 flex-shrink-0">
             {hideHeader ? (
               <ChatScopeChip compact />
             ) : (
@@ -143,6 +176,7 @@ export function MobileChannelPanel({
                   {showActivityLogs ? `Logs on (${activityCount})` : `Logs (${activityCount})`}
                 </button>
               )}
+              {clearButton}
               {!sending && visibleMessages.length > 0 && (
                 <button
                   type="button"
@@ -291,6 +325,7 @@ export function MobileChannelPanel({
           {channel?.auto_mode && (
             <span className="text-[9px] bg-yellow-600/30 text-yellow-400 px-1.5 py-0.5 rounded">Auto</span>
           )}
+          {clearButton}
           {activityCount > 0 && (
             <button
               type="button"

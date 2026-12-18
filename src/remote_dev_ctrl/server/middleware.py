@@ -148,6 +148,7 @@ ENDPOINT_PERMISSIONS: dict[tuple[str, str], Permission] = {
     ("GET", "/agents"): Permission.AGENTS_READ,
     ("POST", "/agents/spawn"): Permission.AGENTS_SPAWN,
     ("POST", "/agents/{project}/stop"): Permission.AGENTS_STOP,
+    ("POST", "/agents/{project}/clear-error"): Permission.AGENTS_STOP,
     ("POST", "/agents/{project}/retry"): Permission.AGENTS_SPAWN,
     ("GET", "/agents/{project}"): Permission.AGENTS_READ,
     ("GET", "/agents/{project}/logs"): Permission.LOGS_READ,

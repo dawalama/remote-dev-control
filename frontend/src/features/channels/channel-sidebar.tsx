@@ -1,12 +1,11 @@
-import { useState, useCallback, useMemo } from "react"
+import { useState, useCallback } from "react"
 import { useChannelStore, type Channel } from "@/stores/channel-store"
 import { useProjectStore } from "@/stores/project-store"
-import { useStateStore } from "@/stores/state-store"
 import { useUIStore } from "@/stores/ui-store"
 import { POST } from "@/lib/api"
 import { useMountEffect } from "@/hooks/use-mount-effect"
 import { CollectionsManagerModal } from "@/features/modals/collections-manager"
-import { isCollectionVisible } from "@/components/collection-picker"
+import { useWorkstreamFilter, isChannelActive } from "./use-workstream-filter"
 
 type GroupMode = "flat" | "project"
 type FilterMode = "all" | "active"
@@ -24,8 +23,6 @@ export function ChannelSidebar({ onAddProject }: { onAddProject?: () => void } =
   const selectCollection = useProjectStore((s) => s.selectCollection)
 
   // Activity state from server
-  const terminals = useStateStore((s) => s.terminals)
-  const actions = useStateStore((s) => s.actions)
 
   const [groupMode, setGroupMode] = useState<GroupMode>("flat")
   const [filterMode, setFilterMode] = useState<FilterMode>("all")
@@ -51,45 +48,7 @@ export function ChannelSidebar({ onAddProject }: { onAddProject?: () => void } =
     }
   }, [selectChannelRaw, channels, projects, selectProject])
 
-  // Compute which project names are "active" (have running terminals or processes)
-  const activeProjectNames = useMemo(() => {
-    const active = new Set<string>()
-    for (const t of terminals) {
-      if (t.status === "running" && t.project) active.add(t.project)
-    }
-    for (const p of actions) {
-      if (p.status === "running" && p.project) active.add(p.project)
-    }
-    return active
-  }, [terminals, actions])
-
-  // Filter channels with client narrowing
-  const filteredChannels = useMemo(() => {
-    let result = channels
-
-    // Active filter — shows active workstreams across collections; system channel always stays visible
-    if (filterMode === "active") {
-      result = result.filter((ch) => {
-        if (ch.type === "system") return true
-        return isChannelActive(ch, activeProjectNames)
-      })
-    }
-
-    result = result.filter((ch) => {
-      if (ch.type === "system") return true
-      return isCollectionVisible(ch.collection_id, collections)
-    })
-
-    // Collection filter:
-    if (currentCollection) {
-      result = result.filter((ch) => {
-        if (ch.type === "system") return true
-        return ch.collection_id === currentCollection
-      })
-    }
-
-    return result
-  }, [channels, collections, filterMode, currentCollection, activeProjectNames])
+  const { workstreams: filteredChannels, visibleCollection, activeProjectNames } = useWorkstreamFilter(filterMode)
 
   const handleCreate = useCallback(async () => {
     if (!newName.trim()) return
@@ -104,7 +63,7 @@ export function ChannelSidebar({ onAddProject }: { onAddProject?: () => void } =
   }, [newName, newProjectId, newClientCollId, createChannel, currentCollection])
 
   const grouped = groupMode === "project" ? groupByProject(filteredChannels) : null
-  const selectedDropdownValue = currentCollection ?? ""
+  const selectedDropdownValue = visibleCollection ?? ""
 
   return (
     <div className="flex flex-col h-full bg-gray-900 border-r border-gray-800 w-56 flex-shrink-0">
@@ -116,6 +75,7 @@ export function ChannelSidebar({ onAddProject }: { onAddProject?: () => void } =
             value={selectedDropdownValue}
             onChange={(e) => {
               const val = e.target.value || null
+              setFilterMode("all")
               selectCollection(val)
             }}
             className="flex-1 px-2 py-1 text-xs bg-gray-800 border border-gray-700 rounded text-gray-300 outline-none min-w-0"
@@ -372,11 +332,6 @@ function ChannelItem({
 }
 
 // ── Helpers ──
-
-function isChannelActive(ch: Channel, activeProjectNames: Set<string>): boolean {
-  if (ch.type === "system") return false
-  return ch.project_names.some((n) => activeProjectNames.has(n))
-}
 
 function groupByProject(channels: Channel[]): Record<string, Channel[]> {
   const groups: Record<string, Channel[]> = {}

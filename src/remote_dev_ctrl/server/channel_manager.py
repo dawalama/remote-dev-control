@@ -266,6 +266,18 @@ class ChannelManager:
             created_at=now,
         )
 
+    def clear_messages(self, channel_id: str, through_id: str) -> int:
+        """Clear the confirmed prefix only, keeping posts made after the prompt opened."""
+        with self.db:
+            result = self.db.execute(
+                """DELETE FROM channel_messages
+                   WHERE channel_id = ? AND rowid <= (
+                       SELECT rowid FROM channel_messages WHERE channel_id = ? AND id = ?
+                   )""",
+                (channel_id, channel_id, through_id),
+            )
+            return result.rowcount
+
     def list_messages(
         self,
         channel_id: str,

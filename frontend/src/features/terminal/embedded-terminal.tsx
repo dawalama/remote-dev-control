@@ -277,7 +277,7 @@ export function EmbeddedTerminal({ onOpenContext }: { onOpenContext: () => void 
         {projectTerminals.map((t) => {
           const isActive = !isLogTab && (showingTerminalId === t.id)
           const isStopped = t.status === "stopped" || t.status === "error"
-          const dotColor = t.waiting_for_input
+          const dotColor = t.status === "error" ? "bg-red-500" : t.waiting_for_input
             ? "bg-yellow-400 animate-pulse"
             : isStopped
               ? "bg-gray-500"
@@ -297,7 +297,7 @@ export function EmbeddedTerminal({ onOpenContext }: { onOpenContext: () => void 
             >
               <span className={`w-1.5 h-1.5 rounded-full flex-shrink-0 ${dotColor}`} />
               {label}
-              {isStopped && <span className="text-[10px] text-gray-500">(stopped)</span>}
+              {isStopped && <span className="text-[10px] text-gray-400">({t.status})</span>}
             </button>
           )
         })}

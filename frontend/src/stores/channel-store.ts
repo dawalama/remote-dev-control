@@ -57,6 +57,8 @@ interface ChannelState {
 
 const ACTIVE_CHANNEL_KEY = "rdc_active_channel_id"
 
+let messageRequest = 0
+
 export const useChannelStore = create<ChannelState>((set, get) => ({
   channels: [],
   activeChannelId: localStorage.getItem(ACTIVE_CHANNEL_KEY),
@@ -161,11 +163,15 @@ export const useChannelStore = create<ChannelState>((set, get) => ({
   },
 
   loadMessages: async (channelId) => {
+    if (channelId !== get().activeChannelId) return
+    const request = ++messageRequest
     try {
       const data = await GET<ChannelMessage[]>(`/channels/${channelId}/messages?limit=100`)
-      set({ messages: data ?? [] })
+      if (request === messageRequest && channelId === get().activeChannelId) {
+        set({ messages: data ?? [] })
+      }
     } catch {
-      set({ messages: [] })
+      // Keep the current workstream visible if a background refresh fails.
     }
   },
 
@@ -176,8 +182,8 @@ export const useChannelStore = create<ChannelState>((set, get) => ({
         role,
         ...(metadata ? { metadata } : {}),
       })
-      if (msg) {
-        set((s) => ({ messages: [...s.messages, msg] }))
+      if (msg && channelId === get().activeChannelId) {
+        set((s) => s.messages.some((m) => m.id === msg.id) ? s : { messages: [...s.messages, msg] })
       }
       return msg ?? null
     } catch {

@@ -1,3 +1,4 @@
+import { SessionErrors } from "@/components/session-errors"
 import { HoldToTalk } from "@/components/hold-to-talk"
 import { VoiceActionBanner } from "@/components/voice-action-banner"
 import { useState, useSyncExternalStore } from "react"
@@ -239,6 +240,7 @@ export function KioskLayout() {
         </nav>
 
         <div className="flex items-center gap-2">
+          <SessionErrors />
           {viewMode !== "terminal" && (
             <HoldToTalk key={activeChannelId} transcript={voiceIndicator} onTranscript={submitTranscript} />
           )}
@@ -285,9 +287,9 @@ export function KioskLayout() {
               onClick={() => setTerminalOverlayId(term.id)}
               className="flex min-h-10 shrink-0 items-center gap-2 rounded-lg px-3 text-xs font-medium text-gray-200 hover:bg-gray-800"
             >
-              <span className={`h-2 w-2 rounded-full ${term.waiting_for_input ? "bg-amber-400" : term.status === "running" ? "bg-emerald-400" : "bg-gray-600"}`} />
+              <span className={`h-2 w-2 rounded-full ${term.status === "error" ? "bg-red-500" : term.waiting_for_input ? "bg-amber-400" : term.status === "running" ? "bg-emerald-400" : "bg-gray-600"}`} />
               {labels.get(term.id)?.label}
-              {term.waiting_for_input && <span className="text-amber-300">Waiting</span>}
+              {term.status === "error" ? <span className="text-red-300">Error</span> : term.waiting_for_input && <span className="text-amber-300">Waiting</span>}
             </button>
           ))}
           {!showTerminal && currentProject && (

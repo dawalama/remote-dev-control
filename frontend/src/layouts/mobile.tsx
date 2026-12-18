@@ -1,3 +1,4 @@
+import { SessionErrors } from "@/components/session-errors"
 import { useState } from "react"
 import { Bot, ChevronDown, Compass, Menu, Mic, Plus, Server, Target, TerminalSquare } from "lucide-react"
 import { useStateStore } from "@/stores/state-store"
@@ -253,6 +254,7 @@ export function MobileLayout() {
 
         {/* Right: Preview + Menu */}
         <div className="flex items-center gap-1 flex-shrink-0">
+          <SessionErrors />
           {browserActiveSession && !browserFullscreen && (
             <button
               className="flex items-center gap-1 px-2 py-0.5 rounded-full bg-purple-600 text-white text-[11px] font-medium shadow-sm animate-pulse min-h-[26px]"
@@ -319,7 +321,7 @@ export function MobileLayout() {
         <div className="flex items-center gap-1.5 px-3 py-1 border-b border-gray-800/70 bg-gray-950/60 overflow-x-auto no-scrollbar flex-shrink-0">
           {workstreamTerminals.map((term) => {
             const meta = mobileTabLabels.get(term.id) ?? describeTerminalTab(term)
-            const dotClass = term.waiting_for_input
+            const dotClass = term.status === "error" ? "bg-red-500" : term.waiting_for_input
               ? "bg-amber-400 animate-pulse"
               : term.status === "running"
                 ? "bg-emerald-400"
@@ -341,7 +343,7 @@ export function MobileLayout() {
                 ) : (
                   <TerminalSquare className="w-3 h-3 text-gray-400 flex-shrink-0" />
                 )}
-                <span>{meta.label}</span>
+                <span>{meta.label}{term.status === "error" && " · Error"}</span>
               </button>
             )
           })}

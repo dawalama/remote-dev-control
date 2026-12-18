@@ -1,3 +1,4 @@
+import { SessionErrors } from "@/components/session-errors"
 import { HoldToTalk } from "@/components/hold-to-talk"
 import { useWorkstreamVoice } from "@/hooks/use-workstream-voice"
 import { useState } from "react"
@@ -228,6 +229,7 @@ export function DesktopLayout() {
           </span>
         </div>
         <div className="flex items-center gap-3">
+          <SessionErrors />
           <HoldToTalk key={activeChannelId} transcript={voiceIndicator} onTranscript={submitTranscript} />
           <button
             type="button"
