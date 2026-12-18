@@ -1,13 +1,12 @@
 import { useState, lazy, Suspense } from "react"
-import { BrowserRouter, Routes, Route, useLocation } from "react-router"
+import { BrowserRouter, Routes, Route } from "react-router"
 import { useAuthStore } from "@/stores/auth-store"
 import { useUIStore } from "@/stores/ui-store"
 import { useMountEffect } from "@/hooks/use-mount-effect"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { ToastContainer } from "@/components/toast"
 import { DesktopLayout } from "@/layouts/desktop"
-import { PairDeviceQR } from "@/features/modals/pair-device"
-import { PairApprovePage } from "@/features/auth/pair-approve"
+import { PairDevice, pairingCode } from "@/features/modals/pair-device"
 import { SessionsHub } from "@/features/sessions/sessions-hub"
 import { SessionWorkspace } from "@/features/sessions/session-workspace"
 import { HomeBaseVoicePanel } from "@/features/voice/homebase-voice-panel"
@@ -21,7 +20,7 @@ const KioskLayout = lazy(() =>
 
 function LoginPage() {
   const login = useAuthStore((s) => s.login)
-  const [showPair, setShowPair] = useState(false)
+  const [showPair, setShowPair] = useState(() => !!pairingCode())
   const [tokenVisible, setTokenVisible] = useState(false)
 
   const handleSubmit = (e: React.FormEvent<HTMLFormElement>) => {
@@ -70,7 +69,10 @@ function LoginPage() {
           </button>
         </div>
       </form>
-      {showPair && <PairDeviceQR onClose={() => setShowPair(false)} />}
+      {showPair && <PairDevice onClose={() => {
+        if (pairingCode()) window.history.replaceState(window.history.state, "", window.location.pathname)
+        setShowPair(false)
+      }} />}
     </div>
   )
 }
@@ -120,18 +122,7 @@ function LayoutSwitch() {
   )
 }
 
-/** Router-aware app shell that handles pair-approve outside of AuthGuard */
 function AppRoutes() {
-  const location = useLocation()
-  const normalizedPath = location.pathname.startsWith("/app/")
-    ? location.pathname.slice(4)
-    : location.pathname
-
-  // /pair-approve is a special route — it handles its own auth state
-  if (normalizedPath === "/pair-approve") {
-    return <PairApprovePage />
-  }
-
   return (
     <AuthGuard>
       <Suspense fallback={<LoadingFallback />}>

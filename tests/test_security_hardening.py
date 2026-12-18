@@ -85,11 +85,7 @@ def test_every_non_public_http_route_returns_401_without_token():
         concrete_path = re.sub(r"\{[^}]+\}", "test-id", route.path)
         if is_public_path(concrete_path):
             continue
-        if concrete_path in {"/auth/pair", "/auth/pair/claim"} or (
-            concrete_path.startswith("/auth/pair/")
-            and concrete_path != "/auth/pair/pin"
-            and not concrete_path.endswith("/approve")
-        ):
+        if concrete_path == "/auth/pair/claim":
             continue
 
         for method in sorted(route.methods or {"GET"}):
@@ -418,22 +414,34 @@ def test_get_client_ip_prefers_cf_and_rightmost_xff_when_trust_proxy(monkeypatch
     assert get_client_ip(req_cf) == "198.51.100.7"
 
 
-def test_pair_sessions_capped_per_ip():
-    from remote_dev_ctrl.server.app import _MAX_PAIR_SESSIONS_PER_IP, _pair_sessions
+def test_pairing_requires_invitation_and_limits_attempts():
+    from datetime import datetime
+    from remote_dev_ctrl.server.app import _pin_pair_sessions
 
     client = TestClient(app)
     _reset_rate_limiters()
-    _pair_sessions.clear()
+    assert client.post("/auth/pair").status_code == 401
+    assert client.get("/auth/pair/unused").status_code == 401
+    parent, _ = get_auth_manager().create_token("issuer", Role.OPERATOR)
 
-    try:
-        for _ in range(_MAX_PAIR_SESSIONS_PER_IP):
-            r = client.post("/auth/pair")
-            assert r.status_code == 200
-        r_over = client.post("/auth/pair")
-        assert r_over.status_code == 429
-    finally:
-        _pair_sessions.clear()
+    def invite():
+        res = client.post("/auth/pair/pin", headers={"Authorization": f"Bearer {parent}"})
+        assert res.status_code == 200
+        return res.json()
+
+    first = invite()
+    second = invite()
+    assert client.post("/auth/pair/claim", json=first).status_code == 401
+    assert client.post("/auth/pair/claim", json={"pin": second["pin"]}).status_code == 400
+    _pin_pair_sessions[second["code"]]["expires"] = datetime.min
+    assert client.post("/auth/pair/claim", json=second).status_code == 401
+    third = invite()
+    wrong = "000000" if third["pin"] != "000000" else "111111"
+    for _ in range(5):
         _reset_rate_limiters()
+        assert client.post("/auth/pair/claim", json={**third, "pin": wrong}).status_code == 401
+    assert client.post("/auth/pair/claim", json=third).status_code == 401
+    _reset_rate_limiters()
 
 
 def test_authenticated_pin_pairing_flow_is_one_time_and_cascades_revocation():
@@ -452,21 +460,22 @@ def test_authenticated_pin_pairing_flow_is_one_time_and_cascades_revocation():
         headers={"Authorization": f"Bearer {parent_plain}"},
     )
     assert pin_resp.status_code == 200
+    code = pin_resp.json()["code"]
     pin = pin_resp.json()["pin"]
     assert len(pin) == 6 and pin.isdigit()
 
     # Wrong PIN fails with 401
-    wrong = client.post("/auth/pair/claim", json={"pin": "000000" if pin != "000000" else "999999"})
+    wrong = client.post("/auth/pair/claim", json={"code": code, "pin": "000000" if pin != "000000" else "999999"})
     assert wrong.status_code == 401
 
     # Valid PIN mints a paired child token
-    claim = client.post("/auth/pair/claim", json={"pin": pin, "device_name": "iPhone"})
+    claim = client.post("/auth/pair/claim", json={"code": code, "pin": pin, "device_name": "iPhone"})
     assert claim.status_code == 200
     child_token = claim.json()["token"]
     assert manager.validate_token(child_token) is not None
 
     # PIN is one-time only
-    reuse = client.post("/auth/pair/claim", json={"pin": pin, "device_name": "Attacker"})
+    reuse = client.post("/auth/pair/claim", json={"code": code, "pin": pin, "device_name": "Attacker"})
     assert reuse.status_code == 401
 
     # Revoking parent cascades to the PIN-claimed child

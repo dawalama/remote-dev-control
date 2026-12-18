@@ -111,7 +111,6 @@ class RateLimiter:
 PUBLIC_PATHS = {
     "/",           # React SPA (auth via JS)
     "/app",        # React SPA base route (auth via JS)
-    "/pair-approve",  # Pair approval route (auth via JS)
     "/kb",         # Knowledge base SPA route (auth via JS)
     "/v1",         # Legacy dashboard (auth via JS)
     "/health",     # Health check (minimal info, no secrets)
@@ -126,7 +125,7 @@ PUBLIC_PATHS = {
 
 # Path prefixes that don't require authentication
 PUBLIC_PATH_PREFIXES = [
-    "/app/",         # React SPA nested routes (e.g. /app/pair-approve)
+    "/app/",         # React SPA nested routes
     "/kb/",          # Knowledge base SPA sub-routes
     "/static/",  # Static assets (CSS, JS)
     "/assets/",       # React SPA static assets
@@ -372,14 +371,7 @@ class AuthMiddleware(BaseHTTPMiddleware):
         if is_public_path(path):
             return await call_next(request)
 
-        # Device pairing:
-        # - Public: POST /auth/pair, GET /auth/pair/{id}, POST /auth/pair/claim
-        # - Authenticated: POST /auth/pair/pin, POST /auth/pair/{id}/approve
-        if path in {"/auth/pair", "/auth/pair/claim"} or (
-            path.startswith("/auth/pair/")
-            and path != "/auth/pair/pin"
-            and not path.endswith("/approve")
-        ):
+        if method == "POST" and path == "/auth/pair/claim":
             return await call_next(request)
 
         # Skip auth if disabled (dev mode)

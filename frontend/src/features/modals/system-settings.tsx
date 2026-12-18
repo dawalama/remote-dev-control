@@ -1,4 +1,5 @@
-import { useState, useEffect, useCallback } from "react"
+import { PairInvitation } from "./pair-device"
+import { useState, useCallback } from "react"
 import { useMountEffect } from "@/hooks/use-mount-effect"
 import { GET, POST, PATCH, DELETE, extractApiError } from "@/lib/api"
 import { useAuthStore } from "@/stores/auth-store"
@@ -898,14 +899,7 @@ export function RecipesSection({
     setLoading(false)
   }, [])
 
-  useEffect(() => {
-    let cancelled = false
-    GET<RecipeItem[]>("/recipes")
-      .then((data) => { if (!cancelled) setRecipes(data || []) })
-      .catch(() => {})
-      .finally(() => { if (!cancelled) setLoading(false) })
-    return () => { cancelled = true }
-  }, [])
+  useMountEffect(() => { void load() })
 
   const resetForm = () => {
     setFormName("")
@@ -1220,14 +1214,7 @@ function SessionsSection({ toast }: { toast: (msg: string, type?: "info" | "succ
     setLoading(false)
   }, [])
 
-  useEffect(() => {
-    let cancelled = false
-    GET<PairedSession[]>("/auth/sessions")
-      .then((data) => { if (!cancelled) setSessions(data || []) })
-      .catch(() => {})
-      .finally(() => { if (!cancelled) setLoading(false) })
-    return () => { cancelled = true }
-  }, [])
+  useMountEffect(() => { void load() })
 
   const revoke = async (id: string) => {
     try {
@@ -1241,19 +1228,10 @@ function SessionsSection({ toast }: { toast: (msg: string, type?: "info" | "succ
 
   if (loading) return <p className="text-xs text-gray-500 animate-pulse">Loading...</p>
 
-  if (sessions.length === 0) {
-    return (
-      <div className="text-center py-8">
-        <p className="text-sm text-gray-400">No paired devices</p>
-        <p className="text-xs text-gray-500 mt-1">
-          Pair a device by scanning the QR code on the login screen
-        </p>
-      </div>
-    )
-  }
-
   return (
     <div className="space-y-2">
+      <PairInvitation onDone={load} />
+      {sessions.length === 0 && <p className="text-center py-4 text-sm text-gray-400">No paired devices</p>}
       {sessions.map((s) => (
         <div key={s.id} className="flex items-center justify-between bg-gray-700 rounded px-3 py-2">
           <div className="min-w-0 flex-1">

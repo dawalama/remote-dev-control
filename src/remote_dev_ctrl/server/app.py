@@ -1983,81 +1983,74 @@ async def list_models(refresh: bool = False):
 # Device Pairing
 # =============================================================================
 
-# In-memory pairing sessions: {id: {token: str|None, created: datetime, ip: str}}
-_pair_sessions: dict[str, dict] = {}
-_MAX_PAIR_SESSIONS = 100
-_MAX_PAIR_SESSIONS_PER_IP = 5
-
-# Authenticated 6-digit PIN pairing sessions: {pin: {parent_token: str, created: datetime, expires: datetime}}
+# A public invitation code locates the session. The PIN is entered separately.
 _pin_pair_sessions: dict[str, dict] = {}
 _MAX_PIN_SESSIONS = 20
 
 
 @app.post("/auth/pair/pin")
 async def create_pin_pair_session(request: Request):
-    """Create an authenticated 6-digit pairing PIN (requires auth). Desktop/logged-in device calls this."""
     auth_header = request.headers.get("authorization", "")
-    if not auth_header.startswith("Bearer "):
+    parent_token = auth_header.removeprefix("Bearer ")
+    parent = get_auth_manager().validate_token(parent_token) if auth_header.startswith("Bearer ") else None
+    if not parent:
         raise HTTPException(401, "Token required to generate a pairing PIN")
-    parent_token = auth_header[7:]
-    if not get_auth_manager().validate_token(parent_token):
-        raise HTTPException(401, "Invalid or expired token")
+    if parent.parent_token_id:
+        raise HTTPException(403, "Generate invitations on the original device")
 
     now = datetime.now()
-    for code in [k for k, v in _pin_pair_sessions.items() if v["expires"] <= now]:
-        del _pin_pair_sessions[code]
-
+    for code, invitation in list(_pin_pair_sessions.items()):
+        if invitation["expires"] <= now or invitation["parent_id"] == parent.id:
+            del _pin_pair_sessions[code]
     if len(_pin_pair_sessions) >= _MAX_PIN_SESSIONS:
-        oldest = min(_pin_pair_sessions.items(), key=lambda item: item[1]["created"])[0]
-        del _pin_pair_sessions[oldest]
+        raise HTTPException(429, "Too many pending invitations")
 
+    code = secrets.token_hex(6)
     pin = f"{secrets.randbelow(1_000_000):06d}"
-    while pin in _pin_pair_sessions:
-        pin = f"{secrets.randbelow(1_000_000):06d}"
-
-    _pin_pair_sessions[pin] = {
+    _pin_pair_sessions[code] = {
         "parent_token": parent_token,
-        "created": now,
+        "parent_id": parent.id,
+        "pin": pin,
+        "attempts": 5,
         "expires": now + timedelta(minutes=5),
     }
-    return {"pin": pin, "expires_in": 300}
+    return JSONResponse({"code": code, "pin": pin, "expires_in": 300}, headers={"Cache-Control": "no-store"})
 
 
 @app.post("/auth/pair/claim")
 async def claim_pin_pair_session(request: Request):
-    """Claim a 6-digit pairing PIN from a new device (public, rate-limited) to mint a paired child token."""
     import hmac
 
     try:
         body = await request.json()
-    except Exception:
+    except ValueError:
         raise HTTPException(400, "Invalid JSON body")
+    if not isinstance(body, dict):
+        raise HTTPException(400, "Invalid pairing request")
+    code = body.get("code")
+    pin = body.get("pin")
+    if not isinstance(code, str) or not isinstance(pin, str) or len(pin) != 6 or not pin.isascii() or not pin.isdigit():
+        raise HTTPException(400, "Enter the invitation code and 6-digit PIN")
 
-    pin = str(body.get("pin", "")).strip()
-    device_name = str(body.get("device_name", "")).strip() or "Paired Device"
-    if not pin or len(pin) != 6 or not pin.isdigit():
-        raise HTTPException(400, "Enter a valid 6-digit PIN")
-
-    now = datetime.now()
-    for code in [k for k, v in _pin_pair_sessions.items() if v["expires"] <= now]:
+    entry = _pin_pair_sessions.get(code)
+    if entry and entry["expires"] <= datetime.now():
         del _pin_pair_sessions[code]
+        entry = None
+    if not entry or not hmac.compare_digest(entry["pin"], pin):
+        if entry:
+            entry["attempts"] -= 1
+            if not entry["attempts"]:
+                del _pin_pair_sessions[code]
+        raise HTTPException(401, "Invalid or expired invitation or PIN")
 
-    matched_key = None
-    for existing_pin in list(_pin_pair_sessions.keys()):
-        if hmac.compare_digest(existing_pin, pin):
-            matched_key = existing_pin
-            break
-
-    if not matched_key:
-        raise HTTPException(401, "Invalid or expired pairing PIN")
-
-    entry = _pin_pair_sessions.pop(matched_key)
+    del _pin_pair_sessions[code]
+    device_name = str(body.get("device_name", "")).strip()[:80] or "Paired Device"
     try:
         child_token, child_info = get_auth_manager().create_paired_token(
             entry["parent_token"], device_name=device_name
         )
-    except ValueError as exc:
-        raise HTTPException(401, str(exc))
+    except ValueError:
+        raise HTTPException(401, "Invitation no longer valid")
 
     audit(
         AuditAction.AUTH_TOKEN_CREATED,
@@ -2067,75 +2060,10 @@ async def claim_pin_pair_session(request: Request):
         resource_id=child_info.id,
         metadata={"method": "pin_pair", "device_name": device_name},
     )
-    return {"status": "complete", "token": child_token, "device_name": device_name}
-
-@app.post("/auth/pair")
-async def create_pair_session(request: Request):
-    """Create a new pairing session (no auth required). Desktop calls this."""
-    from .middleware import get_client_ip
-
-    # Clean up expired sessions (older than 5 minutes)
-    cutoff = datetime.now() - timedelta(minutes=5)
-    expired = [k for k, v in _pair_sessions.items() if v["created"] < cutoff]
-    for k in expired:
-        del _pair_sessions[k]
-
-    client_ip = get_client_ip(request)
-    ip_count = sum(1 for v in _pair_sessions.values() if v.get("ip") == client_ip)
-    if ip_count >= _MAX_PAIR_SESSIONS_PER_IP:
-        raise HTTPException(429, "Too many pending pairing sessions for this client")
-    if len(_pair_sessions) >= _MAX_PAIR_SESSIONS:
-        raise HTTPException(429, "Too many pending pairing sessions")
-
-    session_id = secrets.token_urlsafe(16)
-    _pair_sessions[session_id] = {"token": None, "created": datetime.now(), "ip": client_ip}
-    return {"id": session_id}
-
-
-@app.get("/auth/pair/{session_id}")
-async def poll_pair_session(session_id: str):
-    """Poll a pairing session (no auth required). Desktop polls this."""
-    session = _pair_sessions.get(session_id)
-    if not session:
-        raise HTTPException(404, "Pairing session not found or expired")
-    if session["token"]:
-        # Clean up after successful retrieval
-        token = session["token"]
-        del _pair_sessions[session_id]
-        return {"status": "complete", "token": token}
-    return {"status": "pending"}
-
-
-@app.post("/auth/pair/{session_id}/approve")
-async def approve_pair_session(session_id: str, request: Request):
-    """Approve a pairing session (requires auth). Creates a new child token for the paired device."""
-    session = _pair_sessions.get(session_id)
-    if not session:
-        raise HTTPException(404, "Pairing session not found or expired")
-    # Extract the caller's token from the Authorization header
-    auth_header = request.headers.get("authorization", "")
-    if auth_header.startswith("Bearer "):
-        parent_token = auth_header[7:]
-    else:
-        raise HTTPException(401, "Token required to approve pairing")
-    # Get device name from body or User-Agent
-    device_name = "Unknown Device"
-    try:
-        body = await request.json()
-        device_name = body.get("device_name", device_name)
-    except Exception:
-        ua = request.headers.get("user-agent", "")
-        if "Mobile" in ua:
-            device_name = "Mobile"
-        elif ua:
-            device_name = "Desktop"
-    # Create a new child token instead of sharing the raw token
-    try:
-        plain_token, _info = auth_manager.create_paired_token(parent_token, device_name)
-    except ValueError:
-        raise HTTPException(401, "Invalid token")
-    session["token"] = plain_token
-    return {"status": "approved"}
+    return JSONResponse(
+        {"status": "complete", "token": child_token, "device_name": device_name},
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 @app.get("/auth/me")
