@@ -79,6 +79,7 @@ email_channel = None
 auth_manager = None
 connected_clients: set[WebSocket] = set()
 _shutdown_event: asyncio.Event = asyncio.Event()  # Set by /admin/restart so WS handlers exit promptly
+MAX_CONTEXT_UPLOAD_BYTES = 25 * 1024 * 1024
 
 
 class _RedactQueryCredentials(logging.Filter):
@@ -4541,11 +4542,15 @@ async def upload_context(
     from .db.models import ContextSnapshot
     from .db.repositories import resolve_project_id
 
+    contents = await file.read(MAX_CONTEXT_UPLOAD_BYTES + 1)
+    if len(contents) > MAX_CONTEXT_UPLOAD_BYTES:
+        raise HTTPException(status_code=413, detail="Context upload exceeds the 25 MB limit")
+
     bm = get_browser_manager()
     ctx_id = secrets.token_hex(4)
     ext = Path(file.filename or "upload.bin").suffix or ".bin"
     file_path = CONTEXTS_DIR / f"{ctx_id}{ext}"
-    file_path.write_bytes(await file.read())
+    file_path.write_bytes(contents)
 
     project_id = resolve_project_id(project) or ""
 
