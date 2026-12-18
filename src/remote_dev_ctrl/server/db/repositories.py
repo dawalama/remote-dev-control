@@ -12,7 +12,7 @@ from typing import Optional
 
 from ..utils import safe_json_loads
 
-from .connection import get_db
+from .connection import get_db, get_db_manager
 from .models import (
     ActionKind,
     AgentSession,
@@ -465,6 +465,24 @@ class TaskRepository:
     def list_pending(self, limit: int = 10) -> list[Task]:
         """List pending tasks ordered by priority."""
         return self.list(status=TaskStatus.PENDING, limit=limit)
+
+    def claim_pending(self, task_id: str, project_id: str, assigned_to: str) -> Optional[Task]:
+        """Claim only the selected pending task, preserving a concurrent winner."""
+        with get_db_manager().get_lock("tasks"), self.db:
+            row = self.db.execute("""
+                UPDATE tasks
+                SET status = 'in_progress', assigned_to = ?, started_at = ?
+                WHERE id = ? AND project_id = ? AND status = 'pending'
+                RETURNING *
+            """, (assigned_to, datetime.now().isoformat(), task_id, project_id)).fetchone()
+            if row is None:
+                return None
+            claimed = self._row_to_task(row)
+            # Project names live in a separate database and may have changed since listing.
+            if claimed.project != assigned_to:
+                self.db.rollback()
+                return None
+            return claimed
 
     def claim_next(self, assigned_to: str) -> Optional[Task]:
         """Atomically claim the next pending task."""

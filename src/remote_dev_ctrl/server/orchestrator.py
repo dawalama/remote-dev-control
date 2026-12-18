@@ -185,24 +185,33 @@ class Orchestrator:
         # Get pending tasks
         pending_tasks = self.task_repo.list_pending(limit=10)
         
-        for task in pending_tasks:
-            # Skip if project already has a running agent
-            if task.project in busy_projects:
-                continue
-            
-            # Check if we've hit max concurrent
+        for candidate in pending_tasks:
             if len(running) >= self.max_concurrent:
                 break
-            
-            # Spawn agent for this task
+            if not candidate.project or candidate.project in busy_projects:
+                continue
+
             try:
-                logger.info(f"Auto-assigning task {task.id} to project {task.project}")
-                
-                # Claim the task
-                claimed = self.task_repo.claim_next(task.project)
-                if not claimed:
-                    continue
-                
+                task = self.task_repo.claim_pending(
+                    candidate.id, project_id=candidate.project_id, assigned_to=candidate.project
+                )
+            except Exception as exc:
+                logger.error("Task claim failed for %s (%s)", candidate.id, type(exc).__name__)
+                continue
+
+            if task is None:
+                continue
+            if (
+                task.id != candidate.id
+                or task.project_id != candidate.project_id
+                or task.project != candidate.project
+                or task.status != TaskStatus.IN_PROGRESS
+            ):
+                logger.error("Unexpected claim result for task %s, skipping launch", candidate.id)
+                continue
+
+            try:
+                logger.info("Auto-assigning task %s to project %s", task.id, task.project)
                 # Spawn agent
                 state = self.agent_manager.spawn(
                     project=task.project,
