@@ -125,7 +125,7 @@ Flat list by default. Toggle to project-grouped view when channels accumulate:
 - Terminal focused → keystrokes go to terminal stdin
 - Chat pane focused → input goes to orchestrator
 - Active pane shows a visible indicator (colored border)
-- Voice: routed to whatever has focus. "Switch to terminal" / "switch to chat" voice commands available.
+- The Control mic sends a request to the orchestrator. The terminal mic opens an editable draft.
 
 ---
 
@@ -350,12 +350,11 @@ Routing decisions become rules over time. First occurrence: LLM decides. Subsequ
 
 ## Voice
 
-First-class input in all contexts. Focus-based routing:
+The microphone location determines the destination. Hold to talk in Control submits a workstream request on release. The mobile and kiosk terminal mic prepares a draft that requires an explicit send. [Speech configuration](../configuration.md#speech-to-text) controls provider selection.
 
-- Voice goes to whatever pane has focus (terminal or chat)
-- "Switch to terminal" / "switch to chat" to redirect
-- "Switch to ecommerce-api" to change active channel
-- Transcription → input (for terminal) or command parsing (for orchestrator)
+## Background task assignment
+
+The orchestrator skips projects with a working or spawning agent and respects the concurrency limit. It claims the selected task with one conditional database update matching the task ID, project ID, and pending status. If another worker wins, the scheduler continues without consuming a slot. The returned task must match the candidate’s ID and project before it supplies the launch description and run record.
 
 ---
 

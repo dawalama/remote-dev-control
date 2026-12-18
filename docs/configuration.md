@@ -62,6 +62,22 @@ visual:
 
 Config values support `${VAR_NAME}` syntax for environment variable substitution.
 
+## Speech to text
+
+Hold to talk sends recorded audio to RDC at `POST /stt/transcribe`. The default `auto` mode tries configured providers in order, starting with local transcription, then Deepgram, then OpenAI. If local transcription fails, audio may go to a configured cloud provider. Use `local` to prevent cloud fallback for transcription.
+
+For an existing local Whisper server, set these variables in the RDC server environment. Substitute your server’s endpoint and model name.
+
+```sh
+export RDC_STT_PROVIDER=local
+export RDC_LOCAL_STT_URL=http://127.0.0.1:8000/v1/audio/transcriptions
+export RDC_LOCAL_STT_MODEL=whisper-large-v3-turbo
+```
+
+The corresponding settings are `channels.voice.stt_provider`, `channels.voice.local_stt_url`, and `channels.voice.local_stt_model`. For cloud transcription, choose `deepgram` or `openai` and configure the corresponding provider key. Restart RDC after changing its environment.
+
+Authenticated `GET /stt/status` lists configured providers in priority order. It does not test their reachability. Use HTTPS on a phone or tablet and allow microphone access in the browser.
+
 ## Secrets Vault
 
 API keys and sensitive values are stored encrypted in `~/.rdc/secrets.json`:

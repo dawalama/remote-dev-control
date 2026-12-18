@@ -588,6 +588,13 @@
       color: var(--text);
     }
 
+    @media (max-width: 600px) {
+      .window-chrome .mono, .window-chrome .window-dots { display: none; }
+      .window-chrome { justify-content: center; padding: 8px 4px; }
+      .view-switcher { flex-wrap: wrap; justify-content: center; }
+      .view-pill { padding: 7px 8px; }
+    }
+
     /* ── Responsive ── */
     @media (max-width: 860px) {
       .nav-links {
@@ -622,7 +629,7 @@
       <a href="#" class="brand">
         <span class="brand-dot"></span>
         <span>REMOTE CTRL</span>
-        <span class="version-pill mono">v0.6.3</span>
+        <span class="version-pill mono">v0.7.0</span>
       </a>
       <nav class="nav-links" aria-label="Primary">
         <a href="#how-it-works">How It Works</a>
@@ -675,29 +682,39 @@
             <div class="window-dots" aria-hidden="true">
               <span></span><span></span><span></span>
             </div>
-            <div class="view-switcher" role="tablist" aria-label="Workbench view">
+            <div class="view-switcher" role="group" aria-label="Workbench view">
               <button
                 type="button"
                 class="view-pill active"
                 data-view-src="assets/rdc-desktop-control.png"
-                data-view-alt="RDC Project Control showing live shell and Claude Code tabs in the tab bar alongside a real repo status brief"
-                data-view-caption="Project Control: ask for repo status, launch live Claude/Codex/shell tabs, or start background tasks"
-              >Project Control</button>
+                data-view-alt="Project Control with a checkout review, three live tabs, and Hold to talk"
+                data-view-caption="Ask Control what changed and how to try the fix."
+              >Control</button>
               <button
                 type="button"
                 class="view-pill"
                 data-view-src="assets/rdc-desktop.png"
-                data-view-alt="RDC Live Terminal tab showing git log, rdc CLI help, open Claude tab, and Services panel"
-                data-view-caption="Live Terminal Tabs: full interactive shells, Claude Code, Codex, and service logs that survive refreshes"
-              >Live Terminal</button>
+                data-view-alt="Live shell showing a checkout test run, build, and diff summary"
+                data-view-caption="Inspect test results in a live shell beside the running services."
+              >Terminal</button>
+              <button type="button" class="view-pill"
+                data-view-src="assets/rdc-desktop-goals.png"
+                data-view-alt="Four sample goals grouped by status"
+                data-view-caption="See which goals need review and which are still running."
+              >Goals</button>
+              <button type="button" class="view-pill"
+                data-view-src="assets/rdc-kiosk.png"
+                data-view-alt="Kiosk Split with the terminal on the left and Control on the right"
+                data-view-caption="Use Split on a wide kiosk to keep the terminal beside Control, Goals, or Services."
+              >Kiosk</button>
             </div>
             <span class="mono">localhost:8420</span>
           </div>
-          <img id="hero-view-img" src="assets/rdc-desktop-control.png" alt="RDC Project Control showing live shell and Claude Code tabs in the tab bar alongside a real repo status brief" />
+          <img id="hero-view-img" src="assets/rdc-desktop-control.png" alt="Project Control with a checkout review, three live tabs, and Hold to talk" />
         </div>
         <div class="showcase-caption">
-          <span id="hero-view-caption">Project Control: ask for repo status, launch live Claude/Codex/shell tabs, or start background tasks</span>
-          <span class="mono">⌘1 Control · ⌘2 Goals · ⌘T New Shell · ⌘K Search</span>
+          <span id="hero-view-caption">Ask Control what changed and how to try the fix.</span>
+          <span class="mono">Sample project · RDC v0.7.0</span>
         </div>
       </div>
     </div>
@@ -708,7 +725,7 @@
         <div class="section-head">
           <div class="section-label">How It Works</div>
           <h2>Three steps from terminal to phone.</h2>
-          <p>RDC runs a lightweight local daemon on your workstation—no cloud relay required, no vendor lock-in, and your code never leaves your disk.</p>
+          <p>RDC runs on your workstation. You choose how to connect and which agents and transcription providers receive your requests.</p>
         </div>
 
         <div class="grid-3">
@@ -774,42 +791,42 @@
     <section id="mobile">
       <div class="container mobile-split">
         <div style="display: flex; flex-direction: column; align-items: center; gap: 14px;">
-          <div class="view-switcher" role="tablist" aria-label="Mobile view">
+          <div class="view-switcher" role="group" aria-label="Mobile view">
             <button
               type="button"
               class="mobile-view-pill view-pill active"
               data-mobile-src="assets/rdc-mobile.png"
-              data-mobile-alt="RDC Mobile Control showing #skill-audit, live shell and claude tab pills, project brief, and Control / Goals / Services nav"
+              data-mobile-alt="Mobile Control with live tabs, camera attachment, and the Hold button"
             >Control &amp; Tabs</button>
             <button
               type="button"
               class="mobile-view-pill view-pill"
               data-mobile-src="assets/rdc-mobile-terminal.png"
-              data-mobile-alt="RDC Mobile live terminal overlay showing git log, rdc server status, and virtual arrow/Esc/Ctrl-C keys"
+              data-mobile-alt="Mobile terminal with scroll controls, Enter, Esc, More, and the dictation mic"
             >Live Terminal</button>
           </div>
           <div class="phone-frame">
-            <img id="mobile-view-img" src="assets/rdc-mobile.png" alt="RDC Mobile Control showing #skill-audit, live shell and claude tab pills, project brief, and Control / Goals / Services nav" />
+            <img id="mobile-view-img" src="assets/rdc-mobile.png" alt="Mobile Control with live tabs, camera attachment, and the Hold button" />
           </div>
         </div>
         <div>
           <div class="section-label">Anywhere Access</div>
           <h2>Your workstation does the work. Your phone stays in control.</h2>
           <p style="color: var(--text-muted); font-size: 15px;">
-            Your code, API keys, and compute never leave your machine. Connect privately via Tailscale or Cloudflare Tunnel, or approve actions directly from Telegram.
+            Open RDC at an address your phone can reach. In Paired devices, choose Pair a device. Scan the QR code and enter the six-digit PIN within five minutes.
           </p>
           <ul class="feature-list">
             <li>
-              <strong>Tap Straight Into Running Terminals</strong>
-              <span>Jump into live <strong>shell</strong>, <strong>Claude</strong>, or <strong>Codex</strong> tabs from the top pill strip, complete with mobile arrow, Tab, Esc, and Ctrl-C keys.</span>
+              <strong>Type directly or review a draft</strong>
+              <span>Open a live tab and hold the terminal mic to dictate. Edit the draft before sending it. For direct typing, turn off Type helper under More.</span>
             </li>
             <li>
               <strong>Private by Default (Tailscale · Cloudflare · LAN)</strong>
               <span>RDC binds to <code>127.0.0.1</code> by default. Use <strong>Tailscale Serve</strong> for instant private HTTPS, or <strong>Cloudflare + Caddy</strong> when you want shareable subdomain previews.</span>
             </li>
             <li>
-              <strong>Telegram Alerts, Voice &amp; MCP</strong>
-              <span>Get push notifications with one-tap <strong>Approve</strong> / <strong>Accept</strong> buttons, spoken status briefs, and an MCP server (<code>rdc-mcp</code>) for IDE clients.</span>
+              <strong>Ask Control or share a photo</strong>
+              <span>Hold the mic in the bottom bar to ask for a brief. Tap the camera beside the input to attach a whiteboard sketch or error screen to the workstream.</span>
             </li>
           </ul>
         </div>
@@ -918,32 +935,25 @@
   </footer>
 
   <script>
-    document.querySelectorAll(".view-pill[data-view-src]").forEach((pill) => {
-      pill.addEventListener("click", () => {
-        document.querySelectorAll(".view-pill[data-view-src]").forEach((p) => p.classList.remove("active"));
-        pill.classList.add("active");
-        const img = document.getElementById("hero-view-img");
-        const cap = document.getElementById("hero-view-caption");
-        const src = pill.getAttribute("data-view-src");
-        const alt = pill.getAttribute("data-view-alt");
-        const caption = pill.getAttribute("data-view-caption");
-        if (img && src) img.src = src;
-        if (img && alt) img.alt = alt;
-        if (cap && caption) cap.textContent = caption;
+    function setupGallery(prefix, imageId, captionId) {
+      const buttons = document.querySelectorAll(`[data-${prefix}-src]`);
+      const image = document.getElementById(imageId);
+      const caption = captionId && document.getElementById(captionId);
+      buttons.forEach((button) => {
+        button.setAttribute("aria-pressed", String(button.classList.contains("active")));
+        button.addEventListener("click", () => {
+          buttons.forEach((other) => {
+            other.classList.toggle("active", other === button);
+            other.setAttribute("aria-pressed", String(other === button));
+          });
+          image.src = button.getAttribute(`data-${prefix}-src`);
+          image.alt = button.getAttribute(`data-${prefix}-alt`);
+          if (caption) caption.textContent = button.getAttribute(`data-${prefix}-caption`);
+        });
       });
-    });
-
-    document.querySelectorAll(".mobile-view-pill").forEach((pill) => {
-      pill.addEventListener("click", () => {
-        document.querySelectorAll(".mobile-view-pill").forEach((p) => p.classList.remove("active"));
-        pill.classList.add("active");
-        const img = document.getElementById("mobile-view-img");
-        const src = pill.getAttribute("data-mobile-src");
-        const alt = pill.getAttribute("data-mobile-alt");
-        if (img && src) img.src = src;
-        if (img && alt) img.alt = alt;
-      });
-    });
+    }
+    setupGallery("view", "hero-view-img", "hero-view-caption");
+    setupGallery("mobile", "mobile-view-img");
 
     document.querySelectorAll(".install-tab").forEach((tab) => {
       tab.addEventListener("click", () => {

@@ -71,11 +71,15 @@ RDC uses a dual state machine architecture:
 - `ERROR` - Error state (recoverable)
 - `SHUTTING_DOWN` - Graceful shutdown
 
+The server accepts ordinary events only in `READY`. A handler exception puts it in `ERROR` until the caller explicitly invokes `recover()`. Events received during initialization or shutdown leave sessions unchanged.
+
 ### Session States (per-client)
 - `CONNECTED` - WebSocket connected
 - `AUTHENTICATED` - Token validated
 - `WORKING` - Actively processing
 - `IDLE` - Waiting for input
+
+A connection requires a unique, nonblank session ID. A session must authenticate before opening a terminal or starting a preview. Either activity keeps the session in `WORKING`. Stopping the last activity returns it to `AUTHENTICATED`.
 
 ### Event Handlers
 

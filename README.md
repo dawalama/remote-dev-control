@@ -10,12 +10,14 @@ Run **Claude Code**, **Codex**, **Cursor**, and interactive shells on your own M
 [![Site](https://img.shields.io/badge/site-github.io-3b82f6.svg)](https://dawalama.github.io/remote-dev-control/)
 
 <p align="center">
-  <img src="docs/assets/rdc-desktop-control.png" alt="RDC Project Control showing live shell and Claude Code tabs alongside a repo status brief" width="100%" />
+  <img src="docs/assets/rdc-desktop-control.png" alt="Project Control showing a checkout review, live shell and agent tabs, and Hold to talk" width="100%" />
 </p>
 
 <details>
-<summary>More screenshots: Live Terminal tab and Mobile layout</summary>
+<summary>Explore Goals, live terminals, kiosk split view, and mobile</summary>
 <p align="center">
+  <img src="docs/assets/rdc-desktop-goals.png" alt="Goals grouped by review status" width="100%" />
+  <img src="docs/assets/rdc-kiosk.png" alt="Kiosk with a live terminal beside Control" width="100%" />
   <img src="docs/assets/rdc-desktop.png" alt="RDC Live Terminal Tab" width="100%" />
 </p>
 <p align="center">
@@ -23,6 +25,7 @@ Run **Claude Code**, **Codex**, **Cursor**, and interactive shells on your own M
   &nbsp;&nbsp;
   <img src="docs/assets/rdc-mobile-terminal.png" alt="RDC Mobile Live Terminal Overlay" width="300" />
 </p>
+Screenshots show the v0.7.0 interface with sample projects and terminal output.
 </details>
 
 ---
@@ -31,7 +34,9 @@ Run **Claude Code**, **Codex**, **Cursor**, and interactive shells on your own M
 
 - **Surviving Live Tabs + Project Control**: One tabbed workbench per project—a persistent **Control** desk (`⌘1`), background **Goals** (`⌘2`), and live PTY tabs (`⌘T`) for shells, **Claude Code**, **Codex**, **Cursor**, and service logs that survive browser refreshes and server restarts.
 - **Verified Goals with Proof**: Delegate bounded work in an isolated Git worktree. RDC streams tool calls and diffs in real time, runs your project's test/build check automatically (retrying up to 3x on code tasks), and gives you a diff + test evidence before you accept.
-- **Built for Mobile & Telegram**: Tap straight into live terminals with virtual arrow/Tab/Esc/Ctrl-C keys, or get Telegram push notifications with one-tap **Approve** / **Accept** buttons and voice briefs.
+- **Voice and camera** — Hold the mic to ask Control for a brief. In a mobile or kiosk terminal, review the transcript before sending it. Use the camera beside the Control input to attach a photo to the active workstream.
+- **Kiosk and mobile** — Open a live terminal from its tab. Choose **Split** on a wide kiosk screen to keep the terminal beside Control, Goals, or Services. Under **More**, switch off **Type helper** for direct typing.
+- **Telegram** — Get approval notifications and voice briefs away from your desk.
 - **Local-First & Zero Repo Clutter**: Everything runs on your own machine with no vendor lock-in. Configs and artifacts live in `~/.rdc/` so RDC never dirties your repositories.
 
 ---
@@ -74,6 +79,10 @@ Keep RDC bound to `127.0.0.1` and expose it privately over your tailnet with aut
 rdc remote enable --provider tailscale
 rdc remote status
 ```
+
+Sign in on your computer using the HTTPS address your phone can reach. Open **Settings → Paired devices → Pair a device**. Scan the QR code with your phone and enter the six-digit PIN within five minutes. A QR code created on localhost points back to the phone itself.
+
+See the [device pairing guide](docs/human-guide.md#pair-a-phone-or-tablet) for manual entry and the [speech settings](docs/configuration.md#speech-to-text) for local or cloud transcription.
 
 Other remote options:
 - **Cloudflare Tunnel + Caddy** (`rdc remote enable --provider cloudflare`) for custom-domain and wildcard dev-server previews.

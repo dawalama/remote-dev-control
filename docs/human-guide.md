@@ -81,22 +81,26 @@ Access at `http://localhost:8420` after starting the server.
 
 ### Layouts
 
-Switch between layouts using the layout buttons or `?layout=` URL parameter.
+Choose a layout in the desktop header or under **Menu → Layout** on mobile and kiosk.
 
-**Desktop** — Unified 3-pane workbench: Workstreams sidebar on the left, tabbed workbench in the center (**Control**, **Goals**, live interactive terminal tabs, and streaming log tabs), and collapsible **Tools** panel on the right (Actions/Services, System, Browser). Keyboard shortcuts: `Cmd+1` (Control), `Cmd+2` (Goals), `Cmd+T` (new shell tab), `Cmd+J` (toggle terminal tab), `Cmd+K` (project search), `Cmd+/` (focus Control).
+**Desktop** opens a workbench with workstreams on the left and tools on the right. Use **Control** to ask about the project and **Goals** to review background work. Open a shell with **⌘T** or switch to a running terminal using its tab.
 
-**Kiosk** — Full-viewport workbench optimized for tablets and dedicated monitors with voice control and collapsible panels.
+![Goals grouped by review status in a sample workstream](assets/rdc-desktop-goals.png)
 
-**Mobile** — Slim 38px workstream top bar, horizontal **Live Tabs pill strip + `+ Tab` launcher** (for 1-tap Shell / Claude / Codex / `agy` access), and a 3-tab bottom navigation bar (**Control**, **Goals**, **Services**) with iOS safe-area support.
+**Kiosk** starts on Control and remembers your view. Choose **Terminal** to focus on the shell. On screens at least 1024 pixels wide, **Split** puts a terminal beside Control, Goals, or Services. The second pane hides when you rotate to a narrower screen and returns when there is room. **Context** opens the project and its attachments.
 
-### Common Features
+![Kiosk showing the terminal and Control side by side](assets/rdc-kiosk.png)
 
-All layouts support:
+**Mobile** keeps live tabs above the conversation. Tap a tab to open it full screen or **+ Tab** to start a session. The bottom bar has **Control**, **Goals**, **Services**, and **Hold**. Tap the camera beside the Control input to upload a photo and post an attachment to the selected workstream.
 
-- **Project switching** — Tap the project name to open the picker. Arrow buttons cycle through projects with active terminals/processes.
-- **Attention alerts** — Orange banner when a terminal is waiting for your input (e.g., MCP approval, y/n prompt).
-- **Task review** — Approve or reject tasks that need human review.
-- **Global text input** — Floating input bar for typing into terminals when the on-screen keyboard is active (mobile/kiosk).
+### Pair a phone or tablet
+
+1. On the original device, open RDC using an HTTPS address the new device can reach. A QR code generated at localhost will direct the phone to itself.
+2. Sign in with the original token and open **Settings → Paired devices → Pair a device**.
+3. On the new device, scan the QR code and enter the six-digit PIN shown on the original device. For manual entry, open the same server and choose **Pair from another device** on the sign-in page. Enter both the invitation code and PIN.
+4. Select **Done** on the original device to refresh the list. Revoke a device there when it no longer needs access.
+
+Each invitation works once and expires after five minutes or five incorrect PIN attempts. **Replace invitation** invalidates the previous code. Revoking the parent token also revokes its paired devices.
 
 ---
 
@@ -145,8 +149,16 @@ From the workbench tab bar, click **`+`** (or **`+ Tab`** on mobile) to launch a
 
 - **Surviving PTY relays** — Live tabs run behind per-session PTY relays, surviving RDC server reloads and browser refreshes
 - **Raw PTY accuracy** — Coalesced WebSocket streaming and native PTY line handling keep TUI input prompts (`agy`, Claude Code, Codex) responsive while output streams
-- **Safe controls** — Use the labeled **Redraw** button to re-fit/repaint xterm without disturbing a running process; **Restart** appears only when a tab's process has exited, and `×` on the tab closes/kills it
-- **Scroll controls & virtual keyboard** — Hold-to-scroll buttons and mobile virtual keys (`↑`, `↓`, `Tab`, `Esc`, `Ctrl+C`, `y/n`)
+- **Redraw** refreshes the display without restarting the running process. **Restart** and **Kill** affect the process itself.
+
+### Mobile and kiosk terminal controls
+
+<img src="assets/rdc-mobile-terminal.png" width="320" alt="Mobile shell with scroll, Enter, Esc, More, and Hold controls" />
+
+- Tap or hold **▲ / ▼** to scroll, or swipe the terminal. RDC uses local scrollback in a shell, wheel events when an app requests them, and page keys for other full-screen apps.
+- Open **More** for cursor arrows, **PgUp**, **PgDn**, **Tab**, **C-c**, **y**, **n**, and **Paste**. Use cursor arrows to navigate command history.
+- Turn off **Type helper** under **More** or in the main menu to type directly. This preference stays in the browser. **Txt** still opens the floating editor on demand.
+- Hold the terminal mic, then release to review the draft. Edit it and tap **Send to terminal** to submit it with Enter, or **Cancel** to discard it.
 
 ### Attention System
 
@@ -247,11 +259,13 @@ brief me
 - Say or type **`Brief me`** for a deterministic status summary (running sessions, what needs you, recommended next step) without waiting on an LLM for exact phrases.
 - Nodes allow you to review outcomes, inspect diffs, and accept or reject changes while away from your desk.
 
-### Voice Control (Kiosk/Mobile)
+### Voice Control
 
-Tap the microphone button to dictate. Voice input is routed to:
-- **Terminal** — If a terminal is focused, voice text is entered into the terminal
-- **Orchestrator** — Otherwise, treated as a command
+Use **Hold to talk** in the desktop or kiosk header, or **Hold** in the mobile bottom bar. Allow microphone access, hold while speaking, and release to send to Control. Slide left until you see **Release to cancel** to discard the recording. You can also focus the button and hold Space or Enter.
+
+Try “Brief me” or “Next tab.” When one terminal is waiting, “Approve” shows a two-second cancellation banner. If several terminals are waiting, choose the intended terminal yourself.
+
+In kiosk Split view, the header mic sends to Control. The mic below the terminal opens a draft for review. See [speech settings](configuration.md#speech-to-text) to choose a transcription provider.
 
 ---
 
