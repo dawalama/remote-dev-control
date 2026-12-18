@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from "react"
+import { Monitor, Smartphone, Tablet } from "lucide-react"
 import { useMountEffect } from "@/hooks/use-mount-effect"
 import { useStateStore } from "@/stores/state-store"
 import { useAuthStore } from "@/stores/auth-store"
@@ -43,7 +44,7 @@ export function RightTabs() {
   const primaryTabs: { id: RightTab; label: string; badge?: number }[] = [
     { id: "processes", label: "Actions" },
     ...(dictationBlocks.length > 0 ? [{ id: "dictation" as RightTab, label: "Dictation", badge: dictationBlocks.length }] : []),
-    { id: "system", label: "System" },
+    { id: "system", label: "Settings" },
   ]
   const isMoreTab = MORE_TABS.some((t) => t.id === tab)
 
@@ -488,6 +489,8 @@ function SystemTab() {
   const openSystemLog = useLogsStore((s) => s.openSystemLog)
   const role = useAuthStore((s) => s.role)
   const permissions = useAuthStore((s) => s.permissions)
+  const layout = useUIStore((s) => s.layout)
+  const setLayout = useUIStore((s) => s.setLayout)
   const canSystemControl = role === "admin" || permissions.includes("system.control")
   const canControlProjects = role === "admin" || permissions.includes("projects.control")
   const canControlSessions = role === "admin" || permissions.includes("sessions.control")
@@ -527,6 +530,33 @@ function SystemTab() {
 
   return (
     <div className="space-y-3">
+      <section className="rounded-lg border border-gray-700 bg-gray-750/50 p-3">
+        <h3 className="text-xs font-semibold text-gray-200">Display</h3>
+        <p className="mt-1 text-[11px] text-gray-400">Choose the layout for this device.</p>
+        <div role="group" aria-label="Display layout" className="mt-3 grid grid-cols-3 gap-1.5">
+          {[
+            { id: "desktop", label: "Desktop", Icon: Monitor },
+            { id: "mobile", label: "Mobile", Icon: Smartphone },
+            { id: "kiosk", label: "Kiosk", Icon: Tablet },
+          ].map(({ id, label, Icon }) => (
+            <button
+              key={id}
+              type="button"
+              aria-pressed={layout === id}
+              onClick={() => setLayout(id)}
+              className={`flex min-w-0 flex-col items-center gap-1 rounded-md border px-2 py-2 text-[11px] transition-colors ${
+                layout === id
+                  ? "border-blue-500/70 bg-blue-500/15 text-blue-200"
+                  : "border-gray-700 bg-gray-800 text-gray-400 hover:border-gray-600 hover:text-gray-200"
+              }`}
+            >
+              <Icon className="size-4" aria-hidden="true" />
+              {label}
+            </button>
+          ))}
+        </div>
+      </section>
+
       {/* Live stats */}
       <div className="bg-gray-700 rounded-lg p-3">
         <div className="flex items-center justify-between mb-2">

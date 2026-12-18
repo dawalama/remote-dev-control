@@ -1,4 +1,4 @@
-import { LogOut, Monitor, PanelRight, Search, Smartphone, Tablet } from "lucide-react"
+import { LogOut, PanelRight, Search } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { SessionErrors } from "@/components/session-errors"
 import { HoldToTalk } from "@/components/hold-to-talk"
@@ -25,12 +25,6 @@ import { ChannelSettings } from "@/features/channels/channel-settings"
 import { WorkstreamWorkbench } from "@/features/workbench/workstream-workbench"
 import { useMountEffect } from "@/hooks/use-mount-effect"
 
-const LAYOUTS = [
-  { id: "desktop", label: "Desktop", icon: Monitor },
-  { id: "mobile", label: "Mobile", icon: Smartphone },
-  { id: "kiosk", label: "Kiosk", icon: Tablet },
-]
-
 export function DesktopLayout() {
   const loadProjects = useProjectStore((s) => s.loadProjects)
   const loadCollections = useProjectStore((s) => s.loadCollections)
@@ -43,9 +37,7 @@ export function DesktopLayout() {
   const displayVersion = serverVersion || __APP_VERSION__
   const versionMismatch = Boolean(serverVersion && serverVersion !== __APP_VERSION__)
   const toggleCommandPalette = useUIStore((s) => s.toggleCommandPalette)
-  const layout = useUIStore((s) => s.layout)
   const setTab = useUIStore((s) => s.setTab)
-  const setLayout = useUIStore((s) => s.setLayout)
   const openTerminalTab = useUIStore((s) => s.openTerminalTab)
   const setActiveTerminalId = useTerminalStore((s) => s.setActiveTerminalId)
   const systemSettingsOpen = useUIStore((s) => s.systemSettingsOpen)
@@ -229,15 +221,6 @@ export function DesktopLayout() {
             title={showRightPanel ? "Hide tools panel" : "Show tools panel"}>
             <PanelRight /> Tools
           </Button>
-          <div role="group" aria-label="Layout" className="mx-1 flex items-center rounded-lg bg-[var(--t-surface)] p-0.5">
-            {LAYOUTS.map(({ id, label, icon: Icon }) => (
-              <Button key={id} variant="toggle" size="toolbar" className="h-8 px-2"
-                aria-label={`${label} layout`} aria-pressed={layout === id}
-                onClick={() => setLayout(id)} title={`Switch to ${label} layout`}>
-                <Icon /><span className="hidden xl:inline">{label}</span>
-              </Button>
-            ))}
-          </div>
           <span className="hidden max-w-32 truncate pl-2 text-xs text-gray-400 lg:inline">{getClientName()}</span>
           <Button variant="utility" size="toolbar" onClick={logout} title="Log out" aria-label="Log out">
             <LogOut /><span className="hidden xl:inline">Log out</span>

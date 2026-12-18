@@ -76,7 +76,7 @@ export function HamburgerSheet({
 
   return (
     <Sheet onClose={onClose} title={`REMOTE CTRL v${displayVersion}${role ? ` · ${role}` : ""}`}>
-      <div className="space-y-1">
+      <div className="space-y-4">
         {versionMismatch && (
           <div className="mb-2 flex items-center justify-between gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
             <span>UI v{__APP_VERSION__} · Server v{serverVersion}</span>
@@ -91,91 +91,62 @@ export function HamburgerSheet({
             )}
           </div>
         )}
-        {canControlProjects && <MenuItem onClick={onAddProject}>Add Project</MenuItem>}
-        {canControlSessions && <MenuItem onClick={onCreateTask}>New Goal</MenuItem>}
-        {onTerminals && (
-          <MenuItem onClick={onTerminals}>
-            <span className="flex items-center justify-between">
-              <span>Raw Terminals</span>
-              {(attentionTerminalCount > 0 || terminals.length > 0) && (
-                <span
-                  className={`text-[10px] px-1.5 py-0.5 rounded-full font-semibold ${
-                    attentionTerminalCount > 0
-                      ? "bg-amber-500/20 text-amber-300 border border-amber-500/40"
-                      : "bg-gray-700 text-gray-300"
-                  }`}
-                >
-                  {attentionTerminalCount > 0 ? `${attentionTerminalCount} waiting` : terminals.length}
-                </span>
-              )}
-            </span>
-          </MenuItem>
-        )}
-        {onContexts && (
-          <MenuItem onClick={onContexts}>Attachments &amp; Context</MenuItem>
-        )}
-        <MenuItem onClick={() => { window.location.href = "/kb" }}>Knowledge Base</MenuItem>
-        <MenuItem onClick={onActivity}>Activity Log</MenuItem>
-        <MenuItem onClick={onPairedDevices}>Paired Devices</MenuItem>
-        <hr className="border-gray-700 my-2" />
-        {currentProject && canControlProjects && (
-          <MenuItem onClick={onProjectSettings}>Project Settings</MenuItem>
-        )}
-        {activeWorkstream && canControlSessions && (
-          <MenuItem onClick={onWorkstreamSettings}>
-            Workstream Settings
-            <span className="ml-1 text-[10px] text-gray-500">{activeWorkstream.name.replace(/^#/, "")}</span>
-          </MenuItem>
-        )}
-        {onCollections && canControlProjects && (
-          <MenuItem onClick={onCollections}>Collections & Clients</MenuItem>
-        )}
-        <MenuItem onClick={onSystemSettings}>System Settings</MenuItem>
-        {canSystemControl && (
-          <MenuItem onClick={handleRestart} danger>Restart Server</MenuItem>
-        )}
-        <hr className="border-gray-700 my-2" />
-        <TypeHelperToggle />
-        <p className="px-3 pb-2 text-xs text-gray-400">Turn off to type directly. Txt still opens the helper.</p>
-        {/* Theme picker */}
-        <div className="px-3 py-2">
-          <div className="text-xs text-gray-500 mb-2">Theme</div>
-          <div className="flex rounded-lg overflow-hidden border border-gray-600">
+        <MenuSection title="Workspace">
+          {canControlProjects && <MenuItem onClick={onAddProject}>Add Project</MenuItem>}
+          {canControlSessions && <MenuItem onClick={onCreateTask}>New Goal</MenuItem>}
+          {onTerminals && (
+            <MenuItem onClick={onTerminals}>
+              <span className="flex items-center justify-between">
+                <span>Raw Terminals</span>
+                {(attentionTerminalCount > 0 || terminals.length > 0) && (
+                  <span className={`text-[10px] px-1.5 py-0.5 rounded-full font-semibold ${attentionTerminalCount > 0 ? "bg-amber-500/20 text-amber-300 border border-amber-500/40" : "bg-gray-700 text-gray-300"}`}>
+                    {attentionTerminalCount > 0 ? `${attentionTerminalCount} waiting` : terminals.length}
+                  </span>
+                )}
+              </span>
+            </MenuItem>
+          )}
+          {onContexts && <MenuItem onClick={onContexts}>Attachments &amp; Context</MenuItem>}
+        </MenuSection>
+
+        <MenuSection title="Settings">
+          {currentProject && canControlProjects && <MenuItem onClick={onProjectSettings}>Project Settings</MenuItem>}
+          {activeWorkstream && canControlSessions && (
+            <MenuItem onClick={onWorkstreamSettings}>
+              Workstream Settings
+              <span className="ml-1 text-[10px] text-gray-500">{activeWorkstream.name.replace(/^#/, "")}</span>
+            </MenuItem>
+          )}
+          {onCollections && canControlProjects && <MenuItem onClick={onCollections}>Collections &amp; Clients</MenuItem>}
+          <MenuItem onClick={onSystemSettings}>System Settings</MenuItem>
+          {canSystemControl && <MenuItem onClick={handleRestart} danger>Restart Server</MenuItem>}
+        </MenuSection>
+
+        <MenuSection title="Tools">
+          <MenuItem onClick={() => { window.location.href = "/kb" }}>Knowledge Base</MenuItem>
+          <MenuItem onClick={onActivity}>Activity Log</MenuItem>
+          <MenuItem onClick={onPairedDevices}>Paired Devices</MenuItem>
+        </MenuSection>
+
+        <MenuSection title="Input">
+          <TypeHelperToggle />
+          <p className="px-3 pb-2 text-xs text-gray-400">Turn off to type directly. Txt still opens the helper.</p>
+        </MenuSection>
+
+        <MenuSection title="Appearance">
+          <PreferencePicker label="Theme">
             {THEMES.map((t) => (
-              <button
-                key={t.id}
-                className={`flex-1 py-2 text-xs font-medium ${
-                  theme === t.id
-                    ? "bg-blue-600 text-white"
-                    : "bg-gray-700 text-gray-300"
-                }`}
-                onClick={() => setTheme(t.id)}
-              >
-                {t.label}
-              </button>
+              <PreferenceButton key={t.id} selected={theme === t.id} onClick={() => setTheme(t.id)}>{t.label}</PreferenceButton>
             ))}
-          </div>
-        </div>
-        {/* Layout picker */}
-        <div className="px-3 py-2">
-          <div className="text-xs text-gray-500 mb-2">Layout</div>
-          <div className="flex rounded-lg overflow-hidden border border-gray-600">
-            {LAYOUTS.map((l) => (
-              <button
-                key={l.id}
-                className={`flex-1 py-2 text-xs font-medium ${
-                  layout === l.id
-                    ? "bg-blue-600 text-white"
-                    : "bg-gray-700 text-gray-300"
-                }`}
-                onClick={() => setLayout(l.id)}
-              >
-                {l.label}
-              </button>
+          </PreferencePicker>
+          <PreferencePicker label="Layout">
+            {LAYOUTS.map((item) => (
+              <PreferenceButton key={item.id} selected={layout === item.id} onClick={() => setLayout(item.id)}>{item.label}</PreferenceButton>
             ))}
-          </div>
-        </div>
-        <hr className="border-gray-700 my-2" />
+          </PreferencePicker>
+        </MenuSection>
+
+        <MenuSection title="Account">
         <MenuItem
           onClick={() => {
             localStorage.removeItem("rdc_token")
@@ -185,8 +156,40 @@ export function HamburgerSheet({
         >
           Log Out
         </MenuItem>
+        </MenuSection>
       </div>
     </Sheet>
+  )
+}
+
+function MenuSection({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <section>
+      <h2 className="px-3 pb-1 text-[10px] font-semibold uppercase tracking-wider text-gray-500">{title}</h2>
+      <div className="space-y-0.5">{children}</div>
+    </section>
+  )
+}
+
+function PreferencePicker({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div className="px-3 py-2">
+      <div className="mb-2 text-xs text-gray-400">{label}</div>
+      <div className="flex overflow-hidden rounded-lg border border-gray-600">{children}</div>
+    </div>
+  )
+}
+
+function PreferenceButton({ selected, onClick, children }: { selected: boolean; onClick: () => void; children: React.ReactNode }) {
+  return (
+    <button
+      type="button"
+      aria-pressed={selected}
+      className={`flex-1 py-2 text-xs font-medium ${selected ? "bg-blue-600 text-white" : "bg-gray-700 text-gray-300 hover:bg-gray-600"}`}
+      onClick={onClick}
+    >
+      {children}
+    </button>
   )
 }
 

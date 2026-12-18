@@ -673,17 +673,6 @@ export function WorkstreamWorkbench({
                 </button>
               ))}
 
-              <button
-                type="button"
-                onClick={() => {
-                  setViewingSessionId(null)
-                  setWorkbenchTab("goals")
-                }}
-                className="flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] bg-gray-800/90 hover:bg-gray-700 text-gray-300 border border-gray-700/80 whitespace-nowrap flex-shrink-0"
-              >
-                <Target className="w-3 h-3 text-emerald-400" />
-                <span>Goals</span>
-              </button>
             </div>
 
             {/* Full-height persistent Project Control conversation stream */}
