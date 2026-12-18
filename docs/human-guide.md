@@ -85,13 +85,23 @@ Choose a layout in the desktop header or under **Menu → Layout** on mobile and
 
 **Desktop** opens a workbench with workstreams on the left and tools on the right. Use **Control** to ask about the project and **Goals** to review background work. Open a shell with **⌘T** or switch to a running terminal using its tab.
 
-![Goals grouped by review status in a sample workstream](assets/rdc-desktop-goals.png)
+![Stream shows goals waiting for input first](assets/rdc-desktop-goals.png)
 
 **Kiosk** starts on Control and remembers your view. Choose **Terminal** to focus on the shell. On screens at least 1024 pixels wide, **Split** puts a terminal beside Control, Goals, or Services. The second pane hides when you rotate to a narrower screen and returns when there is room. **Context** opens the project and its attachments.
 
 ![Kiosk showing the terminal and Control side by side](assets/rdc-kiosk.png)
 
 **Mobile** keeps live tabs above the conversation. Tap a tab to open it full screen or **+ Tab** to start a session. The bottom bar has **Control**, **Goals**, **Services**, and **Hold**. Tap the camera beside the Control input to upload a photo and post an attachment to the selected workstream.
+
+### Find active workstreams
+
+Select **Active** in the sidebar or **Active only** in the mobile or kiosk workstream picker. RDC checks all visible collections for running terminals, services, commands and active agents. Turn the filter off to return to the selected collection. Choosing a collection exits Active mode. Failed sessions appear under **Errors**.
+
+### Clear the Control log
+
+In **Control**, select **Clear log** and check the workstream name before confirming. This permanently removes that workstream’s chat and activity messages for everyone, including older messages outside the visible list. Messages posted after you opened the prompt stay in the log. You need session control permission.
+
+This clears the shared log only. Project conversation memory, goals, uploaded files and terminals remain available.
 
 ### Pair a phone or tablet
 
@@ -160,6 +170,15 @@ From the workbench tab bar, click **`+`** (or **`+ Tab`** on mobile) to launch a
 - Turn off **Type helper** under **More** or in the main menu to type directly. This preference stays in the browser. **Txt** still opens the floating editor on demand.
 - Hold the terminal mic, then release to review the draft. Edit it and tap **Send to terminal** to submit it with Enter, or **Cancel** to discard it.
 
+### Clean up session errors
+
+Select **Errors** in the desktop, mobile, or kiosk header to see failures across projects. The badge appears only while errors exist. A red terminal tab indicates an error. A stopped tab is a separate state.
+
+- **Remove tab** discards a failed terminal and its scrollback.
+- **Clear error** marks an inactive agent stopped and retains its logs. It does not retry the task.
+
+Confirm one entry at a time. Cleanup requires control permission and an inactive session. An agent in error can appear here even when its project has no open terminal.
+
 ### Attention System
 
 When a terminal is waiting for input (e.g., an approval prompt or `y/n`), its tab dot pulses amber and an attention pill lets you jump directly to it.
@@ -168,15 +187,26 @@ When a terminal is waiting for input (e.g., an approval prompt or `y/n`), its ta
 
 RDC organizes work around **Goal Sessions** within dedicated Workstream channels. Instead of manually watching a terminal, you define what needs to be achieved and let the agent work under supervision.
 
+### Review goals
+
+**Stream** opens by default. Select a goal title to open the run, or **Details** to see its actions and evidence. Work needing a decision appears first. Each group shows the most recently updated goals first.
+
+On desktop and kiosk, **Board** lets you compare the groups side by side. RDC remembers the view in your browser. Both views use the same filters.
+
+| Group | What it includes |
+|---|---|
+| Needs you | Waiting for input, ready for review, blocked checks and failed runs |
+| In progress | Pending and running |
+| Staged | Proposed goals awaiting a start |
+| Accepted | Completed goals |
+
+Expand **Closed** below the list for done and cancelled runs. **Archived** holds goals you have put away.
+
 ### Creating a Goal Session
 
-From the dashboard:
-1. Open the target workstream channel (e.g. `#web-app`).
-2. Click **"New Session"** in the Sessions Hub or Goals panel.
-3. Enter:
-   - **Goal** — Clear description of the desired outcome (e.g., "Look for any bugs and performance issues in the codebase, and fix them").
-   - **Acceptance Criteria** (optional) — Testable conditions for completion (e.g., "npm run verify passes", "no uncommitted dirty state").
-   - **Agent Provider** — Orchestrated (default policy), Codex CLI, Claude Code, Cursor Agent, or custom wrapper.
+1. Open the workstream and select **Goals**.
+2. Enter the outcome in **New goal**. Use **Options** for acceptance criteria, verification and worktree settings.
+3. Choose **Stage** to save it for later or **Run** to start immediately.
 
 ### Session Supervision Lifecycle
 

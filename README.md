@@ -16,7 +16,7 @@ Run **Claude Code**, **Codex**, **Cursor**, and interactive shells on your own M
 <details>
 <summary>Explore Goals, live terminals, kiosk split view, and mobile</summary>
 <p align="center">
-  <img src="docs/assets/rdc-desktop-goals.png" alt="Goals grouped by review status" width="100%" />
+  <img src="docs/assets/rdc-desktop-goals.png" alt="Goals Stream with work needing input first" width="100%" />
   <img src="docs/assets/rdc-kiosk.png" alt="Kiosk with a live terminal beside Control" width="100%" />
   <img src="docs/assets/rdc-desktop.png" alt="RDC Live Terminal Tab" width="100%" />
 </p>
@@ -25,7 +25,7 @@ Run **Claude Code**, **Codex**, **Cursor**, and interactive shells on your own M
   &nbsp;&nbsp;
   <img src="docs/assets/rdc-mobile-terminal.png" alt="RDC Mobile Live Terminal Overlay" width="300" />
 </p>
-Screenshots show the v0.7.0 interface with sample projects and terminal output.
+Screenshots show the v0.7.1 interface with sample projects and terminal output.
 </details>
 
 ---
