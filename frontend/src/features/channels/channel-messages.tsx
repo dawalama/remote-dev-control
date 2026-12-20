@@ -2,6 +2,7 @@ import { useState, useRef, useCallback } from "react"
 import { useChannelStore } from "@/stores/channel-store"
 import { POST } from "@/lib/api"
 import type { ChannelMessage } from "@/stores/channel-store"
+import { servedBy } from "./message-renderer"
 
 interface OrchestratorResponse {
   response?: string
@@ -123,6 +124,7 @@ function MessageBubble({ message }: { message: ChannelMessage }) {
         {!isUser && (
           <div className="text-[10px] text-gray-500 mb-0.5 font-medium">
             {message.role}
+            {servedBy(message) ? ` · ${servedBy(message)}` : ""}
           </div>
         )}
         <div className="whitespace-pre-wrap">{message.content}</div>

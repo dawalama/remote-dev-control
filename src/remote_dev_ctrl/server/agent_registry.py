@@ -129,6 +129,25 @@ _BUILTIN_SPECS: list[AgentWrapperSpec] = [
         terminal_resume_command="cursor-agent --resume",
     ),
     AgentWrapperSpec(
+        id="hosted",
+        label="Hosted model",
+        driver="hosted",
+        icon="H",
+        description="Coding goal run by a Tinfoil or OpenRouter model with file tools. No CLI agent.",
+        builtin=True,
+        source="builtin",
+        model_provider="tinfoil",
+        default_model="tinfoil/deepseek-v4-1-flash-1214",
+        model_tier="coding",
+        hosting="cloud",
+        executable=None,
+        setup_command="rdc config set-secret TINFOIL_API_KEY",
+        env_key="TINFOIL_API_KEY",
+        supports_sessions=True,
+        show_in_terminal_menu=False,
+        capabilities=["plan", "write", "verify"],
+    ),
+    AgentWrapperSpec(
         id="diagnostic",
         label="Diagnostic",
         driver="diagnostic",
@@ -1263,6 +1282,7 @@ def build_agent_command(
     *,
     resume: bool = False,
     fallback_description: str | None = None,
+    model: str | None = None,
 ) -> str:
     """Build the supervised session terminal command for a provider, alias, or custom wrapper.
 
@@ -1365,6 +1385,18 @@ def build_agent_command(
         run_call = f"{wrap_alias_invocation(alias_info, base_exe, run_args)} > \"$rdc_final\""
         inner = _wrap_final_capture("goose", run_call)
 
+    elif driver == "hosted":
+        import sys
+        from .inference import resolve_hosted_model
+
+        hosted_model = resolve_hosted_model(model)
+        exe = shlex.quote(sys.executable)
+        run_call = (
+            f"{exe} -m remote_dev_ctrl.hosted_goal "
+            f"--model {shlex.quote(hosted_model)} --prompt {prompt} --output \"$rdc_final\""
+        )
+        inner = _wrap_final_capture("hosted", run_call)
+
     elif driver == "generic":
         base_exe = spec.executable or spec.terminal_command or provider
         run_call = f"{wrap_alias_invocation(alias_info, base_exe, prompt)} > \"$rdc_final\""
@@ -1401,6 +1433,10 @@ def check_provider_blocker(
         driver, _invocation, alias_info, spec = resolve_provider_spec(provider)
     except ValueError:
         return f"Unsupported session provider: {provider}"
+
+    if driver == "hosted":
+        from .inference import hosted_goal_blocker
+        return hosted_goal_blocker()
 
     default_checks = {
         "cursor": ("cursor-agent", ["about"], "Cursor Agent", "cursor-agent login", "CURSOR_API_KEY"),

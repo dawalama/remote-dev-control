@@ -108,6 +108,26 @@ def llm_generate(prompt: str, format_json: bool = False) -> str | dict | None:
     if provider == "ollama":
         return ollama_generate(prompt, format_json=format_json)
 
+    if provider == "tinfoil":
+        try:
+            from .server.inference import build_client, resolve_hosted_model, wire_model_id
+            client = build_client("tinfoil")
+            model = wire_model_id(resolve_hosted_model())
+            response = client.chat.completions.create(
+                model=model,
+                messages=[{"role": "user", "content": prompt}],
+            )
+            output = response.choices[0].message.content
+            if format_json and output:
+                start = output.find("{")
+                end = output.rfind("}") + 1
+                if start >= 0 and end > start:
+                    return json.loads(output[start:end])
+                return None
+            return output
+        except Exception:
+            return None
+
     try:
         import os
         from .server.vault import get_secret

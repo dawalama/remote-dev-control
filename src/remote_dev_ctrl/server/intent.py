@@ -457,7 +457,8 @@ ORCHESTRATOR_TOOLS = [
                 "properties": {
                     "project": {"type": "string", "description": "Project name"},
                     "task": {"type": "string", "description": "Task description / goal for the agent"},
-                    "provider": {"type": "string", "description": "Optional agent provider (orchestrated, claude, codex, cursor). Default orchestrated uses HomeBase preferred provider."},
+                    "provider": {"type": "string", "description": "Optional agent provider. claude, codex, or cursor launches that CLI. hosted runs a Tinfoil or OpenRouter model with file tools and does not launch a CLI. Default orchestrated uses the HomeBase preferred provider."},
+                    "model": {"type": "string", "description": "Optional catalog model id for provider=hosted, such as tinfoil/glm-5-3. Omit to use the pinned orchestrator model."},
                 },
                 "required": ["project", "task"],
             },
@@ -1414,7 +1415,6 @@ async def extract_knowledge(
 
     try:
         engine = get_intent_engine()
-        client = engine._get_client()
 
         user_content = f"User: {message}\nAssistant: {response}"
         if actions:
@@ -1424,7 +1424,7 @@ async def extract_knowledge(
         ke_model = select_model("")  # short message → fast model (or ollama model)
 
         def _call():
-            return client.chat.completions.create(
+            return engine._create_completion(
                 model=ke_model,
                 messages=[
                     {"role": "system", "content": KNOWLEDGE_EXTRACTION_PROMPT},
@@ -1591,15 +1591,7 @@ _COMPLEX_KEYWORDS = _re.compile(
     _re.IGNORECASE,
 )
 
-# Acceptable cost tiers per complexity tier
-# Note: "free" excluded — free models on OpenRouter often have data policy
-# restrictions that cause 404 errors.
-_TIER_COST_RANGES: dict[str, list[str]] = {
-    "trivial":   ["cheap"],
-    "simple":    ["cheap", "moderate"],
-    "complex":   ["moderate", "expensive"],
-    "reasoning": ["expensive", "premium"],
-}
+# Per-tier budgets and model ranking live in model_catalog.TIER_PROFILES.
 
 
 def _estimate_complexity(message: str, conversation_depth: int = 0) -> str:
@@ -1652,16 +1644,17 @@ class ModelRouter:
         self._models_cache = None
 
     def _load_models(self) -> list[dict]:
-        """Load models from disk cache (populated by /models?refresh=true)."""
+        """Load normalized models from disk cache (populated by /models?refresh=true)."""
         if self._models_cache is not None:
             return self._models_cache
         try:
             from .config import get_rdc_home
+            from .model_catalog import normalize_models
             cache_path = get_rdc_home() / "data" / "models_cache.json"
             if cache_path.exists():
                 import json
                 data = json.loads(cache_path.read_text())
-                self._models_cache = data.get("models") or []
+                self._models_cache = normalize_models(data.get("models") or [])
             else:
                 self._models_cache = []
         except Exception:
@@ -1677,29 +1670,49 @@ class ModelRouter:
         """
         cfg = load_nanobot_config()
 
+        provider = cfg.get("llm_provider", "cloud")
+
         # Ollama bypass
-        if cfg.get("llm_provider") == "ollama":
+        if provider == "ollama":
             return cfg.get("ollama_model", "qwen3.5")
 
-        # Manual mode → legacy behavior
+        # Manual mode uses the fast/mid pins only when they belong to this provider.
         if cfg.get("routing_mode", "auto") == "manual":
-            return self._legacy_select(message, cfg)
+            from .inference import canonical_provider, pin_on_provider
+            scoped = canonical_provider(provider)
+            chosen = self._legacy_select(message, cfg)
+            if pin_on_provider(chosen, scoped):
+                return chosen
+            logger.info("Ignoring manual model %s; it is not on provider %s", chosen, scoped)
 
         # Auto mode
         tier = _estimate_complexity(message, conversation_depth)
         logger.debug("Auto-routing: tier=%s message=%r", tier, message[:80])
 
-        # Check tier override in config
+        # Check tier override in config. A pin for another host is ignored.
+        from .inference import TINFOIL_DEFAULT_MODEL, canonical_provider, matches_llm_provider, pin_on_provider
+
+        scoped = canonical_provider(provider)
         overrides = cfg.get("model_overrides") or {}
         override_key = f"model_{tier}"
-        if overrides.get(override_key):
-            return overrides[override_key]
+        pinned = pin_on_provider(str(overrides.get(override_key) or ""), scoped)
+        if pinned:
+            return pinned
+        if str(overrides.get(override_key) or "").strip():
+            logger.info(
+                "Ignoring %s pin %s; it is not on provider %s",
+                override_key, overrides.get(override_key), scoped,
+            )
 
-        # Try to pick from models cache
-        models = self._load_models()
+        # Pick from the models cache, scoped to the selected provider
+        models = [m for m in self._load_models() if matches_llm_provider(m, scoped)]
         if not models:
-            # No cache → fall back to legacy models
-            return self._legacy_select_for_tier(tier, cfg)
+            if scoped == "tinfoil":
+                return TINFOIL_DEFAULT_MODEL
+            if scoped == "openrouter":
+                return self._legacy_select_for_tier(tier, cfg)
+            logger.warning("No cached models for provider %s; refresh models in settings", scoped)
+            return ""
 
         return self._pick_model(models, tier, cfg)
 
@@ -1717,48 +1730,14 @@ class ModelRouter:
         return cfg.get("model_mid", DEFAULT_NANOBOT_CONFIG["model_mid"])
 
     def _pick_model(self, models: list[dict], tier: str, cfg: dict) -> str:
-        """Pick the best model from the cache for a given complexity tier."""
-        acceptable_costs = _TIER_COST_RANGES.get(tier, ["moderate", "expensive"])
-        prefers_reasoning = tier == "reasoning"
+        """Best model inside the already scoped provider for this tier."""
+        from .model_catalog import rank_models
 
-        # Filter: must have tools, cost in acceptable range
-        candidates = [
-            m for m in models
-            if m.get("has_tools") and m.get("cost_tier") in acceptable_costs
-        ]
-
-        if not candidates:
-            # Widen: accept any model with tools
-            candidates = [m for m in models if m.get("has_tools")]
-
-        if not candidates:
+        ranked = rank_models(models, tier)
+        if not ranked:
             return self._legacy_select_for_tier(tier, cfg)
-
-        # For reasoning tier, prefer models with reasoning capability
-        if prefers_reasoning:
-            reasoning_candidates = [m for m in candidates if m.get("has_reasoning")]
-            if reasoning_candidates:
-                candidates = reasoning_candidates
-
-        # Preferred providers (more reliable)
-        preferred_providers = {"anthropic", "openai", "google"}
-
-        # Sort: for trivial/simple → cheapest first; for complex/reasoning → most capable first
-        cost_order = {"free": 0, "cheap": 1, "moderate": 2, "expensive": 3, "premium": 4}
-        if tier in ("trivial", "simple"):
-            candidates.sort(key=lambda m: (
-                cost_order.get(m.get("cost_tier", "moderate"), 2),
-                0 if m.get("provider", "") in preferred_providers else 1,
-            ))
-        else:
-            candidates.sort(key=lambda m: (
-                0 if m.get("provider", "") in preferred_providers else 1,
-                -cost_order.get(m.get("cost_tier", "moderate"), 2),
-                -1 if m.get("has_reasoning") else 0,
-            ))
-
-        selected = candidates[0]["id"]
-        logger.debug("Auto-routing selected: %s (tier=%s, candidates=%d)", selected, tier, len(candidates))
+        selected = ranked[0]["id"]
+        logger.debug("Auto-routing selected: %s (tier=%s, candidates=%d)", selected, tier, len(ranked))
         return selected
 
 
@@ -1784,6 +1763,8 @@ def build_system_prompt(
     thread_summary: str | None = None,
     current_context: str | None = None,
     knowledge_pack: str | None = None,
+    model: str | None = None,
+    provider: str | None = None,
 ) -> str:
     """Build a system prompt with static instructions + compressed dynamic context."""
 
@@ -1791,6 +1772,16 @@ def build_system_prompt(
     instructions = [
         "You are the RDC workstream orchestrator. You help the user with their development work.",
         "Be concise. When you use tools, explain what you found or did.",
+    ]
+    if model:
+        host = provider or "the configured provider"
+        instructions.extend([
+            "",
+            f"THIS CHAT TURN is answered by model `{model}` on `{host}`.",
+            "If asked which model or provider this chat is using, answer from that line.",
+            "Do not infer it from model_fast, model_mid, old session notes, or by reading nanobot.json.",
+        ])
+    instructions.extend([
         "You have memory of recent conversations and project knowledge — use it to answer questions.",
         "",
         "FOCUS on tasks that require intelligence:",
@@ -1800,10 +1791,12 @@ def build_system_prompt(
         "- Answer questions about the project, architecture, or code from context.",
         "- Use create_task to record work without starting an agent.",
         "",
-        "WHEN TO USE spawn_agent (creates a session with a CLI agent in a terminal):",
+        "WHEN TO USE spawn_agent (creates a supervised coding session):",
         "- Any change to project files, including a one-line fix",
         "- The user asks to build, implement, fix, refactor, or write tests",
         "spawn_agent starts a supervised session with the HomeBase preferred provider, or the provider argument.",
+        "provider=hosted runs the pinned Tinfoil or OpenRouter model directly, with file tools in the worktree, and does not launch a CLI.",
+        "Pass model (for example tinfoil/glm-5-3) with provider=hosted when the user names a model.",
         "A chat with no workstream selected starts the session on #system.",
         "An isolated worktree is its own checkout, so a second session on the same project can start when the first is not using the project directory.",
         "After spawn_agent returns, tell the user whether the session started. Include the session id and status on success.",
@@ -1860,7 +1853,7 @@ def build_system_prompt(
         "based on a previous turn or a confirmation prompt — always call the "
         "tool again in the turn where you announce success. If the user just "
         "said 'yes' to something you proposed last turn, call the tool now.",
-    ]
+    ])
 
     if ctx.channel == "phone_paired":
         paired_desc = f"paired with client: {ctx.paired_client_name}" if ctx.paired_client_name else "paired with a dashboard client"
@@ -2112,45 +2105,47 @@ class IntentEngine:
     def __init__(self):
         self._client = None
 
-    def _get_client(self):
+    def _get_client(self, model: str | None = None):
+        from .inference import build_client, canonical_provider, source_for_model
+
         cfg = load_nanobot_config()
-        provider = cfg.get("llm_provider", "cloud")
+        selected = canonical_provider(cfg.get("llm_provider"))
+        if selected == "ollama":
+            source = "ollama"
+        elif model and source_for_model(model) != "openrouter":
+            source = source_for_model(model)
+        elif selected != "openrouter":
+            source = selected
+        elif model:
+            source = source_for_model(model)
+        else:
+            source = "openrouter"
 
-        # Invalidate cached client if provider changed
-        if self._client is not None and getattr(self, "_provider", None) != provider:
-            self._client = None
-
-        if self._client is not None:
+        if self._client is not None and getattr(self, "_source", None) == source:
             return self._client
 
+        self._client = build_client(source)
+        self._source = source
         try:
-            from openai import OpenAI
-        except ImportError:
-            raise RuntimeError("openai package not installed")
-
-        if provider == "ollama":
-            self._client = OpenAI(
-                api_key="ollama",
-                base_url="http://localhost:11434/v1",
-            )
-        else:
             from .vault import get_secret
-
-            openrouter_key = get_secret("OPENROUTER_API_KEY") or os.getenv("OPENROUTER_API_KEY")
-            openai_key = get_secret("OPENAI_API_KEY") or os.getenv("OPENAI_API_KEY")
-            if openrouter_key:
-                self._client = OpenAI(
-                    api_key=openrouter_key,
-                    base_url="https://openrouter.ai/api/v1",
-                )
-                self._direct_openai = False
-            elif openai_key:
-                self._client = OpenAI(api_key=openai_key)
-                self._direct_openai = True
-            else:
-                raise RuntimeError("OPENROUTER_API_KEY or OPENAI_API_KEY not configured")
-        self._provider = provider
+            self._direct_openai = source not in ("tinfoil", "ollama") and not (
+                get_secret("OPENROUTER_API_KEY") or os.getenv("OPENROUTER_API_KEY")
+            )
+        except Exception:
+            self._direct_openai = False
         return self._client
+
+    def _create_completion(self, *, model: str, **kwargs):
+        from .inference import canonical_provider, source_for_model, wire_model_id
+
+        configured = canonical_provider(load_nanobot_config().get("llm_provider"))
+        actual = "ollama" if configured == "ollama" else source_for_model(model)
+        if actual != configured:
+            raise RuntimeError(
+                f"Refusing to call {actual} while the orchestrator is set to {configured}."
+            )
+        client = self._get_client(model)
+        return client.chat.completions.create(model=wire_model_id(model), **kwargs)
 
     async def process(
         self,
@@ -2204,7 +2199,6 @@ class IntentEngine:
 
         await _report("Thinking…")
 
-        client = self._get_client()
         cfg = load_nanobot_config()
         is_local = cfg.get("llm_provider") == "ollama"
 
@@ -2212,6 +2206,10 @@ class IntentEngine:
         conv_depth = len(conversation_history) if conversation_history else 0
         model = _get_model_router().select(message, conversation_depth=conv_depth)
         max_tokens = cfg.get("max_tokens", 400)
+        from .inference import source_for_model
+        if source_for_model(model) == "tinfoil":
+            max_tokens = max(max_tokens, 2048)
+        self._get_client(model)
 
         # Gather conversation memory, project knowledge, and git context
         # Use smaller context windows for local models to keep latency down
@@ -2277,6 +2275,8 @@ class IntentEngine:
         if pack_text:
             proj_memory = None
 
+        from .inference import canonical_provider, source_for_model
+
         system_prompt = build_system_prompt(
             ctx,
             recent_history=recent_history,
@@ -2285,6 +2285,8 @@ class IntentEngine:
             thread_summary=thread.get("summary") if thread else None,
             current_context=current_context_str or None,
             knowledge_pack=pack_text,
+            model=model,
+            provider=source_for_model(model) if model else canonical_provider(cfg.get("llm_provider")),
         )
 
         # Build messages: system + thread turns (server-side) + current user message
@@ -2318,14 +2320,15 @@ class IntentEngine:
         total_prompt_tokens = 0
         total_completion_tokens = 0
 
-        # Fallback models when primary is rate-limited, retired, or hits a provider error
-        _FALLBACK_MODELS = (
-            ["gpt-4o-mini", "gpt-4o"]
-            if getattr(self, "_direct_openai", False)
-            else ["google/gemini-2.5-flash", "openai/gpt-4o-mini"]
+        # Retry only another model on the same provider. A failure must not
+        # hop to OpenRouter, Tinfoil, or any other host.
+        from .inference import canonical_provider, same_provider_models
+
+        _FALLBACK_MODELS = same_provider_models(
+            model,
+            _get_model_router()._load_models(),
+            canonical_provider(cfg.get("llm_provider")),
         )
-        if getattr(self, "_direct_openai", False) and "/" in model:
-            model = model.split("/", 1)[1] if model.startswith("openai/") else "gpt-4o-mini"
 
         def _sanitize_messages(msgs: list[dict]) -> list[dict]:
             """Normalize outgoing messages so strict OpenAI-compatible providers accept them.
@@ -2376,7 +2379,7 @@ class IntentEngine:
             if _iteration > 0:
                 await _report("Analyzing results…")
             def _call(msgs=messages, mdl=model):
-                return client.chat.completions.create(
+                return self._create_completion(
                     model=mdl,
                     messages=_sanitize_messages(msgs),
                     tools=tools,
@@ -2404,7 +2407,7 @@ class IntentEngine:
                             logger.info("LLM call failed on %s (%s), falling back to %s", model, type(_llm_err).__name__, fb_model)
                             model = fb_model
                             fallback_response = await asyncio.to_thread(
-                                lambda m=messages, mdl=fb_model: client.chat.completions.create(
+                                lambda m=messages, mdl=fb_model: self._create_completion(
                                     model=mdl,
                                     messages=_sanitize_messages(m),
                                     tools=tools,
@@ -2499,7 +2502,7 @@ class IntentEngine:
             await _report("Summarizing…")
             try:
                 def _synth(msgs=messages, mdl=model):
-                    return client.chat.completions.create(
+                    return self._create_completion(
                         model=mdl,
                         messages=_sanitize_messages(msgs + [{"role": "user", "content": "Now summarize what you found. Be concise."}]),
                         max_tokens=max_tokens,
@@ -2521,10 +2524,13 @@ class IntentEngine:
             response_text = ""
 
         duration_ms = int((time.monotonic() - start_time) * 1000)
+        from .inference import canonical_provider, source_for_model
+        host = canonical_provider(cfg.get("llm_provider"))
         usage = {
             "prompt_tokens": total_prompt_tokens,
             "completion_tokens": total_completion_tokens,
             "model": model,
+            "provider": "ollama" if host == "ollama" else source_for_model(model),
             "duration_ms": duration_ms,
         }
 
@@ -3091,12 +3097,17 @@ class ActionExecutor:
 
                     from .supervised_sessions import create_and_start_supervised_session
 
+                    extra = None
+                    requested_model = params.get("model")
+                    if isinstance(requested_model, str) and requested_model.strip():
+                        extra = {"hosted_model": requested_model.strip()}
                     try:
                         started = create_and_start_supervised_session(
                             channel_id=channel_id,
                             project=project,
                             goal=task_desc,
                             provider=params.get("provider") or "orchestrated",
+                            metadata_extra=extra,
                         )
                     except Exception as e:
                         logger.warning("spawn_agent supervised start failed: %s", type(e).__name__)

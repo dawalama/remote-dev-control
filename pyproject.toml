@@ -1,6 +1,6 @@
 [project]
 name = "rdc"
-version = "0.7.5"
+version = "0.7.6"
 description = "Command center for AI-assisted development. Manage multiple AI coding agents from any device."
 readme = "README.md"
 license = {text = "MIT"}
@@ -33,11 +33,12 @@ dependencies = [
     "websockets>=12.0",
     "transitions>=0.9.3",
     "duckdb>=1.4.4",
-    "openai>=2.16.0",
+    "openai>=3.26",
     "psutil>=7.2.2",
     "aiofiles>=25.1.0",
     "python-telegram-bot>=22.6",
     "playwright>=1.40.0",
+    "tinfoil[openai]==0.16.1",
 ]
 
 [project.urls]

@@ -661,23 +661,30 @@ def start_supervised_session(
     note = rdc_note
     pointer = pack_pointer_line(path) if path else ""
     warm_resume = bool(worker and herd.should_use_warm_resume(worker, target_cwd))
+    hosted_model = str((s.metadata or {}).get("hosted_model") or "") or None
     if effective == "shell":
         base = instruction if instruction else (goal + note)
-        command = build_agent_command(effective, base + safe_pointer_or_empty(path))
+        command = build_agent_command(effective, base + safe_pointer_or_empty(path), model=hosted_model)
     elif instruction:
         sent = fit_goal_first(instruction, pointer, limit=4000)
         fallback = fit_goal_first(goal, note, pointer, limit=4000)
         if provider_switched:
             # Provider changed (e.g. stall escalation codex -> claude): never resume
             # an unrelated native thread on the new provider; send full context cleanly.
-            command = build_agent_command(effective, fallback, resume=False)
+            command = build_agent_command(effective, fallback, resume=False, model=hosted_model)
         else:
-            command = build_agent_command(effective, sent, resume=True, fallback_description=fallback)
+            command = build_agent_command(
+                effective, sent, resume=True, fallback_description=fallback, model=hosted_model,
+            )
     elif warm_resume:
         full_prompt = fit_goal_first(goal, note, pointer, limit=4000)
-        command = build_agent_command(effective, full_prompt, resume=True, fallback_description=full_prompt)
+        command = build_agent_command(
+            effective, full_prompt, resume=True, fallback_description=full_prompt, model=hosted_model,
+        )
     else:
-        command = build_agent_command(effective, fit_goal_first(goal, note, pointer, limit=4000))
+        command = build_agent_command(
+            effective, fit_goal_first(goal, note, pointer, limit=4000), model=hosted_model,
+        )
 
     try:
         term = tm.create(project=s.project, command=command, cwd=str(target_cwd) if target_cwd else None)

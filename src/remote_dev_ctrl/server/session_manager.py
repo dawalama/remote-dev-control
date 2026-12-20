@@ -119,6 +119,7 @@ def build_agent_command(
     *,
     resume: bool = False,
     fallback_description: str | None = None,
+    model: str | None = None,
 ) -> str:
     """Build the terminal command for the provider, alias, or custom wrapper."""
     return _registry_build_agent_command(
@@ -126,6 +127,7 @@ def build_agent_command(
         description,
         resume=resume,
         fallback_description=fallback_description,
+        model=model,
     )
 
 

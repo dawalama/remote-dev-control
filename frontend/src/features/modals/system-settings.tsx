@@ -37,6 +37,16 @@ interface NanobotModel {
   tier: string
 }
 
+interface LlmProviderRow {
+  id: string
+  label: string
+  kind: string
+  base_url: string | null
+  secret_name: string | null
+  builtin: boolean
+  configured: boolean
+}
+
 interface AdminSettings {
   secrets: string[]
   settings: Record<string, string>
@@ -609,6 +619,16 @@ function NanobotSection({
   onReload: () => void
 }) {
   const { models: taskModels } = useModels()
+  const [providers, setProviders] = useState<LlmProviderRow[]>([])
+  const [addingProvider, setAddingProvider] = useState(false)
+  const [providerDraft, setProviderDraft] = useState({ label: "", base_url: "", secret_name: "" })
+
+  const loadProviders = async () => {
+    const data = await GET<{ providers: LlmProviderRow[] }>("/config/llm-providers")
+    if (data?.providers) setProviders(data.providers)
+  }
+
+  useMountEffect(() => { void loadProviders() })
   const [local, setLocal] = useState<NanobotConfig>(
     config || {
       model_fast: "", model_mid: "",
@@ -640,8 +660,11 @@ function NanobotSection({
     return <p className="text-xs text-gray-500">Agent configuration not available</p>
   }
 
-  const isOllama = local.llm_provider === "ollama"
+  const providerId = !local.llm_provider || local.llm_provider === "cloud" ? "openrouter" : local.llm_provider
+  const isOllama = providerId === "ollama"
+  const isTinfoil = providerId === "tinfoil"
   const isAutoRouting = local.routing_mode === "auto"
+  const tinfoilModels = taskModels.filter((model) => model.id.startsWith("tinfoil/") || model.provider === "tinfoil")
   const missingFields = isOllama
     ? !local.ollama_model
     : (isAutoRouting ? false : (!local.model_fast || !local.model_mid))
@@ -665,29 +688,114 @@ function NanobotSection({
 
       <div>
         <Label>LLM Provider</Label>
-        <div className="flex rounded-lg overflow-hidden border border-gray-600 w-fit">
-          <button
-            className={`px-4 py-1.5 text-xs font-medium ${
-              !isOllama ? "bg-blue-600 text-white" : "bg-gray-700 text-gray-300"
-            }`}
-            onClick={() => setLocal((p) => ({ ...p, llm_provider: "cloud" }))}
-          >
-            Cloud (OpenRouter)
-          </button>
-          <button
-            className={`px-4 py-1.5 text-xs font-medium ${
-              isOllama ? "bg-blue-600 text-white" : "bg-gray-700 text-gray-300"
-            }`}
-            onClick={() => setLocal((p) => ({ ...p, llm_provider: "ollama" }))}
-          >
-            Local (Ollama)
-          </button>
-        </div>
-        <p className="text-[10px] text-gray-500 mt-1">
-          {isOllama
-            ? "Uses local Ollama instance — free, private, no API key needed"
-            : "Uses OpenRouter/OpenAI — requires API key in API Keys tab"}
+        <p className="text-[10px] text-gray-500 mb-2">
+          OpenRouter and Tinfoil are built in. Add any other OpenAI-compatible endpoint below.
+          Auto routing stays inside the provider you select.
         </p>
+        <div className="space-y-2">
+          {(providers.length ? providers : [
+            { id: "openrouter", label: "OpenRouter", kind: "gateway", base_url: null, secret_name: "OPENROUTER_API_KEY", builtin: true, configured: false },
+            { id: "tinfoil", label: "Tinfoil", kind: "enclave", base_url: null, secret_name: "TINFOIL_API_KEY", builtin: true, configured: false },
+            { id: "ollama", label: "Ollama", kind: "local", base_url: null, secret_name: null, builtin: true, configured: true },
+          ]).map((provider) => (
+            <div
+              key={provider.id}
+              className={`rounded border px-3 py-2 ${
+                providerId === provider.id ? "border-blue-500 bg-blue-950/30" : "border-gray-700 bg-gray-800/40"
+              }`}
+            >
+              <div className="flex items-start justify-between gap-3">
+                <button
+                  type="button"
+                  className="text-left min-w-0"
+                  onClick={() => setLocal((current) => ({
+                    ...current,
+                    llm_provider: provider.id === "openrouter" ? "cloud" : provider.id,
+                  }))}
+                >
+                  <div className="text-xs text-gray-100">{provider.label}</div>
+                  <div className="text-[10px] text-gray-500 break-all">
+                    {provider.builtin ? "Built in" : provider.base_url}
+                    {provider.secret_name
+                      ? ` · ${provider.configured ? "key set" : `${provider.secret_name} not set`}`
+                      : ""}
+                  </div>
+                </button>
+                {!provider.builtin && (
+                  <button
+                    type="button"
+                    className="text-[10px] text-gray-400 hover:text-red-300 shrink-0"
+                    onClick={() => {
+                      void DELETE(`/config/llm-providers/${provider.id}`).then(() => loadProviders())
+                    }}
+                  >
+                    Remove
+                  </button>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+        {addingProvider ? (
+          <div className="mt-2 space-y-2">
+            <input
+              className="input-cls"
+              placeholder="Name, such as Groq"
+              value={providerDraft.label}
+              onChange={(event) => setProviderDraft((draft) => ({ ...draft, label: event.target.value }))}
+            />
+            <input
+              className="input-cls font-mono"
+              placeholder="https://api.example.com/v1"
+              value={providerDraft.base_url}
+              onChange={(event) => setProviderDraft((draft) => ({ ...draft, base_url: event.target.value }))}
+            />
+            <input
+              className="input-cls font-mono"
+              placeholder="GROQ_API_KEY"
+              value={providerDraft.secret_name}
+              onChange={(event) => setProviderDraft((draft) => ({ ...draft, secret_name: event.target.value }))}
+            />
+            <div className="flex gap-2">
+              <button
+                type="button"
+                className="px-3 py-1.5 text-xs rounded bg-blue-600 text-white"
+                onClick={() => {
+                  void POST<LlmProviderRow>("/config/llm-providers", providerDraft).then(() => {
+                    setProviderDraft({ label: "", base_url: "", secret_name: "" })
+                    setAddingProvider(false)
+                    void loadProviders()
+                  }).catch(() => toast("Could not add that provider", "error"))
+                }}
+              >
+                Add provider
+              </button>
+              <button
+                type="button"
+                className="px-3 py-1.5 text-xs rounded bg-gray-700 text-gray-200"
+                onClick={() => setAddingProvider(false)}
+              >
+                Cancel
+              </button>
+            </div>
+            <p className="text-[10px] text-gray-500">
+              Then store the key with <code className="bg-gray-700 px-1 rounded">rdc config set-secret {providerDraft.secret_name || "KEY_NAME"}</code> and refresh models.
+            </p>
+          </div>
+        ) : (
+          <button
+            type="button"
+            className="mt-2 text-[11px] text-blue-400 hover:text-blue-300"
+            onClick={() => setAddingProvider(true)}
+          >
+            Add a provider
+          </button>
+        )}
+        {isTinfoil && tinfoilModels.length === 0 && (
+          <p className="text-[10px] text-yellow-400 mt-1">
+            No Tinfoil models loaded. Set the key under API Keys and press Refresh Available Models.
+          </p>
+        )}
       </div>
 
       {!isOllama && (
@@ -713,8 +821,8 @@ function NanobotSection({
           </div>
           <p className="text-[10px] text-gray-500 mt-1">
             {isAutoRouting
-              ? "Auto-routes to the cheapest model that matches message complexity"
-              : "Uses fixed fast/mid models based on word count threshold"}
+              ? "Inside this provider, trivial and simple stay on the cheapest tool-capable model under the budget. Complex and reasoning take the strongest model that still fits. Budgets per million tokens: trivial $0.50, simple $1.50, complex $6, reasoning $20. A tier pin overrides that pick."
+              : "Uses the fast and mid models you pin below."}
           </p>
         </div>
       )}
@@ -726,7 +834,7 @@ function NanobotSection({
           <p className="text-[11px] text-gray-400 mb-2">
             Tier overrides — pin a specific model for a complexity tier (leave empty for auto-selection)
           </p>
-          <div className="grid grid-cols-2 gap-3">
+          <div className="space-y-3">
             {([
               ["model_trivial", "Trivial", "UI nav, toggles, show tabs"],
               ["model_simple", "Simple", "Select project, stop process"],
@@ -737,6 +845,7 @@ function NanobotSection({
                 <Label>{label}</Label>
                 <ModelSelector
                   models={taskModels}
+                  source={providerId}
                   value={(local.model_overrides || {})[key] || ""}
                   onChange={(v) => setOverride(key, v)}
                   className=""
@@ -753,6 +862,7 @@ function NanobotSection({
           <div>
             <ModelSelector
               models={taskModels}
+              source={providerId}
               value={local.model_fast}
               onChange={(v) => setLocal((p) => ({ ...p, model_fast: v }))}
               className=""
@@ -762,6 +872,7 @@ function NanobotSection({
           <div>
             <ModelSelector
               models={taskModels}
+              source={providerId}
               value={local.model_mid}
               onChange={(v) => setLocal((p) => ({ ...p, model_mid: v }))}
               className=""
@@ -1115,39 +1226,79 @@ export function RecipesSection({
 
 // ─── API Keys ─────────────────────────────────────────────────────────
 
+const API_KEY_CATALOG: { name: string; group: string; usedFor: string }[] = [
+  { name: "OPENROUTER_API_KEY", group: "Models", usedFor: "OpenRouter gateway used by the orchestrator" },
+  { name: "TINFOIL_API_KEY", group: "Models", usedFor: "Tinfoil enclave inference and hosted-model goals" },
+  { name: "OPENAI_API_KEY", group: "Models", usedFor: "OpenAI API and speech" },
+  { name: "ANTHROPIC_API_KEY", group: "Models", usedFor: "Anthropic Claude API" },
+  { name: "XAI_API_KEY", group: "Models", usedFor: "xAI Grok API" },
+  { name: "GEMINI_API_KEY", group: "Models", usedFor: "Google Gemini API" },
+  { name: "ELEVENLABS_API_KEY", group: "Voice", usedFor: "ElevenLabs text to speech" },
+  { name: "DEEPGRAM_API_KEY", group: "Voice", usedFor: "Deepgram speech to text" },
+  { name: "X_BEARER_TOKEN", group: "Reach me", usedFor: "X API bearer token" },
+  { name: "TWITTER_BEARER_TOKEN", group: "Reach me", usedFor: "X API bearer token (alias)" },
+  { name: "TELEGRAM_BOT_TOKEN", group: "Reach me", usedFor: "Telegram bot" },
+  { name: "RDC_EMAIL_USER", group: "Reach me", usedFor: "Email channel username" },
+  { name: "RDC_EMAIL_PASSWORD", group: "Reach me", usedFor: "Email channel password" },
+  { name: "TWILIO_ACCOUNT_SID", group: "Reach me", usedFor: "Twilio account" },
+  { name: "TWILIO_AUTH_TOKEN", group: "Reach me", usedFor: "Twilio auth token" },
+  { name: "TWILIO_PHONE_NUMBER", group: "Reach me", usedFor: "Twilio phone number" },
+  { name: "RDC_SECRET_KEY", group: "Server", usedFor: "Server signing key" },
+]
+
 function APIKeysSection({ secrets }: { secrets: string[] }) {
-  const allKeys = [
-    "ELEVENLABS_API_KEY",
-    "DEEPGRAM_API_KEY",
-    "OPENAI_API_KEY",
-    "OPENROUTER_API_KEY",
-    "X_BEARER_TOKEN",
-  ]
+  const stored = Array.from(new Set(secrets || [])).sort()
+  const known = new Map(API_KEY_CATALOG.map((entry) => [entry.name, entry]))
+  const configured = stored.map((name) => ({
+    name,
+    usedFor: known.get(name)?.usedFor || "Stored in the vault",
+    group: known.get(name)?.group || "Other",
+  }))
+  const missing = API_KEY_CATALOG.filter((entry) => !stored.includes(entry.name))
+  const missingGroups = Array.from(new Set(missing.map((entry) => entry.group)))
 
   return (
-    <div className="space-y-2">
-      {allKeys.map((key) => {
-        const isSet = secrets.includes(key)
-        return (
-          <div key={key} className="flex items-center justify-between bg-gray-700 rounded px-3 py-2">
-            <div>
-              <div className="font-mono text-xs">{key}</div>
-              <div className={`text-[10px] ${isSet ? "text-green-400" : "text-gray-500"}`}>
-                {isSet ? "\u2713 Configured" : "\u2717 Not set"}
+    <div className="space-y-4">
+      <div>
+        <div className="text-[10px] uppercase tracking-wide text-gray-500 mb-2">
+          Configured ({configured.length})
+        </div>
+        {configured.length === 0 ? (
+          <p className="text-xs text-gray-500">No secrets stored in the vault.</p>
+        ) : (
+          <div className="space-y-2">
+            {configured.map((entry) => (
+              <div key={entry.name} className="bg-gray-700 rounded px-3 py-2">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="font-mono text-xs break-all">{entry.name}</div>
+                  <span className="text-[10px] text-gray-400 shrink-0">{"\u2022".repeat(8)}</span>
+                </div>
+                <div className="text-[10px] text-green-400 mt-0.5">Configured · {entry.group}</div>
+                <div className="text-[10px] text-gray-400">{entry.usedFor}</div>
               </div>
-            </div>
-            {isSet ? (
-              <span className="text-[10px] text-gray-400">{"\u2022".repeat(8)}</span>
-            ) : (
-              <span className="text-[10px] text-yellow-400">
-                Required for {key.split("_")[0].toLowerCase()}
-              </span>
-            )}
+            ))}
           </div>
-        )
-      })}
-      <p className="text-[10px] text-gray-500 mt-3">
-        To add/update keys: <code className="bg-gray-700 px-1 rounded">rdc config set-secret KEY_NAME value</code>
+        )}
+      </div>
+
+      {missingGroups.map((group) => (
+        <div key={group}>
+          <div className="text-[10px] uppercase tracking-wide text-gray-500 mb-2">
+            {group} — not set
+          </div>
+          <div className="space-y-2">
+            {missing.filter((entry) => entry.group === group).map((entry) => (
+              <div key={entry.name} className="bg-gray-800 border border-gray-700 rounded px-3 py-2">
+                <div className="font-mono text-xs break-all text-gray-300">{entry.name}</div>
+                <div className="text-[10px] text-gray-500 mt-0.5">Not set · {entry.usedFor}</div>
+              </div>
+            ))}
+          </div>
+        </div>
+      ))}
+
+      <p className="text-[10px] text-gray-500">
+        To add or update a key: <code className="bg-gray-700 px-1 rounded">rdc config set-secret KEY_NAME</code>
       </p>
     </div>
   )
@@ -1463,7 +1614,7 @@ function RefreshModelsButton({ toast }: { toast: (msg: string, type?: "info" | "
     setRefreshing(true)
     try {
       const models = await fetchModels(true)
-      toast(`Refreshed ${models.length} models from OpenRouter + Ollama`, "success")
+      toast(`Refreshed ${models.length} models`, "success")
     } catch {
       toast("Failed to refresh models", "error")
     } finally {
@@ -1481,7 +1632,7 @@ function RefreshModelsButton({ toast }: { toast: (msg: string, type?: "info" | "
         {refreshing ? "Refreshing..." : "Refresh Available Models"}
       </button>
       <span className="text-[10px] text-gray-500">
-        Fetches latest models from OpenRouter and local Ollama
+        Fetches the latest models from OpenRouter, Tinfoil, and local Ollama
       </span>
     </div>
   )

@@ -1,4 +1,6 @@
-import { useState, useEffect } from "react"
+import { useState } from "react"
+import { createPortal } from "react-dom"
+import { useMountEffect } from "@/hooks/use-mount-effect"
 import { useProjectStore } from "@/stores/project-store"
 import { useUIStore } from "@/stores/ui-store"
 import { GET, POST } from "@/lib/api"
@@ -11,10 +13,27 @@ export interface ModelOption {
   tags?: string[]
   cost_tier?: string
   context_length?: number
+  prompt_cost?: number
+  completion_cost?: number
   has_reasoning?: boolean
   has_tools?: boolean
   has_vision?: boolean
   tag_str?: string
+  source?: string
+}
+
+const SOURCE_LABELS: Record<string, string> = {
+  openrouter: "OpenRouter",
+  tinfoil: "Tinfoil",
+  ollama: "Ollama",
+}
+
+export function modelSource(model: ModelOption): string {
+  if (model.id.includes("::")) return model.id.split("::", 1)[0]
+  if (model.source && model.source !== "cloud") return model.source
+  if (model.id.startsWith("tinfoil/") || model.provider === "tinfoil") return "tinfoil"
+  if (model.id.startsWith("ollama/") || model.provider === "ollama") return "ollama"
+  return "openrouter"
 }
 
 // Built-in recipes — always available even if /recipes API fails
@@ -63,9 +82,9 @@ export function fetchModels(refresh = false): Promise<ModelOption[]> {
 export function useModels() {
   const [models, setModels] = useState<ModelOption[]>(_modelsCache || FALLBACK_MODELS)
 
-  useEffect(() => {
-    fetchModels().then(setModels)
-  }, [])
+  useMountEffect(() => {
+    void fetchModels().then(setModels)
+  })
 
   const refresh = () => fetchModels(true).then(setModels)
 
@@ -93,15 +112,15 @@ export function CreateTaskForm({ onClose }: { onClose: () => void }) {
   const [recipes, setRecipes] = useState<Recipe[]>(BUILTIN_RECIPES)
   const [selectedRecipe, setSelectedRecipe] = useState("")
 
-  useEffect(() => {
-    GET<Recipe[]>("/recipes")
+  useMountEffect(() => {
+    void GET<Recipe[]>("/recipes")
       .then((r) => {
         if (Array.isArray(r) && r.length > 0) {
           setRecipes(r)
         }
       })
-      .catch(() => {})  // keep built-in fallback
-  }, [])
+      .catch(() => {})
+  })
 
   const handleRecipeChange = (recipeId: string) => {
     setSelectedRecipe(recipeId)
@@ -213,7 +232,6 @@ export function CreateTaskForm({ onClose }: { onClose: () => void }) {
 }
 
 
-// Cost tier colors for badges
 const tierColors: Record<string, string> = {
   free: "bg-green-700 text-green-200",
   cheap: "bg-blue-700 text-blue-200",
@@ -228,39 +246,159 @@ const tagColors: Record<string, string> = {
   tools: "bg-cyan-700 text-cyan-200",
   vision: "bg-pink-700 text-pink-200",
   "long-context": "bg-indigo-700 text-indigo-200",
+  private: "bg-emerald-800 text-emerald-100",
 }
 
-/** Reusable model selector with search and tag badges. */
+const CAP_FILTERS = [
+  { id: "reasoning", label: "Reasoning" },
+  { id: "tools", label: "Tools" },
+  { id: "vision", label: "Vision" },
+  { id: "long-context", label: "Long context" },
+] as const
+
+const COST_FILTERS = ["free", "cheap", "moderate", "expensive", "premium"] as const
+
+function badgeClass(tag: string): string {
+  return tierColors[tag] || tagColors[tag] || "bg-gray-600 text-gray-300"
+}
+
+function chipClass(on: boolean): string {
+  return on
+    ? "px-2 py-0.5 text-[10px] rounded-full bg-blue-600 text-white"
+    : "px-2 py-0.5 text-[10px] rounded-full bg-gray-800 text-gray-300 border border-gray-600 hover:border-gray-400"
+}
+
+function modelHasCap(model: ModelOption, cap: string): boolean {
+  if (model.tags?.includes(cap)) return true
+  if (cap === "reasoning") return !!model.has_reasoning
+  if (cap === "tools") return !!model.has_tools
+  if (cap === "vision") return !!model.has_vision
+  return false
+}
+
+function formatTokenPrice(perToken: number): string {
+  const perMillion = perToken * 1_000_000
+  if (perMillion === 0) return "$0"
+  if (perMillion < 0.01) return `$${perMillion.toFixed(3)}`
+  if (perMillion < 10) return `$${perMillion.toFixed(2)}`
+  return `$${Math.round(perMillion)}`
+}
+
+function formatModelPrice(model: ModelOption): string | null {
+  if (model.prompt_cost == null && model.completion_cost == null) return null
+  const input = model.prompt_cost || 0
+  const output = model.completion_cost || 0
+  if (input === 0 && output === 0) return null
+  return `${formatTokenPrice(input)} in · ${formatTokenPrice(output)} out / 1M`
+}
+
+function formatContext(tokens?: number): string | null {
+  if (!tokens) return null
+  if (tokens >= 1_000_000) {
+    const millions = tokens / 1_000_000
+    return `${Number.isInteger(millions) ? millions : millions.toFixed(1)}M context`
+  }
+  return `${Math.round(tokens / 1000)}K context`
+}
+
+function ModelBadges({ tags }: { tags?: string[] }) {
+  if (!tags || tags.length === 0) return null
+  return (
+    <span className="flex flex-wrap gap-1">
+      {tags.map((tag) => (
+        <span key={tag} className={`text-[9px] px-1.5 py-0.5 rounded ${badgeClass(tag)}`}>
+          {tag}
+        </span>
+      ))}
+    </span>
+  )
+}
+
+/** Reusable model picker. Opens a filterable list so names stay readable. */
 export function ModelSelector({
   models,
   value,
   onChange,
   onRefresh,
   className,
+  source,
 }: {
   models: ModelOption[]
   value: string
   onChange: (id: string) => void
   onRefresh?: () => void
   className?: string
+  /** Lock the list to one host. Omit to let the dialog switch among hosts. */
+  source?: string
 }) {
   const [search, setSearch] = useState("")
   const [open, setOpen] = useState(false)
+  const [host, setHost] = useState("")
+  const [vendor, setVendor] = useState("")
+  const [cost, setCost] = useState("")
+  const [caps, setCaps] = useState<string[]>([])
 
-  const filtered = search
-    ? models.filter((m) => {
-        const q = search.toLowerCase()
-        return (
-          m.label.toLowerCase().includes(q) ||
-          m.id.toLowerCase().includes(q) ||
-          m.provider?.toLowerCase().includes(q) ||
-          m.cost_tier?.toLowerCase().includes(q) ||
-          m.tags?.some((t) => t.includes(q))
-        )
-      })
-    : models
+  const named = models.filter((model) => model.id)
+  const activeSource = source || host
+  const availableSources = Array.from(new Set(named.map(modelSource))).map((id) => ({
+    id,
+    label: SOURCE_LABELS[id] || id,
+  }))
+  const scoped = named.filter((model) => !activeSource || modelSource(model) === activeSource)
+  const vendorQuery = vendor.trim().toLowerCase()
+  const showAliases = vendorQuery.startsWith("~") || search.trim().toLowerCase().includes("~")
+  const catalog = scoped.filter((model) => showAliases || !model.provider?.startsWith("~"))
+  const vendorCount = new Set(
+    catalog.map((model) => model.provider).filter((name): name is string => !!name && !name.startsWith("~")),
+  ).size
+  const costs = COST_FILTERS.filter((tier) =>
+    catalog.some((model) => model.cost_tier === tier || model.tags?.includes(tier)),
+  )
+  const query = search.trim().toLowerCase()
+  const filtersActive = !!host || !!vendorQuery || !!cost || caps.length > 0 || !!query
 
-  const selected = models.find((m) => m.id === value)
+  const filtered = catalog.filter((model) => {
+    if (vendorQuery && !model.provider?.toLowerCase().includes(vendorQuery)) return false
+    if (cost && model.cost_tier !== cost && !model.tags?.includes(cost)) return false
+    if (caps.some((cap) => !modelHasCap(model, cap))) return false
+    if (!query) return true
+    return (
+      model.label.toLowerCase().includes(query) ||
+      model.id.toLowerCase().includes(query) ||
+      model.provider?.toLowerCase().includes(query) ||
+      model.cost_tier?.toLowerCase().includes(query) ||
+      model.tags?.some((tag) => tag.includes(query))
+    )
+  }).sort((a, b) => a.label.localeCompare(b.label))
+
+  const selected = models.find((model) => model.id === value)
+  const showDefault = !query || "default".startsWith(query) || "automatic".startsWith(query)
+
+  const close = () => {
+    setOpen(false)
+    setSearch("")
+    setHost("")
+    setVendor("")
+    setCost("")
+    setCaps([])
+  }
+
+  const pick = (id: string) => {
+    onChange(id)
+    close()
+  }
+
+  const clearFilters = () => {
+    setSearch("")
+    setHost("")
+    setVendor("")
+    setCost("")
+    setCaps([])
+  }
+
+  const toggleCap = (id: string) => {
+    setCaps((current) => (current.includes(id) ? current.filter((cap) => cap !== id) : [...current, id]))
+  }
 
   return (
     <div className={className}>
@@ -277,74 +415,159 @@ export function ModelSelector({
         )}
       </label>
 
-      {/* Selected model display */}
       <button
         type="button"
-        className="w-full bg-gray-900 border border-gray-600 rounded px-3 py-2 text-sm text-gray-200 text-left outline-none focus:border-blue-500"
-        onClick={() => setOpen(!open)}
+        className="w-full bg-gray-900 border border-gray-600 rounded px-3 py-2 text-left outline-none focus:border-blue-500"
+        onClick={() => setOpen(true)}
       >
-        <span>{selected?.label || "Default"}</span>
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <div className="text-sm text-gray-100 break-words">{selected?.label || "Default"}</div>
+            <div className="text-[10px] text-gray-500 font-mono break-all mt-0.5">
+              {selected?.id || "Automatic selection"}
+            </div>
+          </div>
+          <span className="text-gray-500 text-xs shrink-0 pt-0.5">Choose</span>
+        </div>
         {selected?.tags && selected.tags.length > 0 && (
-          <span className="ml-2 inline-flex gap-1">
-            {selected.tags.slice(0, 3).map((t) => (
-              <span
-                key={t}
-                className={`text-[9px] px-1 rounded ${tierColors[t] || tagColors[t] || "bg-gray-600 text-gray-300"}`}
-              >
-                {t}
-              </span>
-            ))}
-          </span>
+          <div className="mt-1.5">
+            <ModelBadges tags={selected.tags} />
+          </div>
         )}
-        <span className="float-right text-gray-500">{open ? "\u25B2" : "\u25BC"}</span>
       </button>
 
-      {/* Dropdown */}
-      {open && (
-        <div className="relative">
-          <div className="absolute z-50 w-full mt-1 bg-gray-900 border border-gray-600 rounded shadow-xl max-h-72 flex flex-col">
-            <input
-              className="w-full px-3 py-1.5 text-sm bg-gray-800 border-b border-gray-700 text-gray-200 outline-none placeholder-gray-500"
-              placeholder="Search models..."
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              autoFocus
-            />
+      {open && createPortal(
+        <div
+          className="fixed inset-0 z-[200] flex items-start justify-center bg-black/60 p-4 pt-10"
+          onClick={close}
+        >
+          <div
+            className="w-full max-w-xl max-h-[min(42rem,calc(100vh-5rem))] flex flex-col bg-gray-900 border border-gray-600 rounded-lg shadow-2xl"
+            role="dialog"
+            aria-label="Choose a model"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="flex items-center justify-between px-3 py-2 border-b border-gray-700">
+              <div className="text-sm font-medium text-gray-100">Choose a model</div>
+              <button type="button" className="text-xs text-gray-400 hover:text-gray-200" onClick={close}>
+                Close
+              </button>
+            </div>
+
+            <div className="px-3 py-2 border-b border-gray-800 space-y-2">
+              <input
+                className="input-cls"
+                placeholder="Search by name, id, or provider"
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+                autoFocus
+              />
+              {!source && availableSources.length > 1 && (
+                <div className="flex flex-wrap gap-1" role="group" aria-label="Filter by host">
+                  <button type="button" className={chipClass(host === "")} onClick={() => setHost("")}>
+                    All
+                  </button>
+                  {availableSources.map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      className={chipClass(host === item.id)}
+                      onClick={() => setHost(host === item.id ? "" : item.id)}
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+              {vendorCount > 8 && (
+                <input
+                  className="input-cls text-xs"
+                  placeholder="Vendor, such as anthropic or deepseek"
+                  value={vendor}
+                  onChange={(event) => setVendor(event.target.value)}
+                  aria-label="Filter by vendor"
+                />
+              )}
+              {costs.length > 0 && (
+                <div className="flex flex-wrap gap-1" role="group" aria-label="Filter by cost">
+                  {costs.map((tier) => (
+                    <button
+                      key={tier}
+                      type="button"
+                      className={chipClass(cost === tier)}
+                      onClick={() => setCost(cost === tier ? "" : tier)}
+                    >
+                      {tier}
+                    </button>
+                  ))}
+                </div>
+              )}
+              <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Filter by capability">
+                {CAP_FILTERS.map((cap) => (
+                  <button
+                    key={cap.id}
+                    type="button"
+                    className={chipClass(caps.includes(cap.id))}
+                    onClick={() => toggleCap(cap.id)}
+                  >
+                    {cap.label}
+                  </button>
+                ))}
+                {filtersActive && (
+                  <button
+                    type="button"
+                    className="px-2 py-0.5 text-[10px] text-gray-400 hover:text-gray-200"
+                    onClick={clearFilters}
+                  >
+                    Clear
+                  </button>
+                )}
+              </div>
+              <div className="text-[10px] text-gray-500">
+                {filtered.length} model{filtered.length === 1 ? "" : "s"}
+              </div>
+            </div>
+
             <div className="overflow-y-auto flex-1">
-              {filtered.map((m) => (
+              {showDefault && (
                 <button
-                  key={m.id}
                   type="button"
-                  className={`w-full text-left px-3 py-1.5 text-sm hover:bg-gray-700 flex items-center gap-2 ${
-                    m.id === value ? "bg-gray-700" : ""
-                  }`}
-                  onClick={() => {
-                    onChange(m.id)
-                    setOpen(false)
-                    setSearch("")
-                  }}
+                  className={`w-full text-left px-3 py-2 border-b border-gray-800 hover:bg-gray-800 ${value === "" ? "bg-gray-800" : ""}`}
+                  onClick={() => pick("")}
                 >
-                  <span className="flex-1 truncate">{m.label}</span>
-                  {m.tags && m.tags.length > 0 && (
-                    <span className="flex gap-0.5 shrink-0">
-                      {m.tags.slice(0, 4).map((t) => (
-                        <span
-                          key={t}
-                          className={`text-[9px] px-1 rounded ${tierColors[t] || tagColors[t] || "bg-gray-600 text-gray-300"}`}
-                        >
-                          {t}
-                        </span>
-                      ))}
-                    </span>
-                  )}
+                  <div className="text-sm text-gray-100">Default</div>
+                  <div className="text-[10px] text-gray-500 mt-0.5">Automatic selection for this slot</div>
                 </button>
-              ))}
+              )}
+              {filtered.map((model) => {
+                const price = formatModelPrice(model)
+                const context = formatContext(model.context_length)
+                return (
+                  <button
+                    key={model.id}
+                    type="button"
+                    className={`w-full text-left px-3 py-2 border-b border-gray-800 hover:bg-gray-800 ${model.id === value ? "bg-gray-800" : ""}`}
+                    onClick={() => pick(model.id)}
+                  >
+                    <div className="text-sm text-gray-100 break-words">{model.label}</div>
+                    <div className="text-[10px] font-mono text-gray-500 break-all mt-0.5">{model.id}</div>
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 mt-1.5">
+                      <ModelBadges tags={model.tags} />
+                      {price && <span className="text-[10px] text-gray-400">{price}</span>}
+                      {context && <span className="text-[10px] text-gray-500">{context}</span>}
+                    </div>
+                  </button>
+                )
+              })}
               {filtered.length === 0 && (
-                <div className="px-3 py-2 text-xs text-gray-500">No models match "{search}"</div>
+                <div className="px-3 py-4 text-xs text-gray-500">
+                  No models match these filters.
+                </div>
               )}
             </div>
           </div>
-        </div>
+        </div>,
+        document.body,
       )}
     </div>
   )

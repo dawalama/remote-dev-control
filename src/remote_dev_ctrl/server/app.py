@@ -1772,22 +1772,8 @@ def _models_cache_path() -> Path:
     return get_rdc_home() / "data" / _MODELS_CACHE_FILE
 
 
-def _cost_tier(prompt_cost: float, completion_cost: float) -> str:
-    """Classify into cost tier based on per-token pricing."""
-    avg = (prompt_cost + completion_cost) / 2
-    if avg <= 0:
-        return "free"
-    if avg < 0.000002:
-        return "cheap"        # < $2 / 1M tokens avg
-    if avg < 0.000010:
-        return "moderate"     # < $10 / 1M tokens avg
-    if avg < 0.000030:
-        return "expensive"    # < $30 / 1M tokens avg
-    return "premium"          # $30+ / 1M tokens avg
-
-
 def _classify_model(m: dict) -> dict:
-    """Transform a raw OpenRouter model entry into our enriched format."""
+    """Transform a raw OpenRouter model entry into the normalized catalog shape."""
     model_id = m.get("id", "")
     name = m.get("name", model_id)
     provider = model_id.split("/")[0] if "/" in model_id else ""
@@ -1805,37 +1791,24 @@ def _classify_model(m: dict) -> dict:
     input_mods = arch.get("input_modalities") or []
     if "image" in input_mods:
         has_vision = True
+    output_mods = arch.get("output_modalities") or ["text"]
 
-    # Build compact tags list
-    tags: list[str] = []
-    tier = _cost_tier(prompt_cost, completion_cost)
-    tags.append(tier)
-    if has_reasoning:
-        tags.append("reasoning")
-    if has_tools:
-        tags.append("tools")
-    if has_vision:
-        tags.append("vision")
-    if ctx >= 200_000:
-        tags.append("long-context")
+    from .model_catalog import normalize_model
 
-    # Build a richer label: "Name  [$tier] [reasoning] [tools]"
-    tag_str = "  ".join(f"[{t}]" for t in tags)
-
-    return {
+    # normalize_model derives source, variant, cost tier, and tags from these fields.
+    return normalize_model({
         "id": model_id,
         "label": name,
         "provider": provider,
-        "tags": tags,
-        "cost_tier": tier,
         "context_length": ctx,
         "prompt_cost": prompt_cost,
         "completion_cost": completion_cost,
         "has_reasoning": has_reasoning,
         "has_tools": has_tools,
         "has_vision": has_vision,
-        "tag_str": tag_str,
-    }
+        "created": int(m.get("created") or 0),
+        "text_output": "text" in output_mods,
+    })
 
 
 def _load_models_from_disk() -> list[dict] | None:
@@ -1886,6 +1859,27 @@ async def _fetch_and_classify_openrouter() -> list[dict]:
     return models
 
 
+async def _fetch_custom_provider_models() -> list[dict]:
+    from .llm_providers import fetch_custom_models
+
+    try:
+        return await asyncio.to_thread(fetch_custom_models)
+    except Exception:
+        logger.warning("Custom provider model fetch failed")
+        return []
+
+
+async def _fetch_tinfoil_models() -> list[dict]:
+    """Chat models served inside Tinfoil enclaves. Empty when no key is set."""
+    from .inference import fetch_tinfoil_catalog
+
+    try:
+        return await asyncio.to_thread(fetch_tinfoil_catalog)
+    except Exception:
+        logger.warning("Tinfoil model fetch failed")
+        return []
+
+
 async def _fetch_ollama_models() -> list[dict]:
     """Fetch available models from local Ollama."""
     import httpx
@@ -1932,17 +1926,20 @@ async def _get_all_models(refresh: bool = False) -> list[dict]:
             _MODELS_IN_MEMORY = disk
             return disk
 
-    # Fetch live from both providers in parallel
-    openrouter_models: list[dict] = []
-    ollama_models: list[dict] = []
-    try:
-        openrouter_models, ollama_models = await asyncio.gather(
-            _fetch_and_classify_openrouter(),
-            _fetch_ollama_models(),
-        )
-    except Exception as e:
-        logger.warning(f"Failed to fetch models: {e}")
-        # Fall back to stale disk cache
+    async def _safe(coro, label: str) -> list[dict]:
+        try:
+            return await coro
+        except Exception:
+            logger.warning("%s model fetch failed", label)
+            return []
+
+    openrouter_models, ollama_models, tinfoil_models, custom_models = await asyncio.gather(
+        _safe(_fetch_and_classify_openrouter(), "OpenRouter"),
+        _safe(_fetch_ollama_models(), "Ollama"),
+        _safe(_fetch_tinfoil_models(), "Tinfoil"),
+        _safe(_fetch_custom_provider_models(), "Custom providers"),
+    )
+    if not openrouter_models and not ollama_models and not tinfoil_models and not custom_models:
         disk = _load_models_from_disk()
         if disk:
             _MODELS_IN_MEMORY = disk
@@ -1951,7 +1948,7 @@ async def _get_all_models(refresh: bool = False) -> list[dict]:
             return _MODELS_IN_MEMORY
         return []
 
-    all_models = openrouter_models + ollama_models
+    all_models = openrouter_models + tinfoil_models + custom_models + ollama_models
 
     # Persist and cache in memory
     _save_models_to_disk(all_models)
@@ -1961,7 +1958,7 @@ async def _get_all_models(refresh: bool = False) -> list[dict]:
 
 @app.get("/models")
 async def list_models(refresh: bool = False):
-    """List available models from OpenRouter + local Ollama.
+    """List available models from OpenRouter, Tinfoil, and local Ollama.
 
     Returns enriched model objects with cost tier, tags, and capability flags.
     Results are cached to disk (24h) and memory. Use ?refresh=true to re-fetch.
@@ -1976,8 +1973,27 @@ async def list_models(refresh: bool = False):
         except Exception:
             pass
 
+    from .model_catalog import normalize_models
+
     # Prepend the "Default" option
-    return [{"id": "", "label": "Default", "provider": "", "tags": [], "cost_tier": "", "tag_str": ""}] + models
+    default = {"id": "", "label": "Default", "provider": "", "tags": [], "cost_tier": "", "tag_str": ""}
+    return [default] + normalize_models(models)
+
+
+@app.get("/models/recommendations")
+async def model_recommendations(provider: str | None = None):
+    """What auto-routing would pick per complexity tier, and why.
+
+    Scoped to one provider (default: the orchestrator's configured provider), because
+    the orchestrator only auto-routes inside the provider it is configured for.
+    """
+    from .inference import canonical_provider, matches_llm_provider
+    from .intent import load_nanobot_config
+    from .model_catalog import recommendations
+
+    scoped = canonical_provider(provider or load_nanobot_config().get("llm_provider"))
+    models = [m for m in await _get_all_models() if matches_llm_provider(m, scoped)]
+    return {"provider": scoped, "model_count": len(models), **recommendations(models)}
 
 
 # =============================================================================
@@ -5072,6 +5088,17 @@ def _summarize_control_actions(actions: list[dict]) -> str:
     return f"{body} — see #system"
 
 
+def _attach_route(metadata: dict, usage: dict | None) -> None:
+    """Record the server-chosen provider and model on a chat message."""
+    if not usage:
+        return
+    metadata["usage"] = usage
+    if usage.get("model"):
+        metadata["model"] = usage["model"]
+    if usage.get("provider"):
+        metadata["provider"] = usage["provider"]
+
+
 @app.post("/orchestrator")
 async def orchestrator_endpoint(
     request: Request,
@@ -5319,8 +5346,7 @@ async def orchestrator_endpoint(
                     # Control-plane post lands in #system with only the
                     # control actions attached.
                     system_metadata: dict = {"type": "action_results", "actions": control_actions}
-                    if result.get("usage"):
-                        system_metadata["usage"] = result["usage"]
+                    _attach_route(system_metadata, result.get("usage"))
                     await _post_and_broadcast(
                         SYSTEM_CHANNEL_ID,
                         _summarize_control_actions(control_actions),
@@ -5338,6 +5364,7 @@ async def orchestrator_endpoint(
                         origin_metadata["actions"] = non_control_actions
                         origin_metadata["response"] = response_text
                     if non_control_actions or has_ui or response_text:
+                        _attach_route(origin_metadata, result.get("usage"))
                         await _post_and_broadcast(channel_id, response_text, origin_metadata)
                 else:
                     metadata: dict = {}
@@ -5348,8 +5375,7 @@ async def orchestrator_endpoint(
                         metadata["type"] = "action_results"
                         metadata["actions"] = other_actions
                         metadata["response"] = response_text
-                    if result.get("usage"):
-                        metadata["usage"] = result["usage"]
+                    _attach_route(metadata, result.get("usage"))
                     await _post_and_broadcast(channel_id, response_text, metadata)
                 ok = True
             except Exception as exc:
@@ -5431,6 +5457,40 @@ async def update_nanobot_config(request: Request):
     # Invalidate model router cache so new routing_mode / overrides take effect
     _get_model_router().invalidate()
     return {"success": True, "config": saved}
+
+
+@app.get("/config/llm-providers")
+async def get_llm_providers():
+    """Built-in providers plus OpenAI-compatible endpoints the user added."""
+    from .llm_providers import list_providers
+    return {"providers": list_providers()}
+
+
+@app.post("/config/llm-providers")
+async def create_llm_provider(request: Request):
+    from .llm_providers import add_provider
+    body = await request.json()
+    if not isinstance(body, dict):
+        raise HTTPException(status_code=400, detail="Expected a JSON object")
+    try:
+        created = add_provider(
+            str(body.get("label") or ""),
+            str(body.get("base_url") or ""),
+            str(body.get("secret_name") or ""),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"provider": created}
+
+
+@app.delete("/config/llm-providers/{provider_id}")
+async def remove_llm_provider(provider_id: str):
+    from .llm_providers import delete_provider
+    try:
+        delete_provider(provider_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"success": True}
 
 
 # ---------------------------------------------------------------------------

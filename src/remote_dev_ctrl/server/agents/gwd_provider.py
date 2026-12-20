@@ -1,7 +1,6 @@
 """GWD agent provider — adapts gwd executor to RDC's AgentProvider interface."""
 
 import logging
-import os
 from typing import Any
 
 from .provider import AgentProvider, AgentStep, StepType, OnStepCallback
@@ -90,28 +89,8 @@ class GWDProvider(AgentProvider):
         return context
 
     def _build_client(self, model: str | None) -> tuple:
-        """Build OpenAI client using RDC vault, falling back to env vars."""
-        from gwd.client import create_client, default_model
+        """Build the client for the requested catalog model."""
+        from ..inference import build_client, resolve_hosted_model, source_for_model, wire_model_id
 
-        # Try RDC vault first
-        try:
-            from ..vault import get_secret
-            api_key = get_secret("OPENROUTER_API_KEY") or get_secret("OPENAI_API_KEY")
-            if api_key:
-                # Determine base URL
-                if get_secret("OPENROUTER_API_KEY"):
-                    from openai import OpenAI
-                    client = OpenAI(api_key=api_key, base_url="https://openrouter.ai/api/v1")
-                else:
-                    from openai import OpenAI
-                    client = OpenAI(api_key=api_key)
-
-                resolved_model = model or default_model()
-                return client, resolved_model
-        except Exception:
-            pass
-
-        # Fallback to gwd's auto-detection from env vars
-        client = create_client()
-        resolved_model = model or default_model()
-        return client, resolved_model
+        chosen = resolve_hosted_model(model)
+        return build_client(source_for_model(chosen)), wire_model_id(chosen)

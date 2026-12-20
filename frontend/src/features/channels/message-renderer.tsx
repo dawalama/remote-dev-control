@@ -120,8 +120,31 @@ export function MessageRenderer({ message, compact, variant = "default", onRespo
     }
   }
 
-  // Default: formatted text
-  return <FormattedText content={message.content || ""} compact={compact} variant={variant} />
+  // Default: formatted text, with the server-chosen route under it.
+  return (
+    <div>
+      <FormattedText content={message.content || ""} compact={compact} variant={variant} />
+      <ServedBy message={message} />
+    </div>
+  )
+}
+
+export function servedBy(message: { metadata?: Record<string, unknown> | null }): string | null {
+  const meta = message.metadata
+  if (!meta) return null
+  const usage = meta.usage && typeof meta.usage === "object"
+    ? meta.usage as Record<string, unknown>
+    : null
+  const provider = String(meta.provider || usage?.provider || "")
+  const model = String(meta.model || usage?.model || "")
+  if (provider && model) return `${provider} · ${model}`
+  return model || provider || null
+}
+
+function ServedBy({ message }: { message: ChannelMessage }) {
+  const label = servedBy(message)
+  if (!label) return null
+  return <div className="mt-1 text-[10px] text-gray-500">{label}</div>
 }
 
 // ── A2UI Component Router ──
