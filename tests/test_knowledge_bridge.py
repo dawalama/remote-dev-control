@@ -372,7 +372,7 @@ def test_orchestrator_pack_enabled_and_local_model_hits(clean_repos, monkeypatch
     mock_choice.message.content = "OK"
     mock_completion.choices = [mock_choice]
     mock_client.chat.completions.create.return_value = mock_completion
-    monkeypatch.setattr(engine, "_get_client", lambda: mock_client)
+    monkeypatch.setattr(engine, "_get_client", lambda *_args, **_kwargs: mock_client)
 
     # 1. Cloud provider (is_local=False): Pack text is in prompt, and keyword hits are included
     monkeypatch.setattr(
@@ -423,7 +423,7 @@ def test_orchestrator_pack_disabled_quiet(clean_repos, monkeypatch, caplog):
     mock_choice.message.content = "OK"
     mock_completion.choices = [mock_choice]
     mock_client.chat.completions.create.return_value = mock_completion
-    monkeypatch.setattr(engine, "_get_client", lambda: mock_client)
+    monkeypatch.setattr(engine, "_get_client", lambda *_args, **_kwargs: mock_client)
 
     import logging
     with caplog.at_level(logging.WARNING):
