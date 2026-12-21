@@ -282,6 +282,25 @@ class KnowledgeConfig(BaseModel):
     qmd_bin: str = "qmd"
 
 
+def resolve_projects_dir(raw: str | None) -> Path:
+    """Turn a projects base path into an absolute directory.
+
+    ``~`` and ``$HOME`` are expanded. A relative path is placed under the
+    home directory, never under the server's working directory. An empty
+    value means ``~/projects``.
+    """
+    import os
+
+    text = (raw or "").strip()
+    if not text:
+        base = Path.home() / "projects"
+    else:
+        base = Path(os.path.expanduser(os.path.expandvars(text)))
+        if not base.is_absolute():
+            base = Path.home() / base
+    return base.resolve()
+
+
 class Config(BaseModel):
     """Main RDC configuration."""
     server: ServerSettings = Field(default_factory=ServerSettings)

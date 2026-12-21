@@ -4,6 +4,7 @@ import remarkGfm from "remark-gfm"
 import { api, BLOB, DELETE, GET, PATCH, POST, PUT } from "@/lib/api"
 import { useUIStore } from "@/stores/ui-store"
 import { TerminalView, TerminalToolbar } from "@/features/terminal/terminal-view"
+import { TerminalLogView } from "@/features/terminal/terminal-log-view"
 import { useMountEffect } from "@/hooks/use-mount-effect"
 import { loopBlocksAcceptance, loopStatusLabel, type SessionLoopState } from "./loop-status"
 import { SemanticTimeline } from "./semantic-timeline"
@@ -144,6 +145,10 @@ export function SessionViewer({
   const [log, setLog] = useState<string | null>(null)
   const [connected, setConnected] = useState(false)
   const [confirmCancel, setConfirmCancel] = useState(false)
+  const [confirmDiscard, setConfirmDiscard] = useState(false)
+  const [editingGoal, setEditingGoal] = useState(false)
+  const [goalDraft, setGoalDraft] = useState("")
+  const [showTermLog, setShowTermLog] = useState(false)
   const [evidence, setEvidence] = useState<SessionEvidence[]>([])
   const [criteria, setCriteria] = useState<SessionCriterion[]>([])
   const [verificationCommand, setVerificationCommand] = useState("")
@@ -565,6 +570,26 @@ export function SessionViewer({
     } catch { toast("Cancellation failed", "error") }
   }
 
+  const discard = async () => {
+    try {
+      await POST(`/sessions/${sessionId}/discard`)
+      setConfirmDiscard(false)
+      toast("Goal discarded", "info")
+      onClose()
+    } catch { toast("Discard failed", "error") }
+  }
+
+  const saveGoalTitle = async () => {
+    const trimmed = goalDraft.trim()
+    if (!trimmed) return
+    try {
+      await PATCH(`/sessions/${sessionId}`, { description: trimmed })
+      setEditingGoal(false)
+      toast("Goal updated", "success")
+      await loadSession()
+    } catch { toast("Update failed", "error") }
+  }
+
   const captureGit = async () => {
     try {
       await POST(`/sessions/${sessionId}/evidence/git`)
@@ -716,12 +741,56 @@ export function SessionViewer({
       {/* 1. Compact Session Header Bar (wraps cleanly on mobile so title & actions stay visible) */}
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3 bg-gray-900 border-b border-gray-800 flex-shrink-0">
         <button onClick={onClose} className="min-h-10 rounded-md px-3 text-sm text-blue-300 hover:bg-gray-800 flex-shrink-0">← Goals</button>
-        <span className="text-sm font-medium text-gray-100 truncate flex-1 min-w-[140px]" title={session.description}>{shortDesc}</span>
+        {editingGoal ? (
+          <form
+            className="flex flex-1 min-w-[180px] items-center gap-1.5"
+            onSubmit={(e) => { e.preventDefault(); void saveGoalTitle() }}
+          >
+            <input
+              value={goalDraft}
+              onChange={(e) => setGoalDraft(e.target.value)}
+              onKeyDown={(e) => { if (e.key === "Escape") setEditingGoal(false) }}
+              className="flex-1 rounded border border-blue-500 bg-gray-950 px-2 py-1 text-xs text-gray-100 outline-none"
+              autoFocus
+            />
+            <button type="submit" className="rounded bg-blue-600 px-2 py-1 text-[11px] text-white hover:bg-blue-500">Save</button>
+            <button type="button" onClick={() => setEditingGoal(false)} className="rounded bg-gray-700 px-2 py-1 text-[11px] text-gray-300 hover:bg-gray-600">Cancel</button>
+          </form>
+        ) : (
+          <button
+            type="button"
+            onClick={() => { setGoalDraft(session.description); setEditingGoal(true) }}
+            className="text-left text-sm font-medium text-gray-100 hover:text-blue-200 truncate flex-1 min-w-[140px]"
+            title={`${session.description} (click to rename or pivot)`}
+          >
+            {shortDesc}
+          </button>
+        )}
         <span className={`rounded px-1.5 py-0.5 text-[10px] font-medium flex-shrink-0 ${
           activeBlocker ? "bg-amber-500/20 text-amber-300 border border-amber-500/30" : "bg-gray-700 text-gray-300"
         }`}>
           {blockedLoopLabel ? blockedLoopLabel : activeBlocker && session.status === "verifying" ? "Needs action" : statusLabel(session.status)}
         </span>
+        {isOpen && (
+          <button
+            type="button"
+            onClick={() => void markDone()}
+            className="rounded bg-green-700/80 hover:bg-green-600 px-2.5 py-1 text-[11px] font-medium text-white flex-shrink-0"
+            title="Mark done (verification is optional)"
+          >
+            Done
+          </button>
+        )}
+        {!session.archived_at && (
+          <button
+            type="button"
+            onClick={() => setConfirmDiscard(true)}
+            className="rounded bg-red-900/50 hover:bg-red-800/70 border border-red-800/60 px-2.5 py-1 text-[11px] font-medium text-red-200 flex-shrink-0"
+            title="Stop agent, remove worktree, and archive"
+          >
+            Discard
+          </button>
+        )}
         {session.archived_at && (
           <span className="rounded border border-gray-600 bg-gray-700/60 px-1.5 py-0.5 text-[10px] font-medium text-gray-300 flex-shrink-0">
             📦 Archived
@@ -847,6 +916,15 @@ export function SessionViewer({
           <span className="mr-auto text-red-200">{session.status === "pending" ? "Cancel this queued session?" : "Stop this session? It cannot currently be resumed."}</span>
           <button onClick={() => setConfirmCancel(false)} className="rounded border border-gray-600 px-2 py-1">Go back</button>
           <button onClick={cancel} className="rounded bg-red-700 px-2 py-1 text-white">{session.status === "pending" ? "Cancel session" : "Stop session"}</button>
+        </div>
+      )}
+
+      {/* Discard confirmation */}
+      {confirmDiscard && (
+        <div className="flex items-center justify-end gap-2 border-b border-red-900 bg-red-950/40 px-3 py-2 text-xs">
+          <span className="mr-auto text-red-200">Discard this goal? Stops the agent, removes its worktree, and archives it.</span>
+          <button onClick={() => setConfirmDiscard(false)} className="rounded border border-gray-600 px-2 py-1">Cancel</button>
+          <button onClick={discard} className="rounded bg-red-700 px-2 py-1 text-white">Discard goal</button>
         </div>
       )}
 
@@ -1303,7 +1381,32 @@ export function SessionViewer({
               mode="embedded"
               onModeChange={() => {}}
             />
-            <div className="flex-1 min-h-0">
+            <div className="flex flex-shrink-0 items-center justify-between border-b border-gray-800 bg-gray-900/80 px-3 py-1">
+              <div className="inline-flex rounded border border-gray-700 overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => setShowTermLog(false)}
+                  className={`px-2.5 py-0.5 text-[11px] font-medium ${
+                    !showTermLog ? "bg-blue-600 text-white" : "bg-gray-800 text-gray-400 hover:text-gray-200"
+                  }`}
+                >
+                  Terminal
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowTermLog(true)}
+                  className={`px-2.5 py-0.5 text-[11px] font-medium ${
+                    showTermLog ? "bg-blue-600 text-white" : "bg-gray-800 text-gray-400 hover:text-gray-200"
+                  }`}
+                >
+                  Log
+                </button>
+              </div>
+              <span className="text-[10px] text-gray-500">
+                {showTermLog ? "Scrollable plain-text log" : "Live interactive PTY"}
+              </span>
+            </div>
+            <div className="flex-1 min-h-0 flex flex-col">
               <TerminalView
                 key={`${terminalId}:${terminalGeneration}`}
                 sessionId={terminalId}
@@ -1312,7 +1415,11 @@ export function SessionViewer({
                 onDisconnect={() => setConnected(false)}
                 onSendReady={() => setConnected(true)}
                 onRedrawReady={(redraw) => { redrawRef.current = redraw }}
+                className={showTermLog ? "hidden" : "flex-1 min-h-0"}
               />
+              {showTermLog && (
+                <TerminalLogView key={`goal-log:${terminalId}`} sessionId={terminalId} />
+              )}
             </div>
           </div>
 

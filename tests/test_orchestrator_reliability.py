@@ -79,7 +79,7 @@ def test_orchestrator_tool_replay_strips_unsupported_sdk_fields(monkeypatch):
     fake_client = SimpleNamespace(chat=SimpleNamespace(completions=FakeCompletions()))
 
     engine = IntentEngine()
-    monkeypatch.setattr(engine, "_get_client", lambda: fake_client)
+    monkeypatch.setattr(engine, "_get_client", lambda _model=None: fake_client)
 
     async def fake_execute(name, params, ctx):
         return {"action": name, "success": True, "git_dirty": False}
@@ -180,4 +180,74 @@ def test_homebase_brief_uses_human_channel_name_instead_of_raw_id():
     brief = build_homebase_brief(workstream_id=ch.id)
     assert "#documaker" in brief["spoken_summary"]
     assert ch.id not in brief["spoken_summary"]
+
+
+def test_empty_reasoning_response_retries_and_never_returns_blank(monkeypatch):
+    """When a reasoning model exhausts max_tokens with empty content, retry without tools."""
+    calls: list[dict] = []
+
+    class FakeCompletions:
+        def create(self, **kwargs):
+            calls.append(kwargs)
+            if len(calls) == 1:
+                msg = SimpleNamespace(role="assistant", content="", tool_calls=None)
+                return SimpleNamespace(
+                    choices=[SimpleNamespace(message=msg, finish_reason="length")],
+                    usage=SimpleNamespace(prompt_tokens=100, completion_tokens=2048),
+                )
+            msg = SimpleNamespace(role="assistant", content="Yes, a smaller model works for simple questions.", tool_calls=None)
+            return SimpleNamespace(
+                choices=[SimpleNamespace(message=msg, finish_reason="stop")],
+                usage=SimpleNamespace(prompt_tokens=120, completion_tokens=15),
+            )
+
+    fake_client = SimpleNamespace(chat=SimpleNamespace(completions=FakeCompletions()))
+    engine = IntentEngine()
+    monkeypatch.setattr(engine, "_get_client", lambda _model=None: fake_client)
+    monkeypatch.setattr(
+        "remote_dev_ctrl.server.conversation.get_conversation_manager",
+        lambda: SimpleNamespace(
+            get_or_create_thread=lambda _proj: "thread-empty-retry",
+            get_thread=lambda _tid: {"summary": None},
+            get_recent_turns=lambda _tid, n=20: [],
+        ),
+    )
+
+    result = asyncio.run(
+        engine.process("shouldn't we use a less capable model?", OrchestratorContext(project="demo"))
+    )
+    assert len(calls) == 2
+    assert "tools" not in calls[1]
+    assert calls[1]["max_tokens"] >= 4096
+    assert "smaller model" in result.response
+
+
+def test_empty_reasoning_response_falls_back_to_clear_message(monkeypatch):
+    """If both initial call and retry return empty content, return a clear message instead of blank."""
+    class FakeCompletions:
+        def create(self, **kwargs):
+            msg = SimpleNamespace(role="assistant", content=None, tool_calls=None)
+            return SimpleNamespace(
+                choices=[SimpleNamespace(message=msg, finish_reason="length")],
+                usage=SimpleNamespace(prompt_tokens=100, completion_tokens=4096),
+            )
+
+    fake_client = SimpleNamespace(chat=SimpleNamespace(completions=FakeCompletions()))
+    engine = IntentEngine()
+    monkeypatch.setattr(engine, "_get_client", lambda _model=None: fake_client)
+    monkeypatch.setattr(
+        "remote_dev_ctrl.server.conversation.get_conversation_manager",
+        lambda: SimpleNamespace(
+            get_or_create_thread=lambda _proj: "thread-empty-fallback",
+            get_thread=lambda _tid: {"summary": None},
+            get_recent_turns=lambda _tid, n=20: [],
+        ),
+    )
+
+    result = asyncio.run(
+        engine.process("what is that answer?", OrchestratorContext(project="demo"))
+    )
+    assert result.response.strip() != ""
+    assert "ran out of output tokens" in result.response
+
 

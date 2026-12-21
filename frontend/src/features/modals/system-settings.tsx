@@ -5,7 +5,7 @@ import { GET, POST, PATCH, DELETE, extractApiError } from "@/lib/api"
 import { useAuthStore } from "@/stores/auth-store"
 import { useUIStore } from "@/stores/ui-store"
 import { useTerminalPresetsStore, type TerminalPreset } from "@/stores/terminal-presets-store"
-import { useModels, fetchModels, ModelSelector } from "@/features/tasks/create-task-form"
+import { useModels, fetchModels, ModelSelector, type ModelRecommendationPick } from "@/features/tasks/create-task-form"
 import { ProviderSetup } from "@/features/sessions/provider-setup"
 
 interface TTSConfig {
@@ -27,8 +27,10 @@ interface NanobotConfig {
   projects_base_path: string
   ollama_model: string
   llm_provider: string
+  fallback_provider?: string
   routing_mode: "auto" | "manual"
   model_overrides: Record<string, string>
+  provider_overrides?: Record<string, Record<string, string>>
 }
 
 interface NanobotModel {
@@ -45,6 +47,19 @@ interface LlmProviderRow {
   secret_name: string | null
   builtin: boolean
   configured: boolean
+}
+
+interface TierRecommendation {
+  tier: string
+  criteria: string
+  eligible_count: number
+  picks: ModelRecommendationPick[]
+}
+
+interface RecommendationsResponse {
+  provider: string
+  model_count: number
+  tiers: Record<string, TierRecommendation>
 }
 
 interface AdminSettings {
@@ -622,13 +637,24 @@ function NanobotSection({
   const [providers, setProviders] = useState<LlmProviderRow[]>([])
   const [addingProvider, setAddingProvider] = useState(false)
   const [providerDraft, setProviderDraft] = useState({ label: "", base_url: "", secret_name: "" })
+  const [tierRecs, setTierRecs] = useState<Record<string, TierRecommendation>>({})
 
   const loadProviders = async () => {
     const data = await GET<{ providers: LlmProviderRow[] }>("/config/llm-providers")
     if (data?.providers) setProviders(data.providers)
   }
 
-  useMountEffect(() => { void loadProviders() })
+  const loadRecommendations = async (targetProvider: string) => {
+    try {
+      const data = await GET<RecommendationsResponse>(
+        `/models/recommendations?provider=${encodeURIComponent(targetProvider)}`,
+      )
+      if (data?.tiers) setTierRecs(data.tiers)
+    } catch {
+      // recommendations are advisory
+    }
+  }
+
   const [local, setLocal] = useState<NanobotConfig>(
     config || {
       model_fast: "", model_mid: "",
@@ -638,6 +664,12 @@ function NanobotSection({
       routing_mode: "auto", model_overrides: {},
     }
   )
+
+  useMountEffect(() => {
+    void loadProviders()
+    const initialProvider = !local.llm_provider || local.llm_provider === "cloud" ? "openrouter" : local.llm_provider
+    if (initialProvider !== "ollama") void loadRecommendations(initialProvider)
+  })
 
   // Sync local state when config prop updates (e.g. after save + reload)
   const [prevConfig, setPrevConfig] = useState(config)
@@ -669,11 +701,25 @@ function NanobotSection({
     ? !local.ollama_model
     : (isAutoRouting ? false : (!local.model_fast || !local.model_mid))
 
+  const isDirty = config ? JSON.stringify(local) !== JSON.stringify(config) : false
+  const providerList = providers.length ? providers : [
+    { id: "openrouter", label: "OpenRouter", kind: "gateway", base_url: null, secret_name: "OPENROUTER_API_KEY", builtin: true, configured: false },
+    { id: "tinfoil", label: "Tinfoil", kind: "enclave", base_url: null, secret_name: "TINFOIL_API_KEY", builtin: true, configured: false },
+    { id: "ollama", label: "Ollama", kind: "local", base_url: null, secret_name: null, builtin: true, configured: true },
+  ]
+  const activeOverrides = (local.provider_overrides || {})[providerId] || local.model_overrides || {}
+
   const setOverride = (key: string, value: string) => {
-    setLocal((p) => ({
-      ...p,
-      model_overrides: { ...p.model_overrides, [key]: value },
-    }))
+    setLocal((p) => {
+      const prevMap = (p.provider_overrides || {})[providerId] || {}
+      return {
+        ...p,
+        provider_overrides: {
+          ...(p.provider_overrides || {}),
+          [providerId]: { ...prevMap, [key]: value },
+        },
+      }
+    })
   }
 
   return (
@@ -687,57 +733,72 @@ function NanobotSection({
       )}
 
       <div>
-        <Label>LLM Provider</Label>
-        <p className="text-[10px] text-gray-500 mb-2">
-          OpenRouter and Tinfoil are built in. Add any other OpenAI-compatible endpoint below.
-          Auto routing stays inside the provider you select.
-        </p>
-        <div className="space-y-2">
-          {(providers.length ? providers : [
-            { id: "openrouter", label: "OpenRouter", kind: "gateway", base_url: null, secret_name: "OPENROUTER_API_KEY", builtin: true, configured: false },
-            { id: "tinfoil", label: "Tinfoil", kind: "enclave", base_url: null, secret_name: "TINFOIL_API_KEY", builtin: true, configured: false },
-            { id: "ollama", label: "Ollama", kind: "local", base_url: null, secret_name: null, builtin: true, configured: true },
-          ]).map((provider) => (
-            <div
-              key={provider.id}
-              className={`rounded border px-3 py-2 ${
-                providerId === provider.id ? "border-blue-500 bg-blue-950/30" : "border-gray-700 bg-gray-800/40"
-              }`}
+        <div className="flex items-center justify-between mb-1.5">
+          <Label>LLM Provider</Label>
+          {!addingProvider && (
+            <button
+              type="button"
+              className="text-[11px] text-blue-400 hover:text-blue-300"
+              onClick={() => setAddingProvider(true)}
             >
-              <div className="flex items-start justify-between gap-3">
-                <button
-                  type="button"
-                  className="text-left min-w-0"
-                  onClick={() => setLocal((current) => ({
-                    ...current,
-                    llm_provider: provider.id === "openrouter" ? "cloud" : provider.id,
-                  }))}
-                >
-                  <div className="text-xs text-gray-100">{provider.label}</div>
-                  <div className="text-[10px] text-gray-500 break-all">
-                    {provider.builtin ? "Built in" : provider.base_url}
-                    {provider.secret_name
-                      ? ` · ${provider.configured ? "key set" : `${provider.secret_name} not set`}`
-                      : ""}
-                  </div>
-                </button>
-                {!provider.builtin && (
+              + Add provider
+            </button>
+          )}
+        </div>
+        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+          {providerList.map((provider) => {
+            const active = providerId === provider.id
+            return (
+              <div
+                key={provider.id}
+                className={`rounded border px-3 py-2 transition-colors ${
+                  active ? "border-blue-500 bg-blue-950/30" : "border-gray-700 bg-gray-800/40 hover:border-gray-600"
+                }`}
+              >
+                <div className="flex items-start justify-between gap-2">
                   <button
                     type="button"
-                    className="text-[10px] text-gray-400 hover:text-red-300 shrink-0"
+                    className="text-left min-w-0 flex-1"
                     onClick={() => {
-                      void DELETE(`/config/llm-providers/${provider.id}`).then(() => loadProviders())
+                      setLocal((current) => ({
+                        ...current,
+                        llm_provider: provider.id === "openrouter" ? "cloud" : provider.id,
+                      }))
+                      if (provider.id !== "ollama") void loadRecommendations(provider.id)
                     }}
                   >
-                    Remove
+                    <div className="flex items-center gap-1.5">
+                      <span
+                        className={`size-1.5 rounded-full shrink-0 ${
+                          provider.configured ? "bg-green-500" : "bg-yellow-500"
+                        }`}
+                      />
+                      <span className="text-xs font-medium text-gray-100 truncate">{provider.label}</span>
+                    </div>
+                    <div className="text-[10px] text-gray-500 truncate mt-0.5">
+                      {provider.secret_name
+                        ? (provider.configured ? "key set" : "no key")
+                        : "local"}
+                    </div>
                   </button>
-                )}
+                  {!provider.builtin && (
+                    <button
+                      type="button"
+                      className="text-[10px] text-gray-400 hover:text-red-300 shrink-0"
+                      onClick={() => {
+                        void DELETE(`/config/llm-providers/${provider.id}`).then(() => loadProviders())
+                      }}
+                    >
+                      Remove
+                    </button>
+                  )}
+                </div>
               </div>
-            </div>
-          ))}
+            )
+          })}
         </div>
-        {addingProvider ? (
-          <div className="mt-2 space-y-2">
+        {addingProvider && (
+          <div className="mt-2 space-y-2 rounded border border-gray-700 bg-gray-800/40 p-3">
             <input
               className="input-cls"
               placeholder="Name, such as Groq"
@@ -782,14 +843,6 @@ function NanobotSection({
               Then store the key with <code className="bg-gray-700 px-1 rounded">rdc config set-secret {providerDraft.secret_name || "KEY_NAME"}</code> and refresh models.
             </p>
           </div>
-        ) : (
-          <button
-            type="button"
-            className="mt-2 text-[11px] text-blue-400 hover:text-blue-300"
-            onClick={() => setAddingProvider(true)}
-          >
-            Add a provider
-          </button>
         )}
         {isTinfoil && tinfoilModels.length === 0 && (
           <p className="text-[10px] text-yellow-400 mt-1">
@@ -799,60 +852,101 @@ function NanobotSection({
       </div>
 
       {!isOllama && (
-        <div>
-          <Label>Routing Mode</Label>
-          <div className="flex rounded-lg overflow-hidden border border-gray-600 w-fit">
-            <button
-              className={`px-4 py-1.5 text-xs font-medium ${
-                isAutoRouting ? "bg-blue-600 text-white" : "bg-gray-700 text-gray-300"
-              }`}
-              onClick={() => setLocal((p) => ({ ...p, routing_mode: "auto" }))}
-            >
-              Auto
-            </button>
-            <button
-              className={`px-4 py-1.5 text-xs font-medium ${
-                !isAutoRouting ? "bg-blue-600 text-white" : "bg-gray-700 text-gray-300"
-              }`}
-              onClick={() => setLocal((p) => ({ ...p, routing_mode: "manual" }))}
-            >
-              Manual
-            </button>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-start">
+          <div>
+            <Label>Routing Mode</Label>
+            <div className="flex rounded-lg overflow-hidden border border-gray-600 w-fit">
+              <button
+                className={`px-4 py-1.5 text-xs font-medium ${
+                  isAutoRouting ? "bg-blue-600 text-white" : "bg-gray-700 text-gray-300"
+                }`}
+                onClick={() => setLocal((p) => ({ ...p, routing_mode: "auto" }))}
+              >
+                Auto
+              </button>
+              <button
+                className={`px-4 py-1.5 text-xs font-medium ${
+                  !isAutoRouting ? "bg-blue-600 text-white" : "bg-gray-700 text-gray-300"
+                }`}
+                onClick={() => setLocal((p) => ({ ...p, routing_mode: "manual" }))}
+              >
+                Manual
+              </button>
+            </div>
+            <p className="text-[10px] text-gray-500 mt-1">
+              {isAutoRouting
+                ? "Auto-selects inside this provider by tier budget."
+                : "Uses the fixed fast and mid models below."}
+            </p>
           </div>
-          <p className="text-[10px] text-gray-500 mt-1">
-            {isAutoRouting
-              ? "Inside this provider, trivial and simple stay on the cheapest tool-capable model under the budget. Complex and reasoning take the strongest model that still fits. Budgets per million tokens: trivial $0.50, simple $1.50, complex $6, reasoning $20. A tier pin overrides that pick."
-              : "Uses the fast and mid models you pin below."}
-          </p>
+          <div>
+            <Label>Fallback Provider</Label>
+            <select
+              className="input-cls"
+              value={local.fallback_provider || ""}
+              onChange={(e) => setLocal((p) => ({ ...p, fallback_provider: e.target.value }))}
+            >
+              <option value="">None</option>
+              {providerList
+                .filter((p) => p.id !== providerId)
+                .map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.label}{p.configured ? "" : " (no key)"}
+                  </option>
+                ))}
+            </select>
+            <p className="text-[10px] text-gray-500 mt-1">
+              Used automatically if the primary provider errors or rate-limits
+            </p>
+          </div>
         </div>
       )}
 
-      <RefreshModelsButton toast={toast} />
+      <RefreshModelsButton
+        toast={toast}
+        onRefreshed={() => {
+          if (!isOllama) void loadRecommendations(providerId)
+        }}
+      />
 
       {!isOllama && isAutoRouting && (
         <div>
           <p className="text-[11px] text-gray-400 mb-2">
-            Tier overrides — pin a specific model for a complexity tier (leave empty for auto-selection)
+            Tier overrides for <span className="text-gray-200 font-medium">{providerList.find((p) => p.id === providerId)?.label || providerId}</span> — leave on Auto or pin a specific model
           </p>
-          <div className="space-y-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             {([
-              ["model_trivial", "Trivial", "UI nav, toggles, show tabs"],
-              ["model_simple", "Simple", "Select project, stop process"],
-              ["model_complex", "Complex", "Create project, spawn agent"],
-              ["model_reasoning", "Reasoning", "Explain, debug, compare"],
-            ] as const).map(([key, label, hint]) => (
-              <div key={key}>
-                <Label>{label}</Label>
-                <ModelSelector
-                  models={taskModels}
-                  source={providerId}
-                  value={(local.model_overrides || {})[key] || ""}
-                  onChange={(v) => setOverride(key, v)}
-                  className=""
-                />
-                <p className="text-[10px] text-gray-500 mt-1">{hint}</p>
-              </div>
-            ))}
+              ["model_trivial", "trivial", "Trivial", "UI nav, toggles"],
+              ["model_simple", "simple", "Simple", "Select project, stop process"],
+              ["model_complex", "complex", "Complex", "Create project, spawn agent"],
+              ["model_reasoning", "reasoning", "Reasoning", "Explain, debug, compare"],
+            ] as const).map(([key, tierKey, label, hint]) => {
+              const rec = tierRecs[tierKey]
+              const pinnedVal = activeOverrides[key] || ""
+              return (
+                <div key={key}>
+                  <div className="flex items-center justify-between mb-1">
+                    <span className="text-xs font-medium text-gray-300">{label}</span>
+                    <span className={`text-[10px] ${pinnedVal ? "text-amber-400" : "text-gray-500"}`}>
+                      {pinnedVal ? "Pinned" : "Auto"}
+                    </span>
+                  </div>
+                  <ModelSelector
+                    models={taskModels}
+                    source={providerId}
+                    value={pinnedVal}
+                    onChange={(v) => setOverride(key, v)}
+                    recommended={rec?.picks}
+                    tierCriteria={rec?.criteria}
+                    hideLabel
+                    compact
+                  />
+                  <p className="text-[10px] text-gray-500 mt-1 truncate" title={`${hint}${rec?.criteria ? ` · ${rec.criteria}` : ""}`}>
+                    {hint}{rec?.criteria ? ` · ${rec.criteria}` : ""}
+                  </p>
+                </div>
+              )
+            })}
           </div>
         </div>
       )}
@@ -939,7 +1033,7 @@ function NanobotSection({
           onChange={(e) => setLocal((p) => ({ ...p, projects_base_path: e.target.value }))}
           placeholder="~/projects"
         />
-        <p className="text-[10px] text-gray-500 mt-1">Where new projects are created</p>
+        <p className="text-[10px] text-gray-500 mt-1">Where new projects are created. ~ is your home folder.</p>
       </div>
 
       <div>
@@ -957,7 +1051,10 @@ function NanobotSection({
         </p>
       </div>
 
-      <div className="flex justify-end">
+      <div className="sticky bottom-0 -mx-1 px-1 py-2 bg-gray-900/95 backdrop-blur border-t border-gray-800 flex items-center justify-between gap-3">
+        <span className="text-[11px] text-amber-400">
+          {isDirty ? "Unsaved changes" : ""}
+        </span>
         <button
           className="px-3 py-1.5 text-xs rounded bg-blue-600 hover:bg-blue-700 text-white disabled:opacity-50 disabled:cursor-not-allowed"
           onClick={save}
@@ -1607,13 +1704,20 @@ function CaddySection({ toast }: { toast: (msg: string, type?: "info" | "success
 
 // ─── Shared ───────────────────────────────────────────────────────────
 
-function RefreshModelsButton({ toast }: { toast: (msg: string, type?: "info" | "success" | "error" | "warning") => void }) {
+function RefreshModelsButton({
+  toast,
+  onRefreshed,
+}: {
+  toast: (msg: string, type?: "info" | "success" | "error" | "warning") => void
+  onRefreshed?: () => void
+}) {
   const [refreshing, setRefreshing] = useState(false)
 
   const handleRefresh = async () => {
     setRefreshing(true)
     try {
       const models = await fetchModels(true)
+      onRefreshed?.()
       toast(`Refreshed ${models.length} models`, "success")
     } catch {
       toast("Failed to refresh models", "error")

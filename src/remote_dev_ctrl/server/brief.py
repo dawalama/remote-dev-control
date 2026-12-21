@@ -227,6 +227,7 @@ def assemble_brief(data: BriefInput) -> dict[str, Any]:
         recommended=recommended,
         idle_hint=data.default_workstream_hint or data.workstream_id,
         project_counts=project_counts,
+        scope="workstream" if data.workstream_id else ("collection" if data.collection_id else "homebase"),
     )
 
     return {
@@ -296,13 +297,17 @@ def _spoken_summary(
     recommended: dict[str, Any],
     idle_hint: Optional[str],
     project_counts: Optional[dict[str, int]] = None,
+    scope: str = "homebase",
 ) -> str:
     if active_count == 0 and not needs_you:
         target = idle_hint or "a workstream"
-        text = (
-            f"Nothing running on HomeBase. "
-            f"Recommended: start a session on {target}."
-        )
+        if scope == "workstream" and idle_hint:
+            text = f"Nothing running on {idle_hint}. Recommended: start a session here."
+        else:
+            text = (
+                f"Nothing running on HomeBase. "
+                f"Recommended: start a session on {target}."
+            )
         return _truncate(text, SPOKEN_LIMIT)
 
     needs_count = len(needs_you)

@@ -42,6 +42,15 @@ def test_user_facing_status_labels():
     assert user_facing_status(SessionStatus.COMPLETED) == "completed"
 
 
+def test_brief_empty_workstream_names_that_workstream():
+    brief = assemble_brief(
+        BriefInput(workstream_id="ch-nurse", default_workstream_hint="#nurse-assist")
+    )
+    assert brief["scope"] == "workstream"
+    assert "Nothing running on #nurse-assist" in brief["spoken_summary"]
+    assert "HomeBase" not in brief["spoken_summary"]
+
+
 def test_brief_empty_homebase_recommends_start():
     brief = assemble_brief(
         BriefInput(default_workstream_hint="general")

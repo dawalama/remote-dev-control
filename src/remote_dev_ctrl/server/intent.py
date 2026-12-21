@@ -1215,9 +1215,11 @@ DEFAULT_NANOBOT_CONFIG = {
     "compress_rate": 0.5,      # Keep this fraction of tokens (0.5 = 50%)
     "projects_base_path": "",  # Base directory for new projects (empty = ~/projects)
     "ollama_model": "gemma4",  # Local Ollama model name
-    "llm_provider": "cloud",    # "cloud" (OpenRouter/OpenAI) or "ollama" (local)
+    "llm_provider": "cloud",    # "cloud" (OpenRouter/OpenAI), "tinfoil", "ollama", or custom id
+    "fallback_provider": "",    # Optional secondary provider used if primary fails
     "routing_mode": "auto",     # "auto" (complexity-based) or "manual" (word-count)
-    "model_overrides": {},      # e.g. {"model_reasoning": "anthropic/claude-sonnet-4"}
+    "model_overrides": {},      # Legacy flat overrides (migrated/scoped via provider_overrides)
+    "provider_overrides": {},   # Per-provider tier pins: {"tinfoil": {"model_trivial": "..."}}
 }
 
 
@@ -1661,16 +1663,22 @@ class ModelRouter:
             self._models_cache = []
         return self._models_cache
 
-    def select(self, message: str, conversation_depth: int = 0) -> str:
+    def select(
+        self,
+        message: str,
+        conversation_depth: int = 0,
+        *,
+        provider_override: str | None = None,
+    ) -> str:
         """Select the best model for a message.
 
         1. ollama → return ollama model (bypass)
         2. routing_mode == "manual" → legacy word-count selection
-        3. Auto: estimate complexity, check overrides, pick from cache
+        3. Auto: estimate complexity, check per-provider overrides, pick from cache
         """
         cfg = load_nanobot_config()
 
-        provider = cfg.get("llm_provider", "cloud")
+        provider = provider_override or cfg.get("llm_provider", "cloud")
 
         # Ollama bypass
         if provider == "ollama":
@@ -1689,19 +1697,21 @@ class ModelRouter:
         tier = _estimate_complexity(message, conversation_depth)
         logger.debug("Auto-routing: tier=%s message=%r", tier, message[:80])
 
-        # Check tier override in config. A pin for another host is ignored.
+        # Check per-provider tier override first, then legacy flat overrides (scoped to this host).
         from .inference import TINFOIL_DEFAULT_MODEL, canonical_provider, matches_llm_provider, pin_on_provider
 
         scoped = canonical_provider(provider)
-        overrides = cfg.get("model_overrides") or {}
+        provider_map = (cfg.get("provider_overrides") or {}).get(scoped) or {}
+        legacy_overrides = cfg.get("model_overrides") or {}
         override_key = f"model_{tier}"
-        pinned = pin_on_provider(str(overrides.get(override_key) or ""), scoped)
+        raw_override = str(provider_map.get(override_key) or legacy_overrides.get(override_key) or "")
+        pinned = pin_on_provider(raw_override, scoped)
         if pinned:
             return pinned
-        if str(overrides.get(override_key) or "").strip():
+        if raw_override.strip():
             logger.info(
                 "Ignoring %s pin %s; it is not on provider %s",
-                override_key, overrides.get(override_key), scoped,
+                override_key, raw_override, scoped,
             )
 
         # Pick from the models cache, scoped to the selected provider
@@ -2208,7 +2218,7 @@ class IntentEngine:
         max_tokens = cfg.get("max_tokens", 400)
         from .inference import source_for_model
         if source_for_model(model) == "tinfoil":
-            max_tokens = max(max_tokens, 2048)
+            max_tokens = max(max_tokens, 4096)
         self._get_client(model)
 
         # Gather conversation memory, project knowledge, and git context
@@ -2375,6 +2385,7 @@ class IntentEngine:
 
         # Multi-turn tool loop: LLM calls tools → execute → feed results back → LLM responds
         max_iterations = 5
+        last_finish_reason: str | None = None
         for _iteration in range(max_iterations):
             if _iteration > 0:
                 await _report("Analyzing results…")
@@ -2400,7 +2411,19 @@ class IntentEngine:
                 )
                 if should_fallback:
                     fallback_response = None
-                    for fb_model in _FALLBACK_MODELS:
+                    fallback_candidates = list(_FALLBACK_MODELS)
+                    fb_provider = str(cfg.get("fallback_provider") or "").strip()
+                    if fb_provider:
+                        from .inference import canonical_provider
+                        if canonical_provider(fb_provider) != canonical_provider(cfg.get("llm_provider")):
+                            fb_prov_model = _get_model_router().select(
+                                message,
+                                conversation_depth=conv_depth,
+                                provider_override=fb_provider,
+                            )
+                            if fb_prov_model:
+                                fallback_candidates.insert(0, fb_prov_model)
+                    for fb_model in fallback_candidates:
                         if fb_model == model:
                             continue
                         try:
@@ -2425,6 +2448,7 @@ class IntentEngine:
 
             choice = response.choices[0]
             msg = choice.message
+            last_finish_reason = getattr(choice, "finish_reason", None)
             if response.usage:
                 total_prompt_tokens += response.usage.prompt_tokens or 0
                 total_completion_tokens += response.usage.completion_tokens or 0
@@ -2496,7 +2520,7 @@ class IntentEngine:
                 break
 
         # If loop exhausted without a text response, force a final synthesis call
-        response_text = msg.content or ""
+        response_text = (msg.content or "").strip()
         if not response_text and (all_actions or ui_components):
             # Try one more call with no tools to force text output
             await _report("Summarizing…")
@@ -2505,16 +2529,54 @@ class IntentEngine:
                     return self._create_completion(
                         model=mdl,
                         messages=_sanitize_messages(msgs + [{"role": "user", "content": "Now summarize what you found. Be concise."}]),
-                        max_tokens=max_tokens,
+                        max_tokens=max(max_tokens, 4096),
                     )
                 synth_resp = await asyncio.to_thread(_synth)
                 if synth_resp.choices[0].message.content:
-                    response_text = synth_resp.choices[0].message.content
+                    response_text = synth_resp.choices[0].message.content.strip()
                     if synth_resp.usage:
                         total_prompt_tokens += synth_resp.usage.prompt_tokens or 0
                         total_completion_tokens += synth_resp.usage.completion_tokens or 0
             except Exception:
                 pass
+        elif not response_text:
+            # Plain chat turn returned empty content (e.g. reasoning model hit max_tokens
+            # during internal thinking). Retry once without tools and a larger budget.
+            logger.warning(
+                "Empty orchestrator response from %s (finish_reason=%s); retrying without tools",
+                model,
+                last_finish_reason,
+            )
+            await _report("Retrying…")
+            retry_max_tokens = max(max_tokens * 2, 4096)
+            try:
+                def _retry_empty(msgs=messages, mdl=model, mt=retry_max_tokens):
+                    return self._create_completion(
+                        model=mdl,
+                        messages=_sanitize_messages(
+                            msgs + [{"role": "user", "content": "Answer directly and concisely."}]
+                        ),
+                        max_tokens=mt,
+                    )
+                retry_resp = await asyncio.to_thread(_retry_empty)
+                if retry_resp.choices[0].message.content:
+                    response_text = retry_resp.choices[0].message.content.strip()
+                    if retry_resp.usage:
+                        total_prompt_tokens += retry_resp.usage.prompt_tokens or 0
+                        total_completion_tokens += retry_resp.usage.completion_tokens or 0
+            except Exception:
+                logger.debug("Empty-response retry failed for %s", model, exc_info=True)
+
+            if not response_text:
+                if last_finish_reason == "length":
+                    response_text = (
+                        f"`{model}` ran out of output tokens while reasoning and returned no text. "
+                        "Try again or switch to a faster non-reasoning model for simple questions."
+                    )
+                else:
+                    response_text = (
+                        f"`{model}` returned an empty response. Please try again."
+                    )
 
         if not response_text and all_actions:
             response_text = _auto_confirm(all_actions)
@@ -2750,7 +2812,6 @@ class ActionExecutor:
                     description = params.get("description", "")
                     try:
                         import asyncio
-                        from pathlib import Path as _P
                         from ..llm import analyze_project_description
                         from ..scaffold import create_project as scaffold_fn
                         from .db.models import Project
@@ -2760,10 +2821,11 @@ class ActionExecutor:
                         if repo.get(name):
                             return {"action": "create_project", "error": f"Project already exists: {name}", "success": False, "type": "server"}
 
-                        # Use configured base path, falling back to ~/projects/
+                        # Use configured base path, falling back to ~/projects/.
+                        # Expand ~ so it is the home directory, not a folder named "~".
+                        from .config import resolve_projects_dir
                         nb_cfg = load_nanobot_config()
-                        base = nb_cfg.get("projects_base_path", "").strip()
-                        base_dir = _P(base) if base else _P.home() / "projects"
+                        base_dir = resolve_projects_dir(nb_cfg.get("projects_base_path", ""))
                         base_dir.mkdir(parents=True, exist_ok=True)
                         project_path = base_dir / name
 

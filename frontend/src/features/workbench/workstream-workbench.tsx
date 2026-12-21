@@ -25,6 +25,7 @@ import { MobileChannelPanel } from "@/features/channels/mobile-channel-panel"
 import { SessionsCard } from "@/features/sessions/sessions-card"
 import { SessionViewer } from "@/features/sessions/session-viewer"
 import { TerminalView } from "@/features/terminal/terminal-view"
+import { TerminalLogView } from "@/features/terminal/terminal-log-view"
 
 const CLI_AGENT_PATTERNS: Array<{ match: RegExp; label: string; isAgent: boolean }> = [
   { match: /\bclaude\b/i, label: "claude", isAgent: true },
@@ -276,6 +277,14 @@ export function WorkstreamWorkbench({
   }, [activeTerminal, restartTerminal, setActiveTerminalId, openTerminalTab, toast])
 
   const waitingTerminals = workstreamTerminals.filter((t) => t.waiting_for_input)
+
+  const [showTerminalLog, setShowTerminalLog] = useState(false)
+  const [prevTerminalId, setPrevTerminalId] = useState<string | null>(null)
+  const currentTerminalId = activeTerminal?.id ?? null
+  if (currentTerminalId !== prevTerminalId) {
+    setPrevTerminalId(currentTerminalId)
+    if (showTerminalLog) setShowTerminalLog(false)
+  }
 
   return (
     <div className="flex-1 flex flex-col min-w-0 min-h-0 bg-gray-900 overflow-hidden">
@@ -665,7 +674,7 @@ export function WorkstreamWorkbench({
         {resolvedTab === "goals" && (
           <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
             {viewingSessionId ? (
-              <div className="flex-1 min-h-0 p-4">
+              <div className="flex-1 flex flex-col min-h-0 p-4">
                 <SessionViewer
                   key={viewingSessionId}
                   sessionId={viewingSessionId}
@@ -687,14 +696,44 @@ export function WorkstreamWorkbench({
 
         {activeTerminal && resolvedTab === `term:${activeTerminal.id}` && (
           <div className="flex-1 flex flex-col min-h-0 bg-[#1e1e2e] overflow-hidden">
+            <div className="flex flex-shrink-0 items-center justify-between border-b border-gray-800 bg-gray-900/80 px-3 py-1">
+              <div className="inline-flex rounded border border-gray-700 overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => setShowTerminalLog(false)}
+                  className={`px-2.5 py-0.5 text-[11px] font-medium ${
+                    !showTerminalLog ? "bg-blue-600 text-white" : "bg-gray-800 text-gray-400 hover:text-gray-200"
+                  }`}
+                >
+                  Terminal
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowTerminalLog(true)}
+                  className={`px-2.5 py-0.5 text-[11px] font-medium ${
+                    showTerminalLog ? "bg-blue-600 text-white" : "bg-gray-800 text-gray-400 hover:text-gray-200"
+                  }`}
+                >
+                  Log
+                </button>
+              </div>
+              <span className="text-[10px] text-gray-500">
+                {showTerminalLog
+                  ? "Scrollable plain-text view of buffered terminal output"
+                  : "Live interactive PTY"}
+              </span>
+            </div>
             <TerminalView
               key={activeTerminal.id}
               sessionId={activeTerminal.id}
               project={activeTerminal.project}
               onSendReady={onTerminalSendReady}
               onRedrawReady={handleRedrawReady}
-              className="flex-1 min-h-0"
+              className={showTerminalLog ? "hidden" : "flex-1 min-h-0"}
             />
+            {showTerminalLog && (
+              <TerminalLogView key={`log:${activeTerminal.id}`} sessionId={activeTerminal.id} />
+            )}
           </div>
         )}
 

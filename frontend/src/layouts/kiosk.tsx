@@ -256,8 +256,10 @@ export function KioskLayout() {
               versionMismatch
                 ? `UI v${__APP_VERSION__} · Server v${serverVersion} (restart server to sync)`
                 : connected
-                  ? `Connected to HomeBase (${serverState}) · v${displayVersion}`
-                  : "Disconnected from HomeBase"
+                  ? (isHomebase
+                    ? `Server link is up. Scope is all of HomeBase (${serverState}) · v${displayVersion}`
+                    : `Server link is up. You are in ${channelTitle} (${serverState}) · v${displayVersion}`)
+                  : "Server link is down"
             }
           >
             <span

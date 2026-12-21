@@ -47,6 +47,12 @@ export function DesktopLayout() {
   const workstreamSettingsOpen = useUIStore((s) => s.workstreamSettingsOpen)
   const setWorkstreamSettingsOpen = useUIStore((s) => s.setWorkstreamSettingsOpen)
   const activeChannelId = useChannelStore((s) => s.activeChannelId)
+  const channels = useChannelStore((s) => s.channels)
+  const activeChannel = channels.find((channel) => channel.id === activeChannelId)
+  const isHomebase = !activeChannelId || activeChannelId === "ch-system" || activeChannel?.type === "system"
+  const placeName = isHomebase
+    ? "HomeBase"
+    : `#${(activeChannel?.name || currentProject || "workstream").replace(/^#/, "")}`
   const [addProjectOpen, setAddProjectOpen] = useState(false)
   const [showRightPanel, setShowRightPanel] = useState(true)
 
@@ -205,9 +211,17 @@ export function DesktopLayout() {
           >
             v{displayVersion}
           </span>
-          <span role="status" className="ml-1 inline-flex items-center gap-1.5 border-l border-gray-700 pl-3 text-xs text-gray-400">
+          <span
+            role="status"
+            className="ml-1 inline-flex items-center gap-1.5 border-l border-gray-700 pl-3 text-xs text-gray-400"
+            title={
+              connected
+                ? (isHomebase ? "Server link is up. Scope is all of HomeBase." : `Server link is up. You are in ${placeName}.`)
+                : "Server link is down."
+            }
+          >
             <span className={`size-2 rounded-full ${connected ? "bg-green-500" : "bg-red-500"}`} />
-            HomeBase {connected ? "connected" : "offline"}
+            {connected ? placeName : "Offline"}
           </span>
         </div>
         <div className="flex min-w-0 items-center gap-1">

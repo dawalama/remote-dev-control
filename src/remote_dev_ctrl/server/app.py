@@ -7372,6 +7372,63 @@ async def get_terminal(session_id: str):
     }
 
 
+def _clean_terminal_log(text: str) -> str:
+    """Turn a raw PTY buffer into a readable log by resolving \\r overwrites and TUI redraws."""
+    from .terminal import _ANSI_ESCAPE
+
+    stripped = _ANSI_ESCAPE.sub("", text).replace("\r\n", "\n")
+    spinner_re = re.compile(r"^[\s\u2800-\u28ff⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏|/\\\-─━│┃┌┐└┘├┤┬┴┼╭╮╯╰]+$")
+    lead_spinner_re = re.compile(r"^[\s\u2800-\u28ff⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]+")
+
+    out: list[str] = []
+    for raw_line in stripped.split("\n"):
+        # Carriage return overwrites the current line; keep the final frame.
+        line = raw_line.rsplit("\r", 1)[-1].rstrip()
+        if not line:
+            if out and out[-1] != "":
+                out.append("")
+            continue
+        if spinner_re.match(line):
+            continue
+        if out:
+            prev = out[-1]
+            if line == prev:
+                continue
+            # Collapse progressive typing/spinner frames like "Reading f" -> "Reading file..."
+            prev_core = lead_spinner_re.sub("", prev)
+            curr_core = lead_spinner_re.sub("", line)
+            if prev_core and curr_core and (
+                curr_core.startswith(prev_core) or prev_core.rstrip(".") == curr_core.rstrip(".")
+            ):
+                out[-1] = line
+                continue
+        out.append(line)
+    return "\n".join(out).strip()
+
+
+@app.get("/terminals/{session_id}/output")
+async def get_terminal_output(session_id: str, max_bytes: int = 200_000):
+    """Return ANSI-stripped, deduplicated terminal output for native scrollable log viewing."""
+    from .terminal import get_terminal_manager
+
+    tm = get_terminal_manager()
+    session = tm.get(session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail=f"Terminal not found: {session_id}")
+
+    raw = tm.get_buffer(session_id)
+    capped = raw[-max_bytes:] if max_bytes > 0 and len(raw) > max_bytes else raw
+    text = capped.decode("utf-8", errors="replace")
+    clean = _clean_terminal_log(text)
+    return {
+        "id": session.id,
+        "status": session.status.value,
+        "total_bytes": len(raw),
+        "truncated": len(raw) > len(capped),
+        "output": clean,
+    }
+
+
 @app.delete("/terminals/{session_id}/error")
 async def remove_failed_terminal(session_id: str):
     """Remove a failed terminal only when there is no process or relay attached."""
@@ -8748,8 +8805,9 @@ async def bootstrap_empty_project(req: BootstrapProjectRequest):
     else:
         from .config import Config
         loaded_config = Config.load()
-        projects_dir = loaded_config.projects_dir or os.environ.get("RDC_PROJECTS_DIR") or str(_Path.home() / "projects")
-        project_path = (_Path(projects_dir) / name).resolve()
+        from .config import resolve_projects_dir
+        projects_dir = loaded_config.projects_dir or os.environ.get("RDC_PROJECTS_DIR") or ""
+        project_path = resolve_projects_dir(projects_dir) / name
     if project_path.exists() and any(project_path.iterdir()):
         raise HTTPException(status_code=400, detail=f"Directory is not empty: {project_path}")
     project_path.mkdir(parents=True, exist_ok=True)
@@ -8816,8 +8874,9 @@ async def scaffold_new_project(req: ScaffoldProjectRequest):
         # Use projects_dir from config, env, or default to ~/projects
         from .config import get_rdc_home, Config
         config = Config.load()
-        projects_dir = getattr(config, 'projects_dir', None) or os.environ.get("RDC_PROJECTS_DIR") or str(_Path.home() / "projects")
-        project_path = (_Path(projects_dir) / req.name).resolve()
+        from .config import resolve_projects_dir
+        projects_dir = getattr(config, 'projects_dir', None) or os.environ.get("RDC_PROJECTS_DIR") or ""
+        project_path = resolve_projects_dir(projects_dir) / req.name
         project_path.parent.mkdir(parents=True, exist_ok=True)
     
     if project_path.exists() and any(project_path.iterdir()):
@@ -12525,6 +12584,65 @@ async def cancel_session(session_id: str):
     except SessionControlError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
     return _session_response(session)
+
+
+class UpdateSessionRequest(BaseModel):
+    description: str
+
+
+@app.patch("/sessions/{session_id}")
+async def update_session(session_id: str, body: UpdateSessionRequest):
+    """Rename or pivot a session's goal description without restarting its worktree."""
+    from .session_manager import get_session_manager
+
+    sm = get_session_manager()
+    s = sm.get(session_id)
+    if not s:
+        raise HTTPException(status_code=404, detail="Session not found")
+    new_desc = (body.description or "").strip()
+    if not new_desc:
+        raise HTTPException(status_code=400, detail="Goal description cannot be empty")
+    s.description = new_desc
+    sm._persist(s)
+    sm.log_event(s, "session.pivoted", {"description": new_desc})
+    return _session_response(s)
+
+
+@app.post("/sessions/{session_id}/discard")
+async def discard_session(session_id: str):
+    """One-click abandon: stop terminals, remove isolated worktree, cancel, and archive."""
+    from .session_manager import get_session_manager, SessionStatus
+    from .terminal import get_terminal_manager
+
+    sm = get_session_manager()
+    tm = get_terminal_manager()
+    s = sm.get(session_id)
+    if not s:
+        raise HTTPException(status_code=404, detail="Session not found")
+
+    sm.stop_monitor(session_id)
+    for tid in list(s.terminal_ids):
+        try:
+            tm.destroy(tid)
+        except Exception:
+            pass
+
+    # Clean up isolated worktree if one was created for this session
+    wt_path = s.worktree_path or (s.metadata or {}).get("worktree_path")
+    if wt_path:
+        try:
+            from .worktree import get_worktree_manager
+            get_worktree_manager().cleanup_worktree(session_id, worktree_path=Path(str(wt_path)))
+        except Exception:
+            pass
+
+    if s.status not in (SessionStatus.COMPLETED, SessionStatus.CANCELLED):
+        sm.update_status(session_id, SessionStatus.CANCELLED)
+    s = sm.get(session_id) or s
+    s.metadata = {**(s.metadata or {}), "archived": True, "archived_at": datetime.now().isoformat()}
+    sm._persist(s)
+    sm.log_event(s, "session.discarded", {})
+    return {"success": True, "session": _session_response(s)}
 
 
 @app.post("/sessions/{session_id}/restore-review")

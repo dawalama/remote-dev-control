@@ -1,0 +1,129 @@
+import { useRef, useState } from "react"
+import { ArrowDown, Copy, RefreshCw, Search } from "lucide-react"
+import { GET } from "@/lib/api"
+import { useMountEffect } from "@/hooks/use-mount-effect"
+import { useUIStore } from "@/stores/ui-store"
+
+interface TerminalOutputResponse {
+  id: string
+  status: string
+  total_bytes: number
+  truncated: boolean
+  output: string
+}
+
+/**
+ * Native scrollable log view for a PTY terminal session.
+ * Useful when full-screen TUI agents (agy, claude, codex) use alternate-screen
+ * buffers where xterm scrollback cannot reliably scroll older output.
+ */
+export function TerminalLogView({ sessionId }: { sessionId: string }) {
+  const toast = useUIStore((s) => s.toast)
+  const [output, setOutput] = useState("")
+  const [loading, setLoading] = useState(true)
+  const [truncated, setTruncated] = useState(false)
+  const [search, setSearch] = useState("")
+  const scrollRef = useRef<HTMLPreElement | null>(null)
+
+  const load = async (scrollToBottom = false) => {
+    setLoading(true)
+    try {
+      const data = await GET<TerminalOutputResponse>(`/terminals/${encodeURIComponent(sessionId)}/output`)
+      setOutput(data.output || "")
+      setTruncated(Boolean(data.truncated))
+      if (scrollToBottom) {
+        requestAnimationFrame(() => {
+          if (scrollRef.current) {
+            scrollRef.current.scrollTop = scrollRef.current.scrollHeight
+          }
+        })
+      }
+    } catch {
+      toast("Failed to load terminal log", "error")
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  useMountEffect(() => {
+    void load(true)
+  })
+
+  const query = search.trim().toLowerCase()
+  const lines = output ? output.split("\n") : []
+  const visibleText = query
+    ? lines.filter((line) => line.toLowerCase().includes(query)).join("\n")
+    : output
+
+  const copyAll = () => {
+    void navigator.clipboard.writeText(visibleText).then(
+      () => toast("Copied terminal log", "success"),
+      () => toast("Copy failed", "error"),
+    )
+  }
+
+  const jumpBottom = () => {
+    if (scrollRef.current) {
+      scrollRef.current.scrollTop = scrollRef.current.scrollHeight
+    }
+  }
+
+  return (
+    <div className="flex flex-1 min-h-0 flex-col bg-[#11131a]">
+      <div className="flex flex-shrink-0 flex-wrap items-center gap-2 border-b border-gray-800 px-3 py-1.5">
+        <div className="relative flex-1 min-w-[160px] max-w-sm">
+          <Search className="pointer-events-none absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-gray-500" />
+          <input
+            type="text"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Filter log lines..."
+            className="w-full rounded border border-gray-700 bg-gray-900 py-1 pl-7 pr-2 text-xs text-gray-200 outline-none placeholder-gray-500 focus:border-blue-500"
+          />
+        </div>
+        {truncated && (
+          <span className="text-[10px] text-gray-500">Showing latest 200 KB</span>
+        )}
+        <div className="ml-auto flex items-center gap-1">
+          <button
+            type="button"
+            onClick={() => void load(false)}
+            className="inline-flex items-center gap-1 rounded bg-gray-800 px-2 py-1 text-[11px] text-gray-300 hover:bg-gray-700"
+            title="Refresh log output"
+          >
+            <RefreshCw className={`size-3 ${loading ? "animate-spin" : ""}`} />
+            Refresh
+          </button>
+          <button
+            type="button"
+            onClick={jumpBottom}
+            className="inline-flex items-center gap-1 rounded bg-gray-800 px-2 py-1 text-[11px] text-gray-300 hover:bg-gray-700"
+            title="Jump to bottom"
+          >
+            <ArrowDown className="size-3" />
+            Bottom
+          </button>
+          <button
+            type="button"
+            onClick={copyAll}
+            disabled={!visibleText}
+            className="inline-flex items-center gap-1 rounded bg-gray-800 px-2 py-1 text-[11px] text-gray-300 hover:bg-gray-700 disabled:opacity-40"
+            title="Copy visible log"
+          >
+            <Copy className="size-3" />
+            Copy
+          </button>
+        </div>
+      </div>
+
+      <pre
+        ref={scrollRef}
+        className="flex-1 min-h-0 overflow-y-auto p-3 text-xs font-mono text-gray-200 whitespace-pre-wrap break-words leading-relaxed select-text"
+      >
+        {loading && !output
+          ? "Loading terminal output…"
+          : visibleText || (query ? `No lines matching "${search}"` : "No terminal output yet.")}
+      </pre>
+    </div>
+  )
+}

@@ -20,6 +20,14 @@ export interface ModelOption {
   has_vision?: boolean
   tag_str?: string
   source?: string
+  interactive?: boolean
+  variant?: string
+}
+
+export interface ModelRecommendationPick {
+  id: string
+  label: string
+  reason: string
 }
 
 const SOURCE_LABELS: Record<string, string> = {
@@ -322,6 +330,10 @@ export function ModelSelector({
   onRefresh,
   className,
   source,
+  recommended,
+  tierCriteria,
+  hideLabel,
+  compact,
 }: {
   models: ModelOption[]
   value: string
@@ -330,6 +342,14 @@ export function ModelSelector({
   className?: string
   /** Lock the list to one host. Omit to let the dialog switch among hosts. */
   source?: string
+  /** Top auto-router picks for this slot, used to explain Default and highlight choices. */
+  recommended?: ModelRecommendationPick[]
+  /** Human-readable criteria for this tier, e.g. "tool calling · ≤ $0.5/M · ≥ 32K context". */
+  tierCriteria?: string
+  /** Hide the built-in "Model" label when the caller renders its own header. */
+  hideLabel?: boolean
+  /** Compact button layout for dense grids (fewer badges, shows Pinned vs Auto). */
+  compact?: boolean
 }) {
   const [search, setSearch] = useState("")
   const [open, setOpen] = useState(false)
@@ -337,6 +357,7 @@ export function ModelSelector({
   const [vendor, setVendor] = useState("")
   const [cost, setCost] = useState("")
   const [caps, setCaps] = useState<string[]>([])
+  const [showNonInteractive, setShowNonInteractive] = useState(false)
 
   const named = models.filter((model) => model.id)
   const activeSource = source || host
@@ -346,16 +367,21 @@ export function ModelSelector({
   }))
   const scoped = named.filter((model) => !activeSource || modelSource(model) === activeSource)
   const vendorQuery = vendor.trim().toLowerCase()
-  const showAliases = vendorQuery.startsWith("~") || search.trim().toLowerCase().includes("~")
-  const catalog = scoped.filter((model) => showAliases || !model.provider?.startsWith("~"))
+  const query = search.trim().toLowerCase()
+  const showAliases = vendorQuery.startsWith("~") || query.includes("~")
+  const includeNonInteractive = showNonInteractive || query.includes(":batch") || query.includes(":free") || cost === "free"
+  const nonInteractiveCount = scoped.filter((model) => model.interactive === false).length
+  const catalog = scoped.filter((model) => (
+    (showAliases || !model.provider?.startsWith("~")) &&
+    (includeNonInteractive || model.interactive !== false)
+  ))
   const vendorCount = new Set(
     catalog.map((model) => model.provider).filter((name): name is string => !!name && !name.startsWith("~")),
   ).size
   const costs = COST_FILTERS.filter((tier) =>
-    catalog.some((model) => model.cost_tier === tier || model.tags?.includes(tier)),
+    scoped.some((model) => model.cost_tier === tier || model.tags?.includes(tier)),
   )
-  const query = search.trim().toLowerCase()
-  const filtersActive = !!host || !!vendorQuery || !!cost || caps.length > 0 || !!query
+  const filtersActive = !!host || !!vendorQuery || !!cost || caps.length > 0 || !!query || showNonInteractive
 
   const filtered = catalog.filter((model) => {
     if (vendorQuery && !model.provider?.toLowerCase().includes(vendorQuery)) return false
@@ -372,6 +398,9 @@ export function ModelSelector({
   }).sort((a, b) => a.label.localeCompare(b.label))
 
   const selected = models.find((model) => model.id === value)
+  const topPick = recommended?.[0]
+  const recommendedIds = new Set((recommended || []).map((pick) => pick.id))
+  const showRecommended = !filtersActive && (recommended?.length || 0) > 0
   const showDefault = !query || "default".startsWith(query) || "automatic".startsWith(query)
 
   const close = () => {
@@ -381,6 +410,7 @@ export function ModelSelector({
     setVendor("")
     setCost("")
     setCaps([])
+    setShowNonInteractive(false)
   }
 
   const pick = (id: string) => {
@@ -394,6 +424,7 @@ export function ModelSelector({
     setVendor("")
     setCost("")
     setCaps([])
+    setShowNonInteractive(false)
   }
 
   const toggleCap = (id: string) => {
@@ -402,39 +433,72 @@ export function ModelSelector({
 
   return (
     <div className={className}>
-      <label className="block text-sm text-gray-400 mb-1">
-        Model
-        {onRefresh && (
+      {!hideLabel && (
+        <label className="block text-sm text-gray-400 mb-1">
+          Model
+          {onRefresh && (
+            <button
+              type="button"
+              className="ml-2 text-[10px] text-blue-400 hover:text-blue-300"
+              onClick={onRefresh}
+            >
+              refresh
+            </button>
+          )}
+        </label>
+      )}
+
+      <div className="w-full bg-gray-900 border border-gray-700 hover:border-gray-500 rounded px-3 py-2 text-left transition-colors">
+        <div className="flex items-start justify-between gap-2">
           <button
             type="button"
-            className="ml-2 text-[10px] text-blue-400 hover:text-blue-300"
-            onClick={onRefresh}
+            className="min-w-0 flex-1 text-left outline-none"
+            onClick={() => setOpen(true)}
           >
-            refresh
-          </button>
-        )}
-      </label>
-
-      <button
-        type="button"
-        className="w-full bg-gray-900 border border-gray-600 rounded px-3 py-2 text-left outline-none focus:border-blue-500"
-        onClick={() => setOpen(true)}
-      >
-        <div className="flex items-start justify-between gap-3">
-          <div className="min-w-0">
-            <div className="text-sm text-gray-100 break-words">{selected?.label || "Default"}</div>
-            <div className="text-[10px] text-gray-500 font-mono break-all mt-0.5">
-              {selected?.id || "Automatic selection"}
+            <div className="text-xs font-medium text-gray-100 truncate">
+              {selected?.label || (topPick ? `Auto → ${topPick.label}` : "Default")}
             </div>
+            <div className="text-[10px] text-gray-500 font-mono truncate mt-0.5">
+              {selected?.id || (topPick ? topPick.id : "Automatic selection")}
+            </div>
+          </button>
+          <div className="flex items-center gap-1.5 shrink-0 pt-0.5">
+            {value && (
+              <button
+                type="button"
+                onClick={() => onChange("")}
+                className="text-[10px] text-gray-400 hover:text-gray-200 px-1.5 py-0.5 rounded bg-gray-800 hover:bg-gray-700"
+                title="Reset to automatic selection"
+              >
+                Auto
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setOpen(true)}
+              className="text-[11px] text-blue-400 hover:text-blue-300"
+            >
+              Choose
+            </button>
           </div>
-          <span className="text-gray-500 text-xs shrink-0 pt-0.5">Choose</span>
         </div>
-        {selected?.tags && selected.tags.length > 0 && (
+        {!compact && selected?.tags && selected.tags.length > 0 && (
           <div className="mt-1.5">
             <ModelBadges tags={selected.tags} />
           </div>
         )}
-      </button>
+        {compact && selected && (
+          <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] text-gray-400">
+            {selected.cost_tier && (
+              <span className="text-gray-300">{selected.cost_tier}</span>
+            )}
+            {formatModelPrice(selected) && <span>{formatModelPrice(selected)}</span>}
+            {formatContext(selected.context_length) && (
+              <span className="text-gray-500">{formatContext(selected.context_length)}</span>
+            )}
+          </div>
+        )}
+      </div>
 
       {open && createPortal(
         <div
@@ -523,8 +587,20 @@ export function ModelSelector({
                   </button>
                 )}
               </div>
-              <div className="text-[10px] text-gray-500">
-                {filtered.length} model{filtered.length === 1 ? "" : "s"}
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-gray-500">
+                <span>
+                  {filtered.length} model{filtered.length === 1 ? "" : "s"}
+                  {tierCriteria ? ` · ${tierCriteria}` : ""}
+                </span>
+                {nonInteractiveCount > 0 && (
+                  <button
+                    type="button"
+                    className="text-gray-400 hover:text-gray-200"
+                    onClick={() => setShowNonInteractive((v) => !v)}
+                  >
+                    {showNonInteractive ? "Hide batch/free" : `Show ${nonInteractiveCount} batch/free`}
+                  </button>
+                )}
               </div>
             </div>
 
@@ -535,11 +611,48 @@ export function ModelSelector({
                   className={`w-full text-left px-3 py-2 border-b border-gray-800 hover:bg-gray-800 ${value === "" ? "bg-gray-800" : ""}`}
                   onClick={() => pick("")}
                 >
-                  <div className="text-sm text-gray-100">Default</div>
-                  <div className="text-[10px] text-gray-500 mt-0.5">Automatic selection for this slot</div>
+                  <div className="text-sm text-gray-100">
+                    {topPick ? `Default (Auto → ${topPick.label})` : "Default"}
+                  </div>
+                  <div className="text-[10px] text-gray-500 mt-0.5">
+                    {topPick ? `${topPick.id} · ${topPick.reason}` : "Automatic selection for this slot"}
+                  </div>
                 </button>
               )}
-              {filtered.map((model) => {
+              {showRecommended && recommended && (
+                <div className="border-b border-gray-700 bg-blue-950/20">
+                  <div className="px-3 pt-2 pb-1 text-[10px] uppercase tracking-wide text-blue-300">
+                    Recommended for this tier
+                  </div>
+                  {recommended.map((rec) => {
+                    const model = catalog.find((m) => m.id === rec.id)
+                    const price = model ? formatModelPrice(model) : null
+                    const context = model ? formatContext(model.context_length) : null
+                    return (
+                      <button
+                        key={rec.id}
+                        type="button"
+                        className={`w-full text-left px-3 py-2 border-t border-gray-800/70 hover:bg-gray-800 ${rec.id === value ? "bg-gray-800" : ""}`}
+                        onClick={() => pick(rec.id)}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-sm text-gray-100 break-words">{rec.label}</span>
+                          <span className="text-[10px] text-blue-300 shrink-0">{rec.reason}</span>
+                        </div>
+                        <div className="text-[10px] font-mono text-gray-500 break-all mt-0.5">{rec.id}</div>
+                        {model && (
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 mt-1.5">
+                            <ModelBadges tags={model.tags} />
+                            {price && <span className="text-[10px] text-gray-400">{price}</span>}
+                            {context && <span className="text-[10px] text-gray-500">{context}</span>}
+                          </div>
+                        )}
+                      </button>
+                    )
+                  })}
+                </div>
+              )}
+              {filtered.filter((model) => !showRecommended || !recommendedIds.has(model.id)).map((model) => {
                 const price = formatModelPrice(model)
                 const context = formatContext(model.context_length)
                 return (
