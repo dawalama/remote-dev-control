@@ -132,6 +132,13 @@ export function TerminalsCard({
                 className="text-gray-500 hover:text-red-400 text-sm"
                 onClick={(e) => {
                   e.stopPropagation()
+                  if (
+                    !window.confirm(
+                      `Close and kill "${getLabel(t)}"? Any running session will be terminated.`,
+                    )
+                  ) {
+                    return
+                  }
                   killTerminal(t.id)
                   toast("Terminal killed", "info")
                 }}

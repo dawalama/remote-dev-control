@@ -68,10 +68,6 @@ export function PortAssignmentsModal({ onClose }: { onClose: () => void }) {
   }
 
   const handleSave = async () => {
-    if (conflicts.length > 0) {
-      toast("Resolve duplicate ports before saving", "warning")
-      return
-    }
     setSaving(true)
     try {
       let changed = 0
@@ -122,12 +118,17 @@ export function PortAssignmentsModal({ onClose }: { onClose: () => void }) {
         <div className="flex-1 overflow-auto p-4 space-y-3">
           {loading && <p className="text-xs text-gray-500 animate-pulse">Loading...</p>}
 
-          {/* Conflicts */}
+          {/* Shared port warning (non-blocking) */}
           {conflicts.length > 0 && (
-            <div className="bg-red-900/30 border border-red-500/50 rounded-lg p-3">
-              <h4 className="text-xs font-semibold text-red-400 mb-1">Port Conflicts</h4>
+            <div className="bg-amber-900/25 border border-amber-500/40 rounded-lg p-3">
+              <h4 className="text-xs font-semibold text-amber-300 mb-1">
+                Shared Ports (Warning)
+              </h4>
+              <p className="text-[10px] text-amber-200/80 mb-1">
+                You can still save — just avoid running services on the same port simultaneously.
+              </p>
               {conflicts.map(([port, keys]) => (
-                <p key={port} className="text-[10px] text-red-300">
+                <p key={port} className="text-[10px] text-amber-300">
                   Port {port}: {keys.join(", ")}
                 </p>
               ))}

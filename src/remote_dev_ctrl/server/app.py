@@ -7416,15 +7416,28 @@ async def get_terminal_output(session_id: str, max_bytes: int = 200_000):
     if not session:
         raise HTTPException(status_code=404, detail=f"Terminal not found: {session_id}")
 
+    cache = session._log_cache
+    if cache and cache[0] == session._total_bytes and cache[1] == max_bytes:
+        return {
+            "id": session.id,
+            "status": session.status.value,
+            "total_bytes": cache[2],
+            "truncated": cache[3],
+            "output": cache[4],
+        }
+
+    version = session._total_bytes
     raw = tm.get_buffer(session_id)
     capped = raw[-max_bytes:] if max_bytes > 0 and len(raw) > max_bytes else raw
     text = capped.decode("utf-8", errors="replace")
-    clean = _clean_terminal_log(text)
+    clean = await asyncio.to_thread(_clean_terminal_log, text)
+    truncated = len(raw) > len(capped)
+    session._log_cache = (version, max_bytes, len(raw), truncated, clean)
     return {
         "id": session.id,
         "status": session.status.value,
         "total_bytes": len(raw),
-        "truncated": len(raw) > len(capped),
+        "truncated": truncated,
         "output": clean,
     }
 
@@ -7609,6 +7622,13 @@ async def terminal_websocket(websocket: WebSocket, session_id: str):
 
     # Start/re-attach the reader (no-op if already running)
     tm.start_reader(session_id)
+
+    # After a server restart / relay reconnect, skip replaying the stale ring buffer
+    # and force a clean SIGWINCH repaint instead so old frames aren't dumped onto xterm.
+    needs_fresh_repaint = session_id in tm._needs_sigwinch
+    if needs_fresh_repaint:
+        skip_replay = True
+        live_repaint = True
 
     if not skip_replay:
         snapshot_data = None
@@ -8709,36 +8729,20 @@ async def _run_project_setup(task_id: str, project_name: str, project_path: str)
         except Exception as e:
             await emit(f"Profile save failed: {e}")
 
-        # Step 3: Discover processes
+        # Step 3: Discover processes (reuses detect_project_processes so scaffold defaults
+        # are bypassed, stale actions/ports are cleaned up, and DB + runtime stay in sync)
         await emit("Discovering processes...")
         try:
-            from .ports import get_port_manager
-            from .db.models import ActionKind as AK
-            discovered = await asyncio.to_thread(discover_processes, project_name, project_path, True)
+            result = await detect_project_processes(
+                project_name,
+                use_llm=True,
+                force_rediscover=True,
+            )
+            discovered = result.get("processes", []) if isinstance(result, dict) else []
             if discovered:
-                port_manager = get_port_manager()
+                await emit(f"Discovered {len(discovered)} action(s) via {result.get('method', 'auto')}")
                 for proc in discovered:
-                    cwd = str(Path(project_path) / proc.cwd) if proc.cwd else project_path
-                    proc_kind = AK.COMMAND if proc.kind == "command" else AK.SERVICE
-                    port = None
-                    cmd = proc.command
-                    if proc.default_port and proc_kind == AK.SERVICE:
-                        port = port_manager.assign_port(project_name, proc.name, preferred=proc.default_port)
-                        cmd = process_manager._adjust_command_port(proc.command, port)
-                    process_manager.register(
-                        project=project_name,
-                        name=proc.name,
-                        command=cmd,
-                        cwd=cwd,
-                        port=port,
-                        kind=proc_kind,
-                        description=proc.description,
-                        discovered_by="setup",
-                        force_update=True,
-                    )
-                await emit(f"Discovered {len(discovered)} process(es)")
-                for proc in discovered:
-                    await emit(f"  - {proc.name}: {proc.command}")
+                    await emit(f"  - {proc.get('name')}: {proc.get('command')}")
             else:
                 await emit("No processes discovered")
         except Exception as e:

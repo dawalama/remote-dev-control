@@ -75,6 +75,7 @@ class TerminalSession:
     _total_bytes: int = 0
     _last_output_at: float = 0.0
     _last_input_at: float = 0.0
+    _log_cache: Optional[tuple[int, int, int, bool, str]] = field(default=None, repr=False)
 
 
 # ---------------------------------------------------------------------------
@@ -966,6 +967,7 @@ class TerminalManager:
             self._needs_sigwinch.discard(session_id)
             # Clear stale ring buffer data so client gets only fresh repaint
             session._output_buffer.clear()
+            session._log_cache = None
 
         if not force and not pending_sigwinch and session.cols == cols and session.rows == rows:
             return True

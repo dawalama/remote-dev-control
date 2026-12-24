@@ -281,6 +281,13 @@ export function AgentModeWorkspace({
   }
 
   const handleStopAgent = async (worker: AgentWorkerItem) => {
+    if (
+      !window.confirm(
+        `Close and kill agent "${worker.name}"? Any running session in this terminal will be terminated.`,
+      )
+    ) {
+      return
+    }
     try {
       await POST(`/herd/agents/${worker.id}/stop`)
       toast(`Killed ${worker.name}`, "info")

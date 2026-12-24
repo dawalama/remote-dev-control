@@ -38,7 +38,7 @@ def read_project_files(project_path: str) -> dict[str, str]:
     files = {}
     
     # Root level files
-    for filename in ["package.json", "pyproject.toml", "Cargo.toml", "go.mod", "requirements.txt", "Gemfile", "Makefile", "docker-compose.yml", "docker-compose.yaml", "rdc.yml", "rdc.yaml", ".rdc.yml", ".rdc.yaml", "adt.yml", "adt.yaml", ".adt.yml", ".adt.yaml"]:
+    for filename in ["package.json", "pyproject.toml", "Cargo.toml", "go.mod", "mix.exs", "requirements.txt", "Gemfile", "Makefile", "docker-compose.yml", "docker-compose.yaml", "rdc.yml", "rdc.yaml", ".rdc.yml", ".rdc.yaml", "adt.yml", "adt.yaml", ".adt.yml", ".adt.yaml"]:
         filepath = path / filename
         if filepath.exists():
             try:
@@ -49,15 +49,48 @@ def read_project_files(project_path: str) -> dict[str, str]:
     # Check subdirectories
     for subdir in ["frontend", "backend", "client", "server", "api", "web", "app", "worker", "workers"]:
         subpath = path / subdir
-        if subpath.exists():
-            for filename in ["package.json", "pyproject.toml"]:
+        if subpath.exists() and subpath.is_dir():
+            for filename in ["package.json", "pyproject.toml", "Cargo.toml", "go.mod", "Makefile"]:
                 filepath = subpath / filename
                 if filepath.exists():
                     try:
                         files[f"{subdir}/{filename}"] = filepath.read_text()[:3000]
                     except Exception:
                         pass
+
+    # Check common monorepo parent directories (apps/*, packages/*, services/*)
+    for parent_dir in ["apps", "packages", "services"]:
+        parent_path = path / parent_dir
+        if parent_path.exists() and parent_path.is_dir():
+            try:
+                for child in sorted(parent_path.iterdir()):
+                    if not child.is_dir() or child.name.startswith("."):
+                        continue
+                    for filename in ["package.json", "pyproject.toml"]:
+                        filepath = child / filename
+                        if filepath.exists():
+                            try:
+                                files[f"{parent_dir}/{child.name}/{filename}"] = filepath.read_text()[:3000]
+                            except Exception:
+                                pass
+            except Exception:
+                pass
     
+    # Check 1-level subdirectories for Elixir/Phoenix (mix.exs) in custom-named app folders (e.g. swim_tracker/)
+    _skip_dirs = {"node_modules", "venv", ".venv", "__pycache__", "dist", "build", "target", "_build", "deps", "docs", "tests", "test", "scripts"}
+    try:
+        for child in sorted(path.iterdir()):
+            if not child.is_dir() or child.name.startswith(".") or child.name in _skip_dirs:
+                continue
+            mix_file = child / "mix.exs"
+            if mix_file.exists():
+                try:
+                    files[f"{child.name}/mix.exs"] = mix_file.read_text()[:3000]
+                except Exception:
+                    pass
+    except Exception:
+        pass
+
     return files
 
 
@@ -306,7 +339,9 @@ def deduplicate_processes(processes: list[DiscoveredProcess]) -> list[Discovered
             skip_patterns = ['test', 'lint', 'build', 'seed', 'migrate', 'generate', 'typecheck', 'format', 'clean']
             if any(pattern in name for pattern in skip_patterns):
                 continue
-            if any(pattern in cmd for pattern in skip_patterns):
+            # Ignore CLI flags like `docker compose up --build` when checking command tokens
+            cmd_without_flags = re.sub(r'--?[a-z0-9_-]+', '', cmd)
+            if any(re.search(rf'\b{pattern}\b', cmd_without_flags) for pattern in skip_patterns):
                 continue
         
         # Skip if name is just a tool name that's redundant with another entry
@@ -531,6 +566,20 @@ def analyze_with_heuristics(project_path: str, files: dict[str, str]) -> list[Di
                 cwd=subdir,
             ))
 
+    # Check Elixir/Phoenix projects (root mix.exs or 1-level subdir mix.exs)
+    for key, content in files.items():
+        if key == "mix.exs" or key.endswith("/mix.exs"):
+            if ":phoenix" in content:
+                mix_cwd = key[:-len("/mix.exs")] if key.endswith("/mix.exs") else None
+                processes.append(DiscoveredProcess(
+                    name="server",
+                    command="PORT=${PORT} mix phx.server",
+                    description="Phoenix server",
+                    default_port=4000,
+                    cwd=mix_cwd,
+                    kind="service",
+                ))
+
     # Fallback: standalone Makefile dev target or docker-compose.yml when nothing else matched
     if not processes:
         if "dev" in makefile_targets:
@@ -752,4 +801,5 @@ def discover_processes(
         if hp.name.lower() not in llm_names and (not hp.cwd or hp.cwd not in llm_cwds):
             processes.append(hp)
     
-    return deduplicate_processes(processes)
+    deduped = deduplicate_processes(processes)
+    return _validate_config_processes(deduped, Path(project_path), Path(project_path))

@@ -149,7 +149,8 @@ export function WorkstreamWorkbench({
   const presets = useTerminalPresetsStore((s) => s.presets)
   const loadPresets = useTerminalPresetsStore((s) => s.load)
 
-  const logPanes = useLogsStore((s) => s.panes)
+  const allLogPanes = useLogsStore((s) => s.panes)
+  const logPanes = allLogPanes.filter((p) => !p.channelId || p.channelId === activeChannelId)
   const setActiveLogPane = useLogsStore((s) => s.setActivePane)
   const closeLogPane = useLogsStore((s) => s.closePane)
   const toggleLogPause = useLogsStore((s) => s.togglePause)
@@ -252,6 +253,15 @@ export function WorkstreamWorkbench({
   const handleCloseTerminalTab = useCallback(
     async (termId: string) => {
       const idx = workstreamTerminals.findIndex((t) => t.id === termId)
+      const term = idx >= 0 ? workstreamTerminals[idx] : undefined
+      const label = tabLabels.get(termId)?.label || term?.command || "this terminal"
+      if (
+        !window.confirm(
+          `Close and kill "${label}"? Any running session in this terminal will be terminated.`,
+        )
+      ) {
+        return
+      }
       await killTerminal(termId)
       if (resolvedTab === `term:${termId}`) {
         const neighbor = workstreamTerminals[idx - 1] || workstreamTerminals[idx + 1]
@@ -263,7 +273,7 @@ export function WorkstreamWorkbench({
         }
       }
     },
-    [workstreamTerminals, killTerminal, resolvedTab, setActiveTerminalId, openTerminalTab, setWorkbenchTab],
+    [workstreamTerminals, tabLabels, killTerminal, resolvedTab, setActiveTerminalId, openTerminalTab, setWorkbenchTab],
   )
 
   const handleRestartActiveTerminal = useCallback(async () => {

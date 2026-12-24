@@ -75,6 +75,7 @@ interface UIState {
   setNeedsAttentionCount: (count: number) => void
   setWorkbenchTab: (tab: string) => void
   openTerminalTab: (terminalId: string) => void
+  resetWorkbenchView: () => void
   setWorkspaceMode: (mode: "goals" | "terminal") => void
   setOperatingMode: (mode: "sessions" | "agents") => void
   setVoicePanelOpen: (open: boolean) => void
@@ -222,6 +223,15 @@ export const useUIStore = create<UIState>((set, get) => ({
       workbenchTab: `term:${terminalId}`,
       sessionsHubOpen: false,
     }),
+  resetWorkbenchView: () => {
+    localStorage.setItem("rdc_workbench_tab", "control")
+    set({
+      workbenchTab: "control",
+      viewingSessionId: null,
+      returnToSessionsHub: false,
+      sessionsHubOpen: false,
+    })
+  },
   setWorkspaceMode: (mode) => set({ workspaceMode: mode }),
   setOperatingMode: (mode) => {
     localStorage.setItem("rdc_operating_mode", mode)

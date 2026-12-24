@@ -257,6 +257,9 @@ function ProcessesTab() {
   const [detecting, setDetecting] = useState(false)
   const [settingUp, setSettingUp] = useState(false)
   const [showPorts, setShowPorts] = useState(false)
+  const [editingPortId, setEditingPortId] = useState<string | null>(null)
+  const [editingPortValue, setEditingPortValue] = useState("")
+  const [savingPort, setSavingPort] = useState(false)
 
   // Actions are filtered with the open workstream's projects
   const filtered = actions
@@ -323,14 +326,100 @@ function ProcessesTab() {
     }
   }
 
+  const handleSavePort = async (p: typeof filtered[0]) => {
+    const parsed = parseInt(editingPortValue, 10)
+    if (!parsed || parsed < 1 || parsed > 65535) {
+      toast("Enter a valid port (1–65535)", "warning")
+      return
+    }
+    setSavingPort(true)
+    try {
+      const service = p.name || p.id.replace(new RegExp(`^${p.project}-`), "")
+      const res = await POST<{ needs_restart?: boolean }>(`/ports/set?force=true`, {
+        project: p.project,
+        service,
+        port: parsed,
+      })
+      setEditingPortId(null)
+      toast(
+        res?.needs_restart
+          ? `Port set to :${parsed} (restart service to apply)`
+          : `Port set to :${parsed}`,
+        "success",
+      )
+    } catch (err) {
+      toast(`Failed to set port: ${extractApiError(err, "unknown error")}`, "error")
+    } finally {
+      setSavingPort(false)
+    }
+  }
+
   const renderService = (p: typeof filtered[0]) => (
     <div key={p.id} className={`bg-gray-700 rounded-lg p-2.5 ${p.status === "error" ? "ring-1 ring-red-500/30" : ""}`}>
       <div className="flex items-center gap-2">
         <span className={`w-2 h-2 rounded-full flex-shrink-0 ${statusColor(p.status)} ${p.status === "running" ? "animate-pulse" : ""}`} />
         <span className="text-xs font-medium flex-1 min-w-0 truncate">{p.project}/{p.name || p.id}</span>
-        {p.port && (
-          <a href={`http://localhost:${p.port}`} target="_blank" rel="noopener noreferrer"
-            className="text-blue-400 hover:text-blue-300 text-xs">:{p.port}</a>
+        {editingPortId === p.id ? (
+          <div className="flex items-center gap-1 flex-shrink-0">
+            <input
+              type="number"
+              min={1}
+              max={65535}
+              value={editingPortValue}
+              onChange={(e) => setEditingPortValue(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") void handleSavePort(p)
+                if (e.key === "Escape") setEditingPortId(null)
+              }}
+              className="w-16 bg-gray-900 border border-blue-500 rounded px-1.5 py-0.5 text-[11px] text-gray-100 outline-none"
+              autoFocus
+            />
+            <button
+              type="button"
+              disabled={savingPort}
+              onClick={() => void handleSavePort(p)}
+              className="px-1.5 py-0.5 text-[10px] rounded bg-green-600 hover:bg-green-700 disabled:opacity-50 text-white"
+              title="Save port"
+            >
+              ✓
+            </button>
+            <button
+              type="button"
+              onClick={() => setEditingPortId(null)}
+              className="px-1 py-0.5 text-[10px] rounded bg-gray-600 hover:bg-gray-500 text-gray-200"
+              title="Cancel"
+            >
+              ×
+            </button>
+          </div>
+        ) : p.port ? (
+          <div className="flex items-center gap-1 flex-shrink-0">
+            <a href={`http://localhost:${p.port}`} target="_blank" rel="noopener noreferrer"
+              className="text-blue-400 hover:text-blue-300 text-xs">:{p.port}</a>
+            <button
+              type="button"
+              onClick={() => {
+                setEditingPortId(p.id)
+                setEditingPortValue(String(p.port))
+              }}
+              className="text-[10px] text-gray-400 hover:text-gray-200 px-1 rounded hover:bg-gray-600"
+              title="Change port"
+            >
+              ✎
+            </button>
+          </div>
+        ) : (
+          <button
+            type="button"
+            onClick={() => {
+              setEditingPortId(p.id)
+              setEditingPortValue("3000")
+            }}
+            className="text-[10px] text-gray-400 hover:text-blue-300 px-1.5 py-0.5 rounded bg-gray-800/70 hover:bg-gray-600 flex-shrink-0"
+            title="Set port"
+          >
+            + port
+          </button>
         )}
       </div>
       {p.command && <div className="text-[10px] text-gray-500 truncate mt-0.5">{p.command}</div>}

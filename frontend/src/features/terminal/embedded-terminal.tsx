@@ -134,6 +134,13 @@ export function EmbeddedTerminal({ onOpenContext }: { onOpenContext: () => void 
 
   const handleKill = async () => {
     if (!showingTerminalId) return
+    if (
+      !window.confirm(
+        "Close and kill this terminal? Any running session will be terminated.",
+      )
+    ) {
+      return
+    }
     await terminalStore.killTerminal(showingTerminalId)
     setMode("embedded")
     // Switch to next terminal if available

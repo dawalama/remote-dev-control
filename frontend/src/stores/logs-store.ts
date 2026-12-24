@@ -2,6 +2,7 @@ import { create } from "zustand"
 import { GET } from "@/lib/api"
 import { ManagedWebSocket } from "@/lib/ws"
 import { useUIStore } from "@/stores/ui-store"
+import { useChannelStore } from "@/stores/channel-store"
 
 export interface LogPane {
   id: string
@@ -9,6 +10,7 @@ export interface LogPane {
   type: "process-log" | "task-output" | "task-log" | "system-log"
   content: string
   sourceId?: string // processId or taskId
+  channelId?: string | null
   paused: boolean
   ws?: ManagedWebSocket
 }
@@ -42,11 +44,16 @@ export const useLogsStore = create<LogsStoreState>((set, get) => ({
   maximized: false,
 
   openProcessLog: (processId, processName) => {
+    const channelId = useChannelStore.getState().activeChannelId
     const existing = get().panes.find(
       (p) => p.type === "process-log" && p.sourceId === processId
     )
     if (existing) {
-      set({ activePaneId: existing.id, isOpen: true })
+      set((s) => ({
+        panes: s.panes.map((p) => (p.id === existing.id ? { ...p, channelId } : p)),
+        activePaneId: existing.id,
+        isOpen: true,
+      }))
       useUIStore.getState().setWorkbenchTab(`log:${existing.id}`)
       return
     }
@@ -58,6 +65,7 @@ export const useLogsStore = create<LogsStoreState>((set, get) => ({
       type: "process-log",
       content: "",
       sourceId: processId,
+      channelId,
       paused: false,
     }
 
@@ -103,11 +111,16 @@ export const useLogsStore = create<LogsStoreState>((set, get) => ({
   },
 
   openTaskLog: (taskId, taskTitle) => {
+    const channelId = useChannelStore.getState().activeChannelId
     const existing = get().panes.find(
       (p) => p.type === "task-log" && p.sourceId === taskId
     )
     if (existing) {
-      set({ activePaneId: existing.id, isOpen: true })
+      set((s) => ({
+        panes: s.panes.map((p) => (p.id === existing.id ? { ...p, channelId } : p)),
+        activePaneId: existing.id,
+        isOpen: true,
+      }))
       useUIStore.getState().setWorkbenchTab(`log:${existing.id}`)
       return
     }
@@ -119,6 +132,7 @@ export const useLogsStore = create<LogsStoreState>((set, get) => ({
       type: "task-log",
       content: "",
       sourceId: taskId,
+      channelId,
       paused: false,
     }
 
@@ -174,11 +188,16 @@ export const useLogsStore = create<LogsStoreState>((set, get) => ({
   },
 
   openTaskOutput: async (taskId, taskTitle) => {
+    const channelId = useChannelStore.getState().activeChannelId
     const existing = get().panes.find(
       (p) => p.type === "task-output" && p.sourceId === taskId
     )
     if (existing) {
-      set({ activePaneId: existing.id, isOpen: true })
+      set((s) => ({
+        panes: s.panes.map((p) => (p.id === existing.id ? { ...p, channelId } : p)),
+        activePaneId: existing.id,
+        isOpen: true,
+      }))
       useUIStore.getState().setWorkbenchTab(`log:${existing.id}`)
       return
     }
@@ -208,6 +227,7 @@ export const useLogsStore = create<LogsStoreState>((set, get) => ({
           type: "task-output",
           content,
           sourceId: taskId,
+          channelId,
           paused: false,
         },
       ],
@@ -218,9 +238,14 @@ export const useLogsStore = create<LogsStoreState>((set, get) => ({
   },
 
   openSystemLog: () => {
+    const channelId = useChannelStore.getState().activeChannelId
     const existing = get().panes.find((p) => p.type === "system-log")
     if (existing) {
-      set({ activePaneId: existing.id, isOpen: true })
+      set((s) => ({
+        panes: s.panes.map((p) => (p.id === existing.id ? { ...p, channelId } : p)),
+        activePaneId: existing.id,
+        isOpen: true,
+      }))
       useUIStore.getState().setWorkbenchTab(`log:${existing.id}`)
       return
     }
@@ -231,6 +256,7 @@ export const useLogsStore = create<LogsStoreState>((set, get) => ({
       title: "System Logs",
       type: "system-log",
       content: "",
+      channelId,
       paused: false,
     }
 

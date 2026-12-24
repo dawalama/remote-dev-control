@@ -94,8 +94,64 @@ export const useChannelStore = create<ChannelState>((set, get) => ({
   },
 
   selectChannel: (id) => {
+    const prevId = get().activeChannelId
     localStorage.setItem(ACTIVE_CHANNEL_KEY, id)
     set({ activeChannelId: id, messages: [] })
+    // When switching to a different workstream, land on an active terminal/log
+    // in the target workstream if one exists; otherwise reset to "control".
+    if (prevId !== id) {
+      const ch = get().channels.find((c) => c.id === id)
+      const firstProject = ch?.project_names?.[0] ?? null
+      void Promise.all([
+        import("@/stores/ui-store"),
+        import("@/stores/terminal-store"),
+        import("@/stores/state-store"),
+        import("@/stores/logs-store"),
+        import("@/features/workbench/workstream-workbench"),
+      ]).then(([
+        { useUIStore },
+        { useTerminalStore },
+        { useStateStore },
+        { useLogsStore },
+        { filterWorkstreamTerminals },
+      ]) => {
+        // Ignore if user already switched away again
+        if (get().activeChannelId !== id) return
+
+        const ui = useUIStore.getState()
+        const termStore = useTerminalStore.getState()
+        const { terminals, terminalChannels } = useStateStore.getState()
+        const wsTerminals = filterWorkstreamTerminals(
+          terminals,
+          ch,
+          id,
+          terminalChannels,
+          firstProject,
+        )
+        const activeTerm =
+          wsTerminals.find((t) => t.waiting_for_input) ||
+          wsTerminals.find((t) => t.status === "running") ||
+          wsTerminals[0]
+
+        if (activeTerm) {
+          ui.resetWorkbenchView()
+          termStore.setActiveTerminalId(activeTerm.id)
+          ui.openTerminalTab(activeTerm.id)
+          return
+        }
+
+        const wsLog = useLogsStore.getState().panes.find((p) => p.channelId === id)
+        if (wsLog) {
+          ui.resetWorkbenchView()
+          termStore.setActiveTerminalId(null)
+          ui.setWorkbenchTab(`log:${wsLog.id}`)
+          return
+        }
+
+        ui.resetWorkbenchView()
+        termStore.setActiveTerminalId(null)
+      })
+    }
     // Sync currentProject to this channel's project so the rest of the UI
     // (actions panel, terminal filter, orchestrator context) matches.
     // System/ephemeral channels with no linked project clear the selection.

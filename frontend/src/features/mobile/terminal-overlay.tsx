@@ -1,6 +1,7 @@
 import { useState, useRef, useCallback } from "react"
 import { useMountEffect } from "@/hooks/use-mount-effect"
 import { TerminalView } from "@/features/terminal/terminal-view"
+import { TerminalLogView } from "@/features/terminal/terminal-log-view"
 import { useTerminalStore } from "@/stores/terminal-store"
 import { useStateStore } from "@/stores/state-store"
 import { useUIStore } from "@/stores/ui-store"
@@ -36,6 +37,7 @@ export function TerminalOverlay({
   const redrawRef = useRef<(() => void) | null>(null)
   const [contextPickerOpen, setContextPickerOpen] = useState(false)
   const [switcherOpen, setSwitcherOpen] = useState(false)
+  const [showLog, setShowLog] = useState(false)
   const longPressTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   const handleSendReady = useCallback((send: (data: string) => boolean) => {
@@ -103,6 +105,13 @@ export function TerminalOverlay({
         </button>
         <div className={`flex ${layout === "kiosk" ? "gap-2" : "gap-1"}`}>
           <button
+            className={`rounded btn-touch ${showLog ? "bg-blue-600 text-white" : "bg-gray-600 text-gray-300"} ${layout === "kiosk" ? "px-4 py-2 text-sm" : "px-2 py-0.5 text-[10px]"}`}
+            onClick={() => setShowLog((v) => !v)}
+            title={showLog ? "Back to live terminal" : "Selectable text view for copy/paste"}
+          >
+            {showLog ? "Term" : "Select"}
+          </button>
+          <button
             className={`rounded btn-touch bg-gray-600 text-gray-300 ${layout === "kiosk" ? "px-4 py-2 text-sm" : "px-2 py-0.5 text-[10px]"}`}
             onClick={activateTextInput}
             title="Text input mode"
@@ -138,6 +147,13 @@ export function TerminalOverlay({
           <button
             className={`rounded bg-red-600 text-white btn-touch ${layout === "kiosk" ? "px-4 py-2 text-sm" : "px-2 py-0.5 text-[10px]"}`}
             onClick={async () => {
+              if (
+                !window.confirm(
+                  "Close and kill this terminal? Any running session will be terminated.",
+                )
+              ) {
+                return
+              }
               await killTerminal(sessionId)
               toast("Killed", "info")
               onClose()
@@ -190,18 +206,20 @@ export function TerminalOverlay({
         </div>
       )}
 
-      {/* Terminal — tap to activate text input */}
-      <div
-        className="flex-1 min-h-0"
-      >
-        <TerminalView
-          sessionId={sessionId}
-          project=""
-          fontSize={layout === "kiosk" ? 15 : 11}
-          onTextInput={activateTextInput}
-          onSendReady={handleSendReady}
-          onRedrawReady={handleRedrawReady}
-        />
+      {/* Terminal or selectable log view */}
+      <div className="flex-1 min-h-0 flex flex-col">
+        {showLog ? (
+          <TerminalLogView key={sessionId} sessionId={sessionId} />
+        ) : (
+          <TerminalView
+            sessionId={sessionId}
+            project=""
+            fontSize={layout === "kiosk" ? 15 : 11}
+            onTextInput={activateTextInput}
+            onSendReady={handleSendReady}
+            onRedrawReady={handleRedrawReady}
+          />
+        )}
       </div>
 
       {/* Context picker sheet */}
