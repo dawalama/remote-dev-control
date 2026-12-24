@@ -1,4 +1,5 @@
 import { useState } from "react"
+import { Button } from "@/components/ui/button"
 import { POST } from "@/lib/api"
 import { useProjectStore } from "@/stores/project-store"
 import { useUIStore } from "@/stores/ui-store"
@@ -19,16 +20,24 @@ export function CollectionPicker({
   value,
   onChange,
   collections,
+  onCreatingChange,
 }: {
   value: string
   onChange: (id: string) => void
+  onCreatingChange?: (creating: boolean) => void
   collections: Collection[]
 }) {
   const toast = useUIStore((s) => s.toast)
   const loadCollections = useProjectStore((s) => s.loadCollections)
-  const [creating, setCreating] = useState(false)
+  const [creating, setCreatingState] = useState(false)
   const [newName, setNewName] = useState("")
   const [saving, setSaving] = useState(false)
+
+  const setCreating = (value: boolean) => {
+    setCreatingState(value)
+    onCreatingChange?.(value)
+    setNewName("")
+  }
 
   const handleCreate = async () => {
     const name = newName.trim()
@@ -36,11 +45,10 @@ export function CollectionPicker({
     setSaving(true)
     try {
       const created = await POST<Collection>("/collections", { name })
-      setNewName("")
-      setCreating(false)
       toast(`Collection "${name}" created`, "success")
       await loadCollections()
       onChange(created.id)
+      setCreating(false)
     } catch {
       toast("Failed to create collection", "error")
     } finally {
@@ -53,37 +61,36 @@ export function CollectionPicker({
       {creating ? (
         <>
           <input
-            className="flex-1 bg-gray-900 border border-gray-600 rounded px-2 py-1.5 text-xs text-gray-200 outline-none focus:border-blue-500"
+            className="input-cls min-w-0" aria-label="New collection name"
             value={newName}
             onChange={(e) => setNewName(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Enter") { e.preventDefault(); handleCreate() }
-              if (e.key === "Escape") { setCreating(false); setNewName("") }
+              if (e.key === "Escape") { e.stopPropagation(); setCreating(false) }
             }}
             placeholder="Collection name"
             autoFocus
             disabled={saving}
           />
-          <button
-            className="px-2 py-1.5 text-xs rounded bg-blue-600 hover:bg-blue-700 text-white disabled:opacity-50 shrink-0"
+          <Button type="button" size="toolbar" variant="action"
             onClick={handleCreate}
             disabled={saving || !newName.trim()}
           >
-            {saving ? "..." : "Add"}
-          </button>
-          <button
-            className="px-1.5 py-1.5 text-xs text-gray-400 hover:text-gray-200 shrink-0"
-            onClick={() => { setCreating(false); setNewName("") }}
+            {saving ? "Creating…" : "Create"}
+          </Button>
+          <Button type="button" size="toolbar" variant="utility"
+            disabled={saving}
+            onClick={() => setCreating(false)}
           >
-            &times;
-          </button>
+            Cancel
+          </Button>
         </>
       ) : (
         <>
           <select
             value={value}
             onChange={(e) => onChange(e.target.value)}
-            className="input-cls"
+            className="input-cls min-w-0" aria-label="Collection"
           >
             <option value={DEFAULT_COLLECTION_ID}>
               {collections.find((c) => c.id === DEFAULT_COLLECTION_ID)?.name || "Unclassified"}
@@ -91,18 +98,16 @@ export function CollectionPicker({
             {collections.filter((c) => c.id !== DEFAULT_COLLECTION_ID && !c.archived_at).map((c) => (
               <option key={c.id} value={c.id}>{c.name}</option>
             ))}
-            {!collections.some((c) => c.id === value) && value && value !== DEFAULT_COLLECTION_ID && (
-              <option value={value}>Archived collection</option>
+            {!collections.some((c) => c.id === value && !c.archived_at) && value && value !== DEFAULT_COLLECTION_ID && (
+              <option value={value}>Unavailable collection</option>
             )}
           </select>
-          <button
-            type="button"
-            className="px-2 py-1.5 text-xs rounded bg-gray-700 hover:bg-gray-600 text-gray-300 shrink-0"
+          <Button type="button" size="toolbar" variant="utility"
             onClick={() => setCreating(true)}
             title="Create new collection"
           >
-            +
-          </button>
+            + New
+          </Button>
         </>
       )}
     </div>

@@ -1,7 +1,7 @@
-import { useState, useEffect } from "react"
+import { useState } from "react"
 import { useProjectStore } from "@/stores/project-store"
 import { useUIStore } from "@/stores/ui-store"
-import { GET } from "@/lib/api"
+import { GET, POST } from "@/lib/api"
 import { CollectionPicker, DEFAULT_COLLECTION_ID } from "@/components/collection-picker"
 import { Sheet } from "./sheet"
 
@@ -27,6 +27,7 @@ export function AddProjectSheet({ onClose }: { onClose: () => void }) {
   const [tab, setTab] = useState<"create" | "connect">("create")
   const [name, setName] = useState("")
   const [description, setDescription] = useState("")
+  const [creatingCollection, setCreatingCollection] = useState(false)
   const [collectionId, setCollectionId] = useState(currentCollection ? currentCollection : DEFAULT_COLLECTION_ID)
   const [connectPath, setConnectPath] = useState("")
   const [loading, setLoading] = useState(false)
@@ -61,16 +62,7 @@ export function AddProjectSheet({ onClose }: { onClose: () => void }) {
       const pathVal = connectPath.trim()
       const segments = pathVal.replace(/\/+$/, "").split("/")
       const pathName = segments[segments.length - 1] || pathVal
-      const token = localStorage.getItem("rdc_token")
-      const resp = await fetch("/projects", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
-        body: JSON.stringify({ path: pathVal, name: pathName, collection_id: collectionId || undefined }),
-      })
-      if (!resp.ok) throw new Error(await resp.text())
+      await POST("/projects", { path: pathVal, name: pathName, collection_id: collectionId || undefined })
       toast("Project connected", "success")
       loadProjects()
       onClose()
@@ -96,12 +88,6 @@ export function AddProjectSheet({ onClose }: { onClose: () => void }) {
       setBrowseLoading(false)
     }
   }
-
-  useEffect(() => {
-    if (showBrowser) {
-      fetchDir(browsingPath)
-    }
-  }, [showBrowser])
 
   const handleSelectPath = () => {
     setConnectPath(browseCurrent)
@@ -130,7 +116,7 @@ export function AddProjectSheet({ onClose }: { onClose: () => void }) {
         <label className="text-xs text-gray-400 mb-1 block">Collection</label>
         <CollectionPicker
           value={collectionId}
-          onChange={setCollectionId}
+          onChange={setCollectionId} onCreatingChange={setCreatingCollection}
           collections={collections}
         />
       </div>
@@ -159,7 +145,7 @@ export function AddProjectSheet({ onClose }: { onClose: () => void }) {
           </div>
           <button
             className="w-full py-2 text-sm font-medium rounded bg-blue-600 text-white disabled:opacity-50"
-            disabled={!name.trim() || loading}
+            disabled={creatingCollection || !name.trim() || loading}
             onClick={handleCreate}
           >
             {loading ? "Creating..." : "Create Project"}
@@ -180,7 +166,10 @@ export function AddProjectSheet({ onClose }: { onClose: () => void }) {
           <button
             type="button"
             className="text-xs text-blue-400 hover:text-blue-300"
-            onClick={() => setShowBrowser(!showBrowser)}
+            onClick={() => {
+                  if (!showBrowser) void fetchDir(browsingPath)
+                  setShowBrowser(!showBrowser)
+                }}
           >
             {showBrowser ? "Hide browser" : "Browse..."}
           </button>
@@ -239,7 +228,7 @@ export function AddProjectSheet({ onClose }: { onClose: () => void }) {
 
           <button
             className="w-full py-2 text-sm font-medium rounded bg-blue-600 text-white disabled:opacity-50"
-            disabled={!connectPath.trim() || loading}
+            disabled={creatingCollection || !connectPath.trim() || loading}
             onClick={handleConnect}
           >
             {loading ? "Connecting..." : "Connect Project"}

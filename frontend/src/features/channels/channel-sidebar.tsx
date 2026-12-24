@@ -3,7 +3,6 @@ import { useState, useCallback } from "react"
 import { useChannelStore, type Channel } from "@/stores/channel-store"
 import { useProjectStore } from "@/stores/project-store"
 import { useUIStore } from "@/stores/ui-store"
-import { POST } from "@/lib/api"
 import { useMountEffect } from "@/hooks/use-mount-effect"
 import { CollectionsManagerModal } from "@/features/modals/collections-manager"
 import { useWorkstreamFilter, isChannelActive } from "./use-workstream-filter"
@@ -12,15 +11,12 @@ type GroupMode = "flat" | "project"
 type FilterMode = "all" | "active"
 
 export function ChannelSidebar({ onAddProject }: { onAddProject?: () => void } = {}) {
-  const channels = useChannelStore((s) => s.channels)
   const activeChannelId = useChannelStore((s) => s.activeChannelId)
   const selectChannelRaw = useChannelStore((s) => s.selectChannel)
   const loadChannels = useChannelStore((s) => s.loadChannels)
   const createChannel = useChannelStore((s) => s.createChannel)
-  const selectProject = useProjectStore((s) => s.selectProject)
   const projects = useProjectStore((s) => s.projects)
   const collections = useProjectStore((s) => s.collections)
-  const currentCollection = useProjectStore((s) => s.currentCollection)
   const selectCollection = useProjectStore((s) => s.selectCollection)
 
   // Activity state from server
@@ -31,37 +27,48 @@ export function ChannelSidebar({ onAddProject }: { onAddProject?: () => void } =
   const [newName, setNewName] = useState("")
   const [newProjectId, setNewProjectId] = useState<string>("")
   const [newClientCollId, setNewClientCollId] = useState<string>("")
-  const [showCollectionsModal, setShowCollectionsModal] = useState(false)
+  const [collectionDialog, setCollectionDialog] = useState<"new" | "manage" | null>(null)
 
   useMountEffect(() => {
     loadChannels()
   })
 
   // When selecting a channel, also set the active project and focus its workstream goals
-  const selectChannel = useCallback((channelId: string) => {
-    selectChannelRaw(channelId)
+  const selectChannel = useCallback((channelId: string, project?: string) => {
+    selectChannelRaw(channelId, project)
     useUIStore.getState().setViewingSessionId(null)
     useUIStore.getState().setSessionsHubScope("workstream")
-    const ch = channels.find((c) => c.id === channelId)
-    if (ch && ch.project_ids.length > 0) {
-      const proj = projects.find((p) => p.name === ch.name.replace(/^#/, "").split("/")[0])
-      if (proj) selectProject(proj.name)
-    }
-  }, [selectChannelRaw, channels, projects, selectProject])
+  }, [selectChannelRaw])
 
   const { workstreams: filteredChannels, visibleCollection, activeProjectNames } = useWorkstreamFilter(filterMode)
+  const [saving, setSaving] = useState(false)
+  const effectiveCollectionId = collections.some((c) => c.id === newClientCollId)
+    ? newClientCollId : visibleCollection || "general"
+  const eligible = projects.filter((p) => (p.collection_id || "general") === effectiveCollectionId)
+  const projectName = eligible.some((p) => p.name === newProjectId) ? newProjectId : ""
 
-  const handleCreate = useCallback(async () => {
-    if (!newName.trim()) return
-    const projectIds = newProjectId ? [newProjectId] : []
-    const type = projectIds.length > 0 ? "project" : "ephemeral"
-    const targetColl = newClientCollId || currentCollection || "general"
-    await createChannel(newName.trim(), type, projectIds, targetColl)
+  const cancelCreate = () => {
     setNewName("")
     setNewProjectId("")
     setNewClientCollId("")
     setCreating(false)
-  }, [newName, newProjectId, newClientCollId, createChannel, currentCollection])
+  }
+
+  const handleCreate = async () => {
+    if (!newName.trim() || saving) return
+    setSaving(true)
+    const created = await createChannel(newName.trim(), projectName ? "project" : "ephemeral",
+      projectName ? [projectName] : [], effectiveCollectionId)
+    setSaving(false)
+    if (!created) {
+      useUIStore.getState().toast("Could not create workstream. Check the collection and project.", "error")
+      return
+    }
+    setFilterMode("all")
+    selectCollection(effectiveCollectionId)
+    selectChannel(created.id)
+    cancelCreate()
+  }
 
   const grouped = groupMode === "project" ? groupByProject(filteredChannels) : null
   const selectedDropdownValue = visibleCollection ?? ""
@@ -100,18 +107,19 @@ export function ChannelSidebar({ onAddProject }: { onAddProject?: () => void } =
               )
             })}
           </select>
-          <CollectionCreateButton />
+          <Button size="xs" variant="utility" aria-label="New collection" title="New collection"
+            onClick={() => setCollectionDialog("new")}>+</Button>
           <button
             type="button"
-            onClick={() => setShowCollectionsModal(true)}
+            onClick={() => setCollectionDialog("manage")}
             className="px-1.5 py-1 text-xs bg-gray-800 hover:bg-gray-700 border border-gray-700 rounded text-gray-400 hover:text-white"
             title="Manage Collections & Clients"
           >
             ⚙️
           </button>
         </div>
-        {showCollectionsModal && (
-          <CollectionsManagerModal onClose={() => setShowCollectionsModal(false)} />
+        {collectionDialog && (
+          <CollectionsManagerModal startNew={collectionDialog === "new"} onClose={() => setCollectionDialog(null)} />
         )}
 
         {/* Filter + group toggles */}
@@ -122,6 +130,8 @@ export function ChannelSidebar({ onAddProject }: { onAddProject?: () => void } =
           </div>
           <div className="flex items-center gap-1">
             <button
+              aria-label="Group by project" aria-pressed={groupMode === "project"}
+              title="Group by project"
               onClick={() => setGroupMode(groupMode === "flat" ? "project" : "flat")}
               className="text-[10px] text-gray-500 hover:text-gray-300 px-1"
             >
@@ -140,80 +150,39 @@ export function ChannelSidebar({ onAddProject }: { onAddProject?: () => void } =
 
       {/* Create channel form */}
       {creating && (
-        <div className="px-2 py-1.5 border-b border-gray-800 space-y-1">
+        <fieldset disabled={saving} className="min-w-0 px-2 py-1.5 border-b border-gray-800 space-y-1">
           <input
             autoFocus
             value={newName}
             onChange={(e) => setNewName(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Enter") handleCreate()
-              if (e.key === "Escape") { setCreating(false); setNewName(""); setNewProjectId(""); setNewClientCollId("") }
+              if (e.key === "Escape") cancelCreate()
             }}
-            placeholder="workstream name"
+            aria-label="Workstream name" placeholder="Workstream name"
             className="w-full px-2 py-1 text-xs bg-gray-800 border border-gray-700 rounded text-gray-200 outline-none focus:border-blue-500"
           />
-          {(() => {
-            const effectiveCollectionId = newClientCollId || selectedDropdownValue || "general"
-            return (
-              <>
-                <select
-                  value={effectiveCollectionId}
-                  onChange={(e) => {
-                    setNewClientCollId(e.target.value)
-                    setNewProjectId("")
-                  }}
-                  className="w-full px-2 py-1 text-xs bg-gray-800 border border-gray-700 rounded text-gray-300 outline-none"
-                  title="Assign collection to this workstream"
-                >
-                  {collections.map((c) => {
-                    const roleLabel =
-                      c.id === "general" || c.role === "unsorted"
-                        ? "Unclassified"
-                        : c.role === "own"
-                        ? "Own"
-                        : c.role === "client"
-                        ? "Client"
-                        : c.role === "personal"
-                        ? "Personal"
-                        : "Unclassified"
-                    return (
-                      <option key={c.id} value={c.id}>
-                        {c.name} ({roleLabel})
-                      </option>
-                    )
-                  })}
-                </select>
-                <select
-                  value={newProjectId}
-                  onChange={(e) => setNewProjectId(e.target.value)}
-                  className="w-full px-2 py-1 text-xs bg-gray-800 border border-gray-700 rounded text-gray-300 outline-none"
-                >
-                  <option value="">No project (ephemeral)</option>
-                  {projects
-                    .filter((p) => (p.collection_id || "general") === effectiveCollectionId)
-                    .map((p) => (
-                      <option key={p.name} value={p.name}>{p.name}</option>
-                    ))}
-                </select>
-              </>
-            )
-          })()}
+          <label className="block text-xs text-gray-400">Collection
+            <select value={effectiveCollectionId} className="input-cls" onChange={(e) => {
+              setNewClientCollId(e.target.value)
+              setNewProjectId("")
+            }}>
+              {collections.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+            </select>
+          </label>
+          <label className="block text-xs text-gray-400">Project (optional)
+            <select value={projectName} className="input-cls" onChange={(e) => setNewProjectId(e.target.value)}>
+              <option value="">{eligible.length ? "No project" : "No projects in collection"}</option>
+              {eligible.map((p) => <option key={p.name}>{p.name}</option>)}
+            </select>
+          </label>
           <div className="flex gap-1">
-            <button
-              onClick={handleCreate}
-              disabled={!newName.trim()}
-              className="flex-1 px-2 py-0.5 text-[10px] bg-blue-600 hover:bg-blue-500 disabled:opacity-50 rounded text-white"
-            >
-              Create
-            </button>
-            <button
-              onClick={() => { setCreating(false); setNewName(""); setNewProjectId("") }}
-              className="px-2 py-0.5 text-[10px] bg-gray-700 hover:bg-gray-600 rounded text-gray-300"
-            >
-              Cancel
-            </button>
+            <Button variant="action" size="toolbar" disabled={!newName.trim()} onClick={handleCreate}>
+              {saving ? "Creating…" : "Create"}
+            </Button>
+            <Button variant="utility" size="toolbar" onClick={cancelCreate}>Cancel</Button>
           </div>
-        </div>
+        </fieldset>
       )}
 
       {/* Channel list */}
@@ -221,7 +190,7 @@ export function ChannelSidebar({ onAddProject }: { onAddProject?: () => void } =
         {grouped ? (
           Object.entries(grouped).map(([group, groupChannels]) => (
             <div key={group} className="mb-1">
-              <div className="px-3 py-1 text-[10px] text-gray-600 uppercase tracking-wider font-semibold">
+              <div className="px-3 py-1 text-xs text-gray-400 truncate font-semibold">
                 {group}
               </div>
               {groupChannels.map((ch) => (
@@ -230,7 +199,7 @@ export function ChannelSidebar({ onAddProject }: { onAddProject?: () => void } =
                   channel={ch}
                   active={ch.id === activeChannelId}
                   hasActivity={isChannelActive(ch, activeProjectNames)}
-                  onSelect={() => selectChannel(ch.id)}
+                  onSelect={() => selectChannel(ch.id, group)}
                   indent
                 />
               ))}
@@ -321,69 +290,18 @@ function ChannelItem({
 // ── Helpers ──
 
 function groupByProject(channels: Channel[]): Record<string, Channel[]> {
-  const groups: Record<string, Channel[]> = {}
+  const groups: Record<string, Channel[]> = Object.create(null)
 
   const system = channels.filter((c) => c.type === "system")
   if (system.length > 0) groups["System"] = system
 
   for (const ch of channels) {
     if (ch.type === "system") continue
-    const name = ch.name.replace(/^#/, "")
-    const group = name.includes("/") ? name.split("/")[0] : name
-    if (!groups[group]) groups[group] = []
-    groups[group].push(ch)
-  }
-
-  return groups
-}
-
-// ── Create Collection Button ──
-
-function CollectionCreateButton() {
-  const [creating, setCreating] = useState(false)
-  const [name, setName] = useState("")
-  const toast = useUIStore((s) => s.toast)
-  const loadCollections = useProjectStore((s) => s.loadCollections)
-
-  const handleCreate = async () => {
-    if (!name.trim()) return
-    try {
-      await POST("/collections", { name: name.trim() })
-      toast(`Collection "${name.trim()}" created`, "success")
-      setName("")
-      setCreating(false)
-      loadCollections()
-    } catch {
-      toast("Failed to create collection", "error")
+    for (const group of ch.project_names.length ? ch.project_names : ["No project"]) {
+      if (!groups[group]) groups[group] = []
+      groups[group].push(ch)
     }
   }
 
-  if (creating) {
-    return (
-      <div className="flex gap-1">
-        <input
-          autoFocus
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") handleCreate()
-            if (e.key === "Escape") { setCreating(false); setName("") }
-          }}
-          placeholder="Name"
-          className="w-20 px-1.5 py-1 text-[10px] bg-gray-800 border border-gray-700 rounded text-gray-200 outline-none focus:border-blue-500"
-        />
-        <button onClick={handleCreate} className="px-1.5 py-1 text-[10px] bg-blue-600 rounded text-white">OK</button>
-      </div>
-    )
-  }
-
-  return (
-    <button
-      onClick={() => setCreating(true)}
-      className="px-1.5 py-1 text-[10px] text-gray-500 hover:text-gray-300 bg-gray-800 border border-gray-700 rounded flex-shrink-0"
-      title="New collection"
-    >
-      +
-    </button>
-  )
+  return groups
 }

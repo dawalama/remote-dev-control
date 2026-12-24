@@ -1,8 +1,9 @@
-import { useState, useRef, useEffect, useMemo } from "react"
+import { SettingsDialog } from "@/components/settings-dialog"
+import { useState, useMemo } from "react"
 import { useProjectStore, getActiveProjectNames } from "@/stores/project-store"
 import { useStateStore } from "@/stores/state-store"
 import { useUIStore } from "@/stores/ui-store"
-import { GET } from "@/lib/api"
+import { GET, POST } from "@/lib/api"
 import { CollectionsManagerModal } from "@/features/modals/collections-manager"
 import { CollectionPicker, DEFAULT_COLLECTION_ID, isCollectionVisible } from "@/components/collection-picker"
 
@@ -48,7 +49,7 @@ export function ProjectBar() {
         {collections.length > 0 && (
           <>
             <select
-              value={currentCollection ?? ""}
+              aria-label="Filter projects by collection" value={currentCollection ?? ""}
               onChange={(e) => selectCollection(e.target.value || null)}
               className="bg-gray-700 rounded px-2 py-1 text-sm text-gray-200 outline-none cursor-pointer"
             >
@@ -59,13 +60,6 @@ export function ProjectBar() {
                 </option>
               ))}
             </select>
-            <button
-              className="text-gray-500 text-[10px] hover:text-gray-300"
-              onClick={() => setShowCollections(true)}
-              title="Manage collections"
-            >
-              ⚙
-            </button>
             <span className="text-gray-500 text-sm">›</span>
           </>
         )}
@@ -136,7 +130,6 @@ export function CommandPalette() {
   const setOpen = useUIStore((s) => s.setCommandPaletteOpen)
   const { projects, collections, selectProject, selectCollection } = useProjectStore()
   const [query, setQuery] = useState("")
-  const inputRef = useRef<HTMLInputElement>(null)
 
   // Subscribe to state-store for activity detection
   const terminals = useStateStore((s) => s.terminals)
@@ -154,12 +147,6 @@ export function CommandPalette() {
     setPrevOpen(open)
     if (open) setQuery("")
   }
-
-  useEffect(() => {
-    if (open) {
-      setTimeout(() => inputRef.current?.focus(), 50)
-    }
-  }, [open])
 
   if (!open) return null
 
@@ -210,7 +197,7 @@ export function CommandPalette() {
       >
         <div className="p-3 border-b border-gray-700">
           <input
-            ref={inputRef}
+            autoFocus
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => {
@@ -307,6 +294,7 @@ export function AddProjectModal({
   const [tab, setTab] = useState<"create" | "connect">("create")
   const [name, setName] = useState("")
   const [description, setDescription] = useState("")
+  const [creatingCollection, setCreatingCollection] = useState(false)
   const [collectionId, setCollectionId] = useState(currentCollection ? currentCollection : DEFAULT_COLLECTION_ID)
   const [gitUrl, setGitUrl] = useState("")
   const [loading, setLoading] = useState(false)
@@ -332,10 +320,6 @@ export function AddProjectModal({
       setBrowseLoading(false)
     }
   }
-
-  useEffect(() => {
-    if (showBrowser) fetchDir("~")
-  }, [showBrowser])
 
   const handleSelectPath = () => {
     setGitUrl(browseCurrent)
@@ -364,37 +348,18 @@ export function AddProjectModal({
       const pathVal = gitUrl.trim()
       const segments = pathVal.replace(/\/+$/, "").split("/")
       const pathName = segments[segments.length - 1] || pathVal
-      const token = localStorage.getItem("rdc_token")
-      const resp = await fetch("/projects", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
-        body: JSON.stringify({ path: pathVal, name: pathName, collection_id: collectionId || undefined }),
-      })
-      if (!resp.ok) throw new Error(await resp.text())
+      await POST("/projects", { path: pathVal, name: pathName, collection_id: collectionId || undefined })
       onCreated()
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Failed to connect project")
+    } catch {
+      setError("Could not connect project. Check the path and try again.")
     } finally {
       setLoading(false)
     }
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center" onClick={onClose}>
-      <div
-        className="w-[440px] bg-gray-800 border border-gray-600 rounded-lg shadow-2xl"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="flex items-center justify-between px-4 py-3 border-b border-gray-700">
-          <h3 className="text-sm font-semibold text-gray-200">Add Project</h3>
-          <button className="text-gray-400 hover:text-gray-200" onClick={onClose}>
-            &times;
-          </button>
-        </div>
-
+    <SettingsDialog title="Add project" onClose={onClose} busy={loading}>
+      <div className="overflow-y-auto">
         {/* Tab selector */}
         <div className="flex border-b border-gray-700">
           {(["create", "connect"] as const).map((t) => (
@@ -418,7 +383,7 @@ export function AddProjectModal({
             <label className="text-xs text-gray-400 mb-1 block">Collection</label>
             <CollectionPicker
               value={collectionId}
-              onChange={setCollectionId}
+              onChange={setCollectionId} onCreatingChange={setCreatingCollection}
               collections={collections}
             />
           </div>
@@ -461,7 +426,10 @@ export function AddProjectModal({
               <button
                 type="button"
                 className="text-xs text-blue-400 hover:text-blue-300"
-                onClick={() => setShowBrowser(!showBrowser)}
+                onClick={() => {
+                  if (!showBrowser) void fetchDir("~")
+                  setShowBrowser(!showBrowser)
+                }}
               >
                 {showBrowser ? "Hide browser" : "Browse..."}
               </button>
@@ -526,7 +494,7 @@ export function AddProjectModal({
             </button>
             <button
               className="px-3 py-1.5 text-xs rounded bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50"
-              disabled={loading || (tab === "create" ? !name.trim() : !gitUrl.trim())}
+              disabled={creatingCollection || loading || (tab === "create" ? !name.trim() : !gitUrl.trim())}
               onClick={tab === "create" ? handleCreate : handleConnect}
             >
               {loading ? "..." : tab === "create" ? "Create" : "Connect"}
@@ -534,6 +502,6 @@ export function AddProjectModal({
           </div>
         </div>
       </div>
-    </div>
+    </SettingsDialog>
   )
 }

@@ -1,4 +1,8 @@
-import { useState, useEffect } from "react"
+import { useRef, useState } from "react"
+import { useMountEffect } from "@/hooks/use-mount-effect"
+import { Button } from "@/components/ui/button"
+import { SettingsDialog } from "@/components/settings-dialog"
+import { moveImpact, moveProject, refreshAssignments } from "@/lib/project-assignment"
 import { GET, POST, PATCH, PUT } from "@/lib/api"
 import { useProjectStore } from "@/stores/project-store"
 import { useChannelStore } from "@/stores/channel-store"
@@ -42,12 +46,19 @@ interface ProcessDef {
 
 type Section = "general" | "profile" | "terminal" | "processes" | "danger"
 
-export function ProjectSettingsModal({
+export function ProjectSettingsModal(props: React.ComponentProps<typeof ProjectSettings>) {
+  const [attempt, setAttempt] = useState(0)
+  return <ProjectSettings key={`${props.projectName}-${attempt}`} {...props} retry={() => setAttempt(attempt + 1)} />
+}
+
+function ProjectSettings({
+  retry,
   projectName,
   onClose,
   fullPage = false,
   initialSection,
 }: {
+  retry?: () => void
   projectName: string
   onClose: () => void
   fullPage?: boolean
@@ -55,37 +66,31 @@ export function ProjectSettingsModal({
 }) {
   const toast = useUIStore((s) => s.toast)
   const deleteProject = useProjectStore((s) => s.deleteProject)
-  const loadProjects = useProjectStore((s) => s.loadProjects)
   const collections = useProjectStore((s) => s.collections)
 
-  const [section, setSection] = useState<Section>(initialSection || (fullPage ? "profile" : "general"))
+  const [section, setSection] = useState<Section>(initialSection || "general")
+  const contentRef = useRef<HTMLDivElement>(null)
   const [project, setProject] = useState<ProjectDetail | null>(null)
-  const [processes, setProcesses] = useState<ProcessDef[]>([])
+  const [processes, setProcesses] = useState<ProcessDef[] | null>(null)
   const [loading, setLoading] = useState(true)
   const [currentName, setCurrentName] = useState(projectName)
 
-  const [prevProjectName, setPrevProjectName] = useState(projectName)
-  if (projectName !== prevProjectName) {
-    setPrevProjectName(projectName)
-    setLoading(true)
-  }
-
-  useEffect(() => {
+  useMountEffect(() => {
     let cancelled = false
     Promise.all([
       GET<ProjectDetail>(`/projects/${encodeURIComponent(projectName)}`),
-      GET<ProcessDef[]>(`/projects/${encodeURIComponent(projectName)}/actions`).catch(() => []),
+      GET<ProcessDef[]>(`/projects/${encodeURIComponent(projectName)}/actions`).catch(() => null),
     ]).then(([proj, procs]) => {
       if (cancelled) return
       setProject(proj)
-      setProcesses(procs || [])
+      setProcesses(procs)
     }).catch(() => {
       if (!cancelled) toast("Failed to load project", "error")
     }).finally(() => {
       if (!cancelled) setLoading(false)
     })
     return () => { cancelled = true }
-  }, [projectName, toast])
+  })
 
   const sections: { id: Section; label: string }[] = [
     { id: "general", label: "General" },
@@ -97,37 +102,30 @@ export function ProjectSettingsModal({
 
   const content = (
     <>
-      {/* Header */}
-      <div className="flex items-center justify-between px-4 py-3 border-b border-gray-700 flex-shrink-0">
-        {fullPage ? (
-          <button className="text-sm text-gray-400 hover:text-gray-200" onClick={onClose}>
-            ← Back
-          </button>
-        ) : (
-          <h3 className="text-sm font-semibold">
-            Settings: <span className="text-blue-400">{currentName}</span>
-          </h3>
-        )}
-        {fullPage ? (
-          <span className="text-sm font-semibold text-blue-400">{currentName}</span>
-        ) : (
-          <button className="text-gray-400 hover:text-gray-200" onClick={onClose}>&times;</button>
-        )}
-      </div>
+      {fullPage && (
+        <div className="flex items-center gap-3 px-4 py-2 border-b border-gray-700 shrink-0">
+          <Button variant="utility" size="toolbar" onClick={onClose}>← Back</Button>
+          <h2 className="text-sm font-semibold truncate">Project settings · {currentName}</h2>
+        </div>
+      )}
 
       {/* Section tabs */}
-      <div className="flex border-b border-gray-700 flex-shrink-0 px-2 overflow-x-auto">
+      <div className="flex flex-wrap border-b border-gray-700 shrink-0 px-1 sm:px-2">
         {sections.map((s) => (
           <button
             key={s.id}
-            className={`px-3 py-2 text-xs transition-colors whitespace-nowrap ${
+            aria-pressed={section === s.id}
+            className={`flex-1 sm:flex-none px-1 sm:px-3 py-3 text-xs transition-colors whitespace-nowrap ${
               section === s.id
                 ? "text-white border-b-2 border-blue-500"
                 : s.id === "danger"
                   ? "text-red-400 hover:text-red-300"
                   : "text-gray-400 hover:text-gray-200"
             }`}
-            onClick={() => setSection(s.id)}
+            onClick={() => {
+              setSection(s.id)
+              contentRef.current?.scrollTo(0, 0)
+            }}
           >
             {s.label}
           </button>
@@ -135,46 +133,55 @@ export function ProjectSettingsModal({
       </div>
 
       {/* Content */}
-      <div className="flex-1 min-h-0 overflow-auto p-4">
+      <div ref={contentRef} className="flex-1 min-h-0 overflow-auto p-4 max-w-2xl w-full mx-auto">
         {loading ? (
           <p className="text-xs text-gray-500 animate-pulse">Loading...</p>
         ) : !project ? (
-          <p className="text-xs text-red-400">Failed to load project</p>
+          <p className="text-xs text-red-400">Failed to load project. <Button variant="utility" size="toolbar" onClick={retry}>Retry</Button></p>
         ) : (
           <>
-            {section === "general" && (
+            <div hidden={section !== "general"}>
               <GeneralSection
                 project={project}
                 collections={collections}
                 currentName={currentName}
                 toast={toast}
-                onUpdate={(p) => { setProject(p); setCurrentName(p.name); loadProjects() }}
+                onUpdate={(p) => { setProject(p); setCurrentName(p.name) }}
               />
-            )}
-            {section === "profile" && (
+            </div>
+            <div hidden={section !== "profile"}>
               <ProfileSection
                 project={project}
                 currentName={currentName}
                 toast={toast}
                 onUpdate={(cfg) => setProject((p) => p ? { ...p, config: cfg } : p)}
               />
-            )}
-            {section === "terminal" && (
+            </div>
+            <div hidden={section !== "terminal"}>
               <TerminalSection
                 project={project}
                 currentName={currentName}
                 toast={toast}
                 onUpdate={(cfg) => setProject((p) => p ? { ...p, config: cfg } : p)}
               />
-            )}
-            {section === "processes" && (
-              <ProcessesSection
-                processes={processes}
-                currentName={currentName}
-                toast={toast}
-                onUpdate={setProcesses}
-              />
-            )}
+            </div>
+            <div hidden={section !== "processes"}>
+              {processes === null ? (
+                <div role="alert" className="text-sm">Could not load actions.
+                  <Button variant="utility" size="toolbar" onClick={() => {
+                    void GET<ProcessDef[]>(`/projects/${encodeURIComponent(currentName)}/actions`)
+                      .then(setProcesses).catch(() => toast("Could not load actions", "error"))
+                  }}>Retry</Button>
+                </div>
+              ) : (
+                <ProcessesSection
+                  processes={processes}
+                  currentName={currentName}
+                  toast={toast}
+                  onUpdate={setProcesses}
+                />
+              )}
+            </div>
             {section === "danger" && (
               <DangerSection
                 currentName={currentName}
@@ -198,14 +205,7 @@ export function ProjectSettingsModal({
   }
 
   return (
-    <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50" onClick={onClose}>
-      <div
-        className="bg-gray-800 rounded-lg w-full max-w-xl shadow-xl border border-gray-700 max-h-[85vh] flex flex-col"
-        onClick={(e) => e.stopPropagation()}
-      >
-        {content}
-      </div>
-    </div>
+    <SettingsDialog title={`Project settings · ${currentName}`} onClose={onClose}>{content}</SettingsDialog>
   )
 }
 
@@ -228,7 +228,12 @@ function GeneralSection({
   const [description, setDescription] = useState(project.description || "")
   const [path, setPath] = useState(project.path)
   const [kind, setKind] = useState<ProjectKind>(project.kind || "code")
-  const [collectionId, setCollectionId] = useState(project.collection_id || "general")
+  const storedCollection = useProjectStore((s) => s.projects.find((p) => p.name === currentName)?.collection_id)
+  const savedCollection = storedCollection || project.collection_id || "general"
+  const [draftCollection, setDraftCollection] = useState("")
+  const [creating, setCreating] = useState(false)
+  const collectionId = draftCollection || savedCollection
+  const moving = collectionId !== savedCollection
   const [saving, setSaving] = useState(false)
   const [showCollectionsModal, setShowCollectionsModal] = useState(false)
 
@@ -240,7 +245,9 @@ function GeneralSection({
   const [ruleTitle, setRuleTitle] = useState("")
   const [ruleBody, setRuleBody] = useState("")
   const [proposing, setProposing] = useState(false)
-  const [proposedRelpath, setProposedRelpath] = useState("")
+  const [proposal, setProposal] = useState({ collection: "", path: "" })
+  const proposedRelpath = proposal.collection === savedCollection ? proposal.path : ""
+  const setProposedRelpath = (path: string) => setProposal({ collection: savedCollection, path })
 
   const handleUpload = async () => {
     if (!uploadTitle.trim() || !uploadText.trim()) return
@@ -298,92 +305,114 @@ function GeneralSection({
   const save = async () => {
     if (!name.trim()) { toast("Name is required", "error"); return }
     if (!path.trim()) { toast("Path is required", "error"); return }
+    if (moving && !confirm(`Move “${currentName}” to “${collections.find((c) => c.id === collectionId)?.name}”?\n\n${moveImpact}`)) return
     setSaving(true)
+    let moved = false
+    let renamed = false
     try {
-      // Move collection before rename if changed
-      if (collectionId !== (project.collection_id || "general")) {
-        await POST(`/projects/${encodeURIComponent(currentName)}/move`, { collection_id: collectionId })
+      if (moving) {
+        await moveProject(currentName, collectionId)
+        moved = true
+        onUpdate({ ...project, collection_id: collectionId })
       }
       const result = await PATCH<ProjectDetail>(
         `/projects/${encodeURIComponent(currentName)}`,
         { name: name.trim(), description, path: path.trim(), kind }
       )
-      result.collection_id = collectionId
-      result.kind = result.kind || kind
-      onUpdate(result)
+      onUpdate({ ...project, ...result, collection_id: collectionId })
+      renamed = result.name !== currentName
+      setName(result.name)
+      setPath(result.path)
+      if (result.name !== currentName && useProjectStore.getState().currentProject === currentName) {
+        useProjectStore.getState().selectProject(result.name)
+      }
       toast("General settings saved", "success")
     } catch {
-      toast("Failed to save", "error")
+      toast(moved ? "Project moved, but other settings could not be saved." : "Could not save project settings.", "error")
+    } finally {
+      if (moved || renamed) await refreshAssignments()
+      else await useProjectStore.getState().loadProjects().catch(() => toast("Could not refresh projects", "error"))
+      if (moved) setDraftCollection("")
     }
     setSaving(false)
   }
 
   return (
     <div className="space-y-3">
-      <div>
-        <Label>Name</Label>
-        <input className="input-cls" value={name} onChange={(e) => setName(e.target.value)} />
-      </div>
-      <div>
-        <Label>Description</Label>
-        <textarea
-          className="input-cls resize-none"
-          rows={3}
-          value={description}
-          onChange={(e) => setDescription(e.target.value)}
-          placeholder="What does this project do?"
-        />
-      </div>
-      <div>
-        <Label>Path</Label>
-        <input className="input-cls font-mono text-xs" value={path} onChange={(e) => setPath(e.target.value)} />
-      </div>
-      <div>
-        <Label>Project Kind</Label>
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
-          {PROJECT_KIND_OPTIONS.map((opt) => (
+      <fieldset disabled={saving} className="min-w-0 space-y-3">
+        <div>
+          <Label>Name</Label>
+          <input aria-label="Project name" className="input-cls" value={name} onChange={(e) => setName(e.target.value)} />
+        </div>
+        <div>
+          <Label>Description</Label>
+          <textarea
+            className="input-cls resize-none"
+            rows={3}
+            aria-label="Description" value={description}
+            onChange={(e) => setDescription(e.target.value)}
+            placeholder="What does this project do?"
+          />
+        </div>
+        <div>
+          <Label>Path</Label>
+          <input aria-label="Project path" className="input-cls font-mono text-xs" value={path} onChange={(e) => setPath(e.target.value)} />
+        </div>
+        <div>
+          <Label>Project Kind</Label>
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+            {PROJECT_KIND_OPTIONS.map((opt) => (
+              <button
+                key={opt.id}
+                aria-pressed={kind === opt.id}
+                type="button"
+                onClick={() => setKind(opt.id)}
+                title={opt.hint}
+                className={`rounded border px-2 py-1.5 text-xs font-medium transition-colors ${
+                  kind === opt.id
+                    ? "border-blue-500 bg-blue-600/20 text-blue-200"
+                    : "border-gray-700 bg-gray-900 text-gray-400 hover:border-gray-600 hover:text-gray-200"
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+          <p className="mt-1 text-[10px] text-gray-500">
+            {PROJECT_KIND_OPTIONS.find((o) => o.id === kind)?.hint} · Saved to <code>~/.rdc/projects/{name || currentName}.yaml</code>
+          </p>
+        </div>
+        <div>
+          <div className="flex items-center justify-between mb-1">
+            <Label>Collection</Label>
             <button
-              key={opt.id}
               type="button"
-              onClick={() => setKind(opt.id)}
-              title={opt.hint}
-              className={`rounded border px-2 py-1.5 text-xs font-medium transition-colors ${
-                kind === opt.id
-                  ? "border-blue-500 bg-blue-600/20 text-blue-200"
-                  : "border-gray-700 bg-gray-900 text-gray-400 hover:border-gray-600 hover:text-gray-200"
-              }`}
+              onClick={() => setShowCollectionsModal(true)}
+              className="text-[11px] text-blue-400 hover:text-blue-300"
             >
-              {opt.label}
+              Manage collections
             </button>
-          ))}
+          </div>
+          <CollectionPicker
+            value={collectionId}
+            onChange={setDraftCollection}
+            onCreatingChange={setCreating}
+            collections={collections}
+          />
         </div>
-        <p className="mt-1 text-[10px] text-gray-500">
-          {PROJECT_KIND_OPTIONS.find((o) => o.id === kind)?.hint} · Saved to <code>~/.rdc/projects/{name || currentName}.yaml</code>
-        </p>
-      </div>
-      <div>
-        <div className="flex items-center justify-between mb-1">
-          <Label>Collection</Label>
-          <button
-            type="button"
-            onClick={() => setShowCollectionsModal(true)}
-            className="text-[11px] text-blue-400 hover:text-blue-300"
-          >
-            Collections
-          </button>
+        {showCollectionsModal && (
+          <CollectionsManagerModal onClose={() => setShowCollectionsModal(false)} />
+        )}
+        {moving && <p className="text-xs text-gray-400">{moveImpact}</p>}
+        <div className="flex justify-end">
+          <Button variant="action" size="toolbar" onClick={save}
+            disabled={saving || creating || (moving && !collections.some((c) => c.id === collectionId))}>
+            {saving ? "Saving…" : moving ? "Move and save" : "Save changes"}
+          </Button>
         </div>
-        <CollectionPicker
-          value={collectionId}
-          onChange={setCollectionId}
-          collections={collections}
-        />
-      </div>
-      {showCollectionsModal && (
-        <CollectionsManagerModal onClose={() => setShowCollectionsModal(false)} />
-      )}
-      {/* Knowledge & Rules Block */}
-      <div className="pt-3 border-t border-gray-700/60 space-y-3">
-        <h4 className="text-xs font-semibold text-gray-300">Collection Knowledge</h4>
+      </fieldset>
+      <div hidden={moving || saving} className="pt-3 border-t border-gray-700/60 space-y-3">
+        <h4 className="text-xs font-semibold text-gray-300">Collection knowledge · {collections.find((c) => c.id === savedCollection)?.name || savedCollection}</h4>
 
         {/* Upload note / doc */}
         <div className="p-2.5 rounded bg-gray-800/60 border border-gray-700/50 space-y-2">
@@ -463,15 +492,6 @@ function GeneralSection({
           </div>
         </div>
       </div>
-      <div className="flex justify-end">
-        <button
-          className="px-3 py-1.5 text-xs rounded bg-blue-600 hover:bg-blue-700 text-white disabled:opacity-50"
-          onClick={save}
-          disabled={saving}
-        >
-          {saving ? "Saving..." : "Save"}
-        </button>
-      </div>
     </div>
   )
 }
@@ -492,20 +512,21 @@ function TerminalSection({
   const presets = useTerminalPresetsStore((s) => s.presets)
   const loadPresets = useTerminalPresetsStore((s) => s.load)
 
-  useEffect(() => {
+  useMountEffect(() => {
     loadPresets()
-  }, [loadPresets])
+  })
 
   const current = project.config?.terminal_command ?? "cursor-agent"
   const isCustom = !presets.some((p) => p.command === current)
-  const [selectedPreset, setSelectedPreset] = useState(isCustom ? "__custom__" : current)
+  const [presetChoice, setSelectedPreset] = useState<string | null>(null)
+  const selectedPreset = presetChoice ?? (isCustom ? "__custom__" : current)
   const [customCommand, setCustomCommand] = useState(isCustom ? current : "")
   const [saving, setSaving] = useState(false)
 
   const resolvedCommand = selectedPreset === "__custom__" ? customCommand.trim() : selectedPreset
 
   const save = async () => {
-    const cmd = resolvedCommand || "cursor-agent"
+    const cmd = resolvedCommand
     setSaving(true)
     try {
       await PATCH(`/projects/${encodeURIComponent(currentName)}/config`, {
@@ -525,7 +546,7 @@ function TerminalSection({
         <Label>Default Agent</Label>
         <select
           className="input-cls"
-          value={selectedPreset}
+          aria-label="Default agent" value={selectedPreset}
           onChange={(e) => {
             setSelectedPreset(e.target.value)
             if (e.target.value !== "__custom__") setCustomCommand("")
@@ -558,13 +579,9 @@ function TerminalSection({
       )}
 
       <div className="flex justify-end">
-        <button
-          className="px-3 py-1.5 text-xs rounded bg-blue-600 hover:bg-blue-700 text-white disabled:opacity-50"
-          onClick={save}
-          disabled={saving}
-        >
-          {saving ? "Saving..." : "Save"}
-        </button>
+        <Button variant="action" size="toolbar" onClick={save} disabled={saving || (selectedPreset === "__custom__" && !resolvedCommand)}>
+          {saving ? "Saving…" : "Save changes"}
+        </Button>
       </div>
     </div>
   )
@@ -730,13 +747,9 @@ function ProcessesSection({
       )}
 
       <div className="flex justify-end">
-        <button
-          className="px-3 py-1.5 text-xs rounded bg-blue-600 hover:bg-blue-700 text-white disabled:opacity-50"
-          onClick={save}
-          disabled={saving}
-        >
-          {saving ? "Saving..." : "Save"}
-        </button>
+        <Button variant="action" size="toolbar" onClick={save} disabled={saving}>
+          {saving ? "Saving…" : "Save changes"}
+        </Button>
       </div>
     </div>
   )
@@ -919,13 +932,9 @@ function ProfileSection({
       </div>
 
       <div className="flex justify-end">
-        <button
-          className="px-3 py-1.5 text-xs rounded bg-blue-600 hover:bg-blue-700 text-white disabled:opacity-50"
-          onClick={save}
-          disabled={saving}
-        >
-          {saving ? "Saving..." : "Save"}
-        </button>
+        <Button variant="action" size="toolbar" onClick={save} disabled={saving}>
+          {saving ? "Saving…" : "Save changes"}
+        </Button>
       </div>
     </div>
   )

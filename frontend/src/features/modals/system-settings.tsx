@@ -1,3 +1,4 @@
+import { Button } from "@/components/ui/button"
 import { PairInvitation } from "./pair-device"
 import { useState, useCallback } from "react"
 import { useMountEffect } from "@/hooks/use-mount-effect"
@@ -128,6 +129,8 @@ export function SystemSettingsModal({ onClose }: { onClose: () => void }) {
   const [section, setSection] = useState<Section>("voice")
 
   const [ttsConfig, setTtsConfig] = useState<TTSConfig | null>(null)
+  const [voiceDraft, setVoiceDraft] = useState<Partial<TTSConfig>>({})
+  const [savingVoice, setSavingVoice] = useState(false)
   const [availableVoices, setAvailableVoices] = useState<Record<string, string[]>>({})
   const [nanobotConfig, setNanobotConfig] = useState<NanobotConfig | null>(null)
   const [nanobotModels, setNanobotModels] = useState<NanobotModel[]>([])
@@ -197,18 +200,20 @@ export function SystemSettingsModal({ onClose }: { onClose: () => void }) {
 
   useMountEffect(() => { void loadAll() })
 
-  const saveTTS = async (key: string, value: unknown) => {
+  const voiceChanged = ttsConfig && (Object.keys(voiceDraft) as (keyof TTSConfig)[]).some((key) => voiceDraft[key] !== ttsConfig[key])
+
+  const saveTTS = async () => {
+    if (!ttsConfig || !voiceChanged) return
+    setSavingVoice(true)
     try {
-      await POST("/tts/config", { [key]: value })
-      toast("Saved", "success")
-      // Reload to get updated voice lists
-      const tts = await GET<{ config: TTSConfig; available_voices: Record<string, string[]> }>("/tts/config")
-      if (tts) {
-        setTtsConfig(tts.config)
-        setAvailableVoices(tts.available_voices || {})
-      }
+      await POST("/tts/config", voiceDraft)
+      setTtsConfig({ ...ttsConfig, ...voiceDraft })
+      setVoiceDraft({})
+      toast("Voice settings saved", "success")
     } catch {
-      toast("Failed to save", "error")
+      toast("Could not save voice settings. Try again.", "error")
+    } finally {
+      setSavingVoice(false)
     }
   }
 
@@ -252,11 +257,12 @@ export function SystemSettingsModal({ onClose }: { onClose: () => void }) {
   return (
     <div className="fixed inset-0 h-app bg-gray-900 z-50 flex flex-col text-gray-100">
       {/* Header */}
-      <div className="flex items-center justify-between px-4 py-3 border-b border-gray-700 flex-shrink-0">
+      <div className="flex flex-wrap gap-2 items-center justify-between px-4 py-3 border-b border-gray-700 flex-shrink-0">
         <div className="flex items-center gap-3">
           <button
             className="text-sm text-gray-400 hover:text-gray-200"
-            onClick={onClose}
+            disabled={savingVoice}
+            onClick={() => { if (!voiceChanged || confirm("Discard unsaved voice changes?")) onClose() }}
           >
             ← Back
           </button>
@@ -278,6 +284,7 @@ export function SystemSettingsModal({ onClose }: { onClose: () => void }) {
             {LAYOUTS.map((l) => (
               <button
                 key={l.id}
+                aria-pressed={layout === l.id}
                 className={`px-3 py-1 text-xs font-medium ${
                   layout === l.id
                     ? "bg-blue-600 text-white"
@@ -293,13 +300,24 @@ export function SystemSettingsModal({ onClose }: { onClose: () => void }) {
       </div>
 
       {/* Section tabs, grouped (filtered by current token permissions) */}
-      <div className="flex border-b border-gray-700 flex-shrink-0 px-2 overflow-x-auto">
+      {visibleGroups.length > 0 && <div className="px-4 py-2 xl:hidden">
+        <select aria-label="Settings section" className="input-cls" value={activeSection}
+          onChange={(e) => setSection(e.target.value as Section)}>
+          {visibleGroups.map((group) => (
+            <optgroup key={group.label} label={group.label}>
+              {group.sections.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
+            </optgroup>
+          ))}
+        </select>
+      </div>}
+      <div className="hidden xl:flex border-b border-gray-700 flex-shrink-0 px-2 overflow-x-auto">
         {visibleGroups.map((group) => (
           <div key={group.label} className="flex items-end gap-0.5 pr-3 mr-1 border-r border-gray-800 last:border-r-0">
             <span className="px-1 pb-2 text-[10px] uppercase tracking-wide text-gray-600 whitespace-nowrap">{group.label}</span>
             {group.sections.map((s) => (
               <button
                 key={s.id}
+                aria-pressed={activeSection === s.id}
                 className={`px-2.5 py-2 text-xs whitespace-nowrap transition-colors ${
                   activeSection === s.id
                     ? "text-white border-b-2 border-blue-500"
@@ -315,14 +333,21 @@ export function SystemSettingsModal({ onClose }: { onClose: () => void }) {
       </div>
 
       {/* Content */}
-      <div className="flex-1 min-h-0 overflow-auto p-4 max-w-2xl w-full mx-auto">
+      <div key={activeSection} className="flex-1 min-h-0 overflow-auto p-4 max-w-2xl w-full mx-auto">
         {loading ? (
           <p className="text-xs text-gray-500 animate-pulse">Loading...</p>
+        ) : !visibleGroups.length ? (
+          <p className="text-sm text-gray-400">No settings are available for your role.</p>
+        ) : (activeSection === "nanobot" && !nanobotConfig) || (activeSection === "voice" && !ttsConfig) || (["keys", "info"].includes(activeSection) && !adminSettings) ? (
+          <div role="alert" className="text-sm">Could not load these settings. <Button variant="utility" size="toolbar" onClick={loadAll}>Retry</Button></div>
         ) : (
           <>
             {activeSection === "voice" && ttsConfig && (
               <VoiceSection
-                config={ttsConfig}
+                config={{ ...ttsConfig, ...voiceDraft }}
+                onChange={(patch) => setVoiceDraft((draft) => ({ ...draft, ...patch }))}
+                dirty={!!voiceChanged}
+                saving={savingVoice}
                 voices={availableVoices}
                 onSave={saveTTS}
                 onTest={testVoice}
@@ -515,19 +540,25 @@ function TerminalSectionGlobal() {
 function VoiceSection({
   config,
   voices,
+  onChange,
+  dirty,
+  saving,
   onSave,
   onTest,
 }: {
   config: TTSConfig
   voices: Record<string, string[]>
-  onSave: (key: string, value: unknown) => void
+  onChange: (patch: Partial<TTSConfig>) => void
+  dirty: boolean
+  saving: boolean
+  onSave: () => void
   onTest: () => void
 }) {
   const primaryVoices = voices[config.provider] || []
   const fallbackVoices = voices[config.fallback_provider] || []
 
   return (
-    <div className="space-y-4">
+    <fieldset disabled={saving} className="min-w-0 space-y-4">
       <div className="grid grid-cols-2 gap-3">
         <div>
           <Label>Primary Provider</Label>
@@ -536,11 +567,9 @@ function VoiceSection({
             value={config.provider}
             onChange={(e) => {
               const newProv = e.target.value
-              onSave("provider", newProv)
-              const provVoices = voices[newProv] || []
-              if (provVoices.length > 0 && !provVoices.includes(config.voice)) {
-                onSave("voice", provVoices[0])
-              }
+              const options = voices[newProv] || []
+              const voice = config.voice
+              onChange({ provider: newProv, voice: options.includes(voice) ? voice : options[0] || "" })
             }}
           >
             <option value="deepgram">Deepgram (Fast &amp; Natural)</option>
@@ -550,7 +579,7 @@ function VoiceSection({
         </div>
         <div>
           <Label>Voice</Label>
-          <select className="input-cls" value={config.voice} onChange={(e) => onSave("voice", e.target.value)}>
+          <select className="input-cls" value={config.voice} onChange={(e) => onChange({ voice: e.target.value })}>
             {primaryVoices.map((v) => <option key={v} value={v}>{v}</option>)}
           </select>
         </div>
@@ -561,11 +590,9 @@ function VoiceSection({
             value={config.fallback_provider}
             onChange={(e) => {
               const newProv = e.target.value
-              onSave("fallback_provider", newProv)
-              const provVoices = voices[newProv] || []
-              if (provVoices.length > 0 && !provVoices.includes(config.fallback_voice)) {
-                onSave("fallback_voice", provVoices[0])
-              }
+              const options = voices[newProv] || []
+              const voice = config.fallback_voice
+              onChange({ fallback_provider: newProv, fallback_voice: options.includes(voice) ? voice : options[0] || "" })
             }}
           >
             <option value="elevenlabs">ElevenLabs</option>
@@ -576,7 +603,7 @@ function VoiceSection({
         </div>
         <div>
           <Label>Fallback Voice</Label>
-          <select className="input-cls" value={config.fallback_voice} onChange={(e) => onSave("fallback_voice", e.target.value)}>
+          <select className="input-cls" value={config.fallback_voice} onChange={(e) => onChange({ fallback_voice: e.target.value })}>
             {fallbackVoices.map((v) => <option key={v} value={v}>{v}</option>)}
           </select>
         </div>
@@ -591,7 +618,7 @@ function VoiceSection({
               <input
                 type="range" min="0" max="1" step="0.1"
                 value={config.elevenlabs_stability}
-                onChange={(e) => onSave("elevenlabs_stability", e.target.value)}
+                onChange={(e) => onChange({ elevenlabs_stability: e.target.valueAsNumber })}
                 className="w-full"
               />
               <p className="text-[10px] text-gray-500">Higher = more consistent</p>
@@ -601,7 +628,7 @@ function VoiceSection({
               <input
                 type="range" min="0" max="1" step="0.1"
                 value={config.elevenlabs_similarity}
-                onChange={(e) => onSave("elevenlabs_similarity", e.target.value)}
+                onChange={(e) => onChange({ elevenlabs_similarity: e.target.valueAsNumber })}
                 className="w-full"
               />
               <p className="text-[10px] text-gray-500">Higher = closer to original voice</p>
@@ -610,13 +637,12 @@ function VoiceSection({
         </div>
       )}
 
-      <button
-        className="px-3 py-1.5 text-xs rounded bg-purple-600 hover:bg-purple-700 text-white"
-        onClick={onTest}
-      >
-        Test Voice
-      </button>
-    </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <Button variant="action" size="toolbar" onClick={onSave} disabled={!dirty}>{saving ? "Saving…" : "Save changes"}</Button>
+        <Button variant="utility" size="toolbar" onClick={onTest} disabled={dirty}>Test voice</Button>
+        {dirty && <p className="text-xs text-gray-400">Save changes before testing.</p>}
+      </div>
+    </fieldset>
   )
 }
 
@@ -1451,14 +1477,16 @@ function ServerInfoSection({ settings }: { settings: Record<string, string> }) {
 
 function SessionsSection({ toast }: { toast: (msg: string, type?: "info" | "success" | "error" | "warning") => void }) {
   const [sessions, setSessions] = useState<PairedSession[]>([])
+  const [failed, setFailed] = useState(false)
   const [loading, setLoading] = useState(true)
 
   const load = useCallback(async () => {
+    setFailed(false)
     setLoading(true)
     try {
       const data = await GET<PairedSession[]>("/auth/sessions")
       setSessions(data || [])
-    } catch { /* */ }
+    } catch { setFailed(true) }
     setLoading(false)
   }, [])
 
@@ -1479,7 +1507,8 @@ function SessionsSection({ toast }: { toast: (msg: string, type?: "info" | "succ
   return (
     <div className="space-y-2">
       <PairInvitation onDone={load} />
-      {sessions.length === 0 && <p className="text-center py-4 text-sm text-gray-400">No paired devices</p>}
+      {failed && <div role="alert" className="text-sm">Could not load paired devices. <Button variant="utility" size="toolbar" onClick={load}>Retry</Button></div>}
+      {!failed && sessions.length === 0 && <p className="text-center py-4 text-sm text-gray-400">No paired devices</p>}
       {sessions.map((s) => (
         <div key={s.id} className="flex items-center justify-between bg-gray-700 rounded px-3 py-2">
           <div className="min-w-0 flex-1">
@@ -1495,7 +1524,9 @@ function SessionsSection({ toast }: { toast: (msg: string, type?: "info" | "succ
           </div>
           <button
             className="px-2 py-1 text-[10px] rounded bg-red-600 hover:bg-red-700 text-white flex-shrink-0 ml-2"
-            onClick={() => revoke(s.id)}
+            onClick={() => {
+              if (confirm(`Revoke access for ${s.device_name || "this device"}? It will need to pair again.`)) void revoke(s.id)
+            }}
           >
             Revoke
           </button>
@@ -1777,11 +1808,16 @@ function EmailSection({ toast }: { toast: (msg: string, level: "info" | "success
   const [saving, setSaving] = useState(false)
   const [preset, setPreset] = useState("custom")
 
-  useMountEffect(() => {
-    GET<EmailCfg>("/channels/email/config").then((data) => {
-      if (data) setCfg(data)
-    })
-  })
+  const [failed, setFailed] = useState(false)
+  const load = async () => {
+    setFailed(false)
+    try {
+      setCfg(await GET<EmailCfg>("/channels/email/config"))
+    } catch {
+      setFailed(true)
+    }
+  }
+  useMountEffect(() => { void load() })
 
   const update = (patch: Partial<EmailCfg>) => setCfg((prev) => prev ? { ...prev, ...patch } : prev)
 
@@ -1807,6 +1843,7 @@ function EmailSection({ toast }: { toast: (msg: string, level: "info" | "success
     setSaving(false)
   }
 
+  if (failed) return <div role="alert" className="text-sm">Could not load email settings. <Button size="toolbar" variant="utility" onClick={load}>Retry</Button></div>
   if (!cfg) return <div className="text-xs text-gray-500">Loading...</div>
 
   return (
@@ -1910,12 +1947,9 @@ function EmailSection({ toast }: { toast: (msg: string, level: "info" | "success
         </div>
       </div>
 
-      <button
-        className="px-3 py-1.5 text-xs rounded bg-blue-600 hover:bg-blue-500 text-white disabled:opacity-50"
-        onClick={save} disabled={saving}
-      >
-        {saving ? "Saving..." : "Save"}
-      </button>
+      <Button variant="action" size="toolbar" onClick={save} disabled={saving}>
+        {saving ? "Saving…" : "Save changes"}
+      </Button>
     </div>
   )
 }

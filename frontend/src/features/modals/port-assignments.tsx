@@ -1,3 +1,5 @@
+import { SettingsDialog } from "@/components/settings-dialog"
+import { Button } from "@/components/ui/button"
 import { useState } from "react"
 import { GET, POST, DELETE as DEL } from "@/lib/api"
 import { useUIStore } from "@/stores/ui-store"
@@ -18,10 +20,12 @@ export function PortAssignmentsModal({ onClose }: { onClose: () => void }) {
   const loadProcesses = useProcessStore((s) => s.loadProcesses)
   const [ports, setPorts] = useState<PortAssignment[]>([])
   const [edits, setEdits] = useState<Record<string, number>>({}) // key: "project/service" → port
+  const [failed, setFailed] = useState(false)
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
 
   const loadPorts = async () => {
+    setFailed(false)
     setLoading(true)
     try {
       const data = await GET<PortAssignment[]>("/ports")
@@ -32,7 +36,7 @@ export function PortAssignmentsModal({ onClose }: { onClose: () => void }) {
       })
       setEdits(initial)
     } catch {
-      toast("Failed to load ports", "error")
+      setFailed(true)
     }
     setLoading(false)
   }
@@ -51,46 +55,49 @@ export function PortAssignmentsModal({ onClose }: { onClose: () => void }) {
   const conflicts = Object.entries(portCounts).filter(([, keys]) => keys.length > 1)
 
   // Group by project
-  const byProject: Record<string, PortAssignment[]> = {}
+  const byProject: Record<string, PortAssignment[]> = Object.create(null)
   ports.forEach((p) => {
     if (!byProject[p.project]) byProject[p.project] = []
     byProject[p.project].push(p)
   })
 
+  const invalid = Object.values(edits).some((port) => !Number.isInteger(port) || port < 1 || port > 65535)
+  const changed = ports.filter((p) => edits[`${p.project}/${p.service}`] !== p.port)
+
   const handleRemove = async (project: string, service: string) => {
+    if (!confirm(`Clear the port for ${project}/${service}?`)) return
+    setSaving(true)
     try {
       await DEL(`/ports/${encodeURIComponent(project)}/${encodeURIComponent(service)}`)
       toast("Port cleared", "success")
-      await Promise.all([loadPorts(), loadProcesses()])
+      setPorts((items) => items.filter((p) => p.project !== project || p.service !== service))
+      setEdits((before) => {
+        const next = { ...before }
+        delete next[`${project}/${service}`]
+        return next
+      })
+      await loadProcesses()
     } catch {
       toast("Failed to clear port", "error")
+    } finally {
+      setSaving(false)
     }
   }
 
   const handleSave = async () => {
     setSaving(true)
     try {
-      let changed = 0
       let needsRestart = false
-      for (const [key, port] of Object.entries(edits)) {
-        const sepIdx = key.indexOf("/")
-        const project = key.slice(0, sepIdx)
-        const service = key.slice(sepIdx + 1)
-        const orig = ports.find((p) => p.project === project && p.service === service)
-        if (orig && orig.port !== port && port > 0) {
-          const res = await POST<{ needs_restart?: boolean }>(`/ports/set?force=true`, {
-            project,
-            service,
-            port,
-          })
-          changed += 1
-          if (res?.needs_restart) needsRestart = true
-        }
+      for (const { project, service } of changed) {
+        const port = edits[`${project}/${service}`]
+        const res = await POST<{ needs_restart?: boolean }>("/ports/set?force=true", { project, service, port })
+        if (res?.needs_restart) needsRestart = true
+        setPorts((items) => items.map((p) =>
+          p.project === project && p.service === service ? { ...p, port } : p
+        ))
       }
       await Promise.all([loadPorts(), loadProcesses()])
-      if (changed === 0) {
-        toast("No port changes to save", "info")
-      } else if (needsRestart) {
+      if (needsRestart) {
         toast("Ports saved & synced to Actions (restart running services to apply)", "success")
       } else {
         toast("Ports saved & synced to Actions", "success")
@@ -105,17 +112,9 @@ export function PortAssignmentsModal({ onClose }: { onClose: () => void }) {
   }
 
   return (
-    <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50" onClick={onClose}>
-      <div
-        className="bg-gray-800 rounded-lg w-full max-w-lg max-h-[80vh] flex flex-col shadow-xl border border-gray-700"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="flex items-center justify-between px-4 py-3 border-b border-gray-700">
-          <h3 className="text-sm font-semibold">Port Assignments</h3>
-          <button className="text-gray-400 hover:text-gray-200" onClick={onClose}>&times;</button>
-        </div>
-
-        <div className="flex-1 overflow-auto p-4 space-y-3">
+    <SettingsDialog title="Port assignments" onClose={onClose} busy={saving}>
+        <fieldset disabled={saving} className="min-w-0 overflow-y-auto p-4 space-y-3">
+          {failed && <div role="alert">Could not load ports. <Button variant="utility" size="toolbar" onClick={loadPorts}>Retry</Button></div>}
           {loading && <p className="text-xs text-gray-500 animate-pulse">Loading...</p>}
 
           {/* Shared port warning (non-blocking) */}
@@ -151,13 +150,14 @@ export function PortAssignmentsModal({ onClose }: { onClose: () => void }) {
                         {p.service}
                       </span>
                       <input
-                        type="number"
+                        type="number" min={1} max={65535}
+                        aria-label={`Port for ${key}`}
                         className="w-20 bg-gray-900 border border-gray-600 rounded px-2 py-0.5 text-xs text-gray-200 outline-none focus:border-blue-500"
-                        value={edits[key] ?? p.port}
-                        onChange={(e) => setEdits((prev) => ({ ...prev, [key]: parseInt(e.target.value) || 0 }))}
+                        value={edits[key] || ""}
+                        onChange={(e) => setEdits((prev) => ({ ...prev, [key]: Number(e.target.value) }))}
                       />
                       <button
-                        className="text-gray-500 hover:text-red-400 text-sm"
+                        aria-label={`Clear port for ${key}`} className="size-9 text-gray-400 hover:text-red-400"
                         onClick={() => handleRemove(p.project, p.service)}
                       >
                         ×
@@ -169,32 +169,18 @@ export function PortAssignmentsModal({ onClose }: { onClose: () => void }) {
             </div>
           ))}
 
-          {!loading && ports.length === 0 && (
+          {!loading && !failed && ports.length === 0 && (
             <p className="text-xs text-gray-500">No port assignments</p>
           )}
-        </div>
-
-        <div className="flex items-center justify-between px-4 py-3 border-t border-gray-700">
-          <span className="text-[10px] text-gray-400">
-            Changes sync directly to project Actions &amp; <code className="font-mono">PORT</code> env
+        </fieldset>
+        <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 border-t border-gray-700">
+          <span className="text-xs text-gray-400">
+            {invalid ? "Enter whole numbers from 1 to 65535." : "Changes sync to project actions and PORT."}
           </span>
-          <div className="flex gap-2">
-            <button
-              className="px-3 py-1.5 text-xs rounded bg-gray-600 hover:bg-gray-500 text-gray-200"
-              onClick={onClose}
-            >
-              Close
-            </button>
-            <button
-              disabled={saving}
-              className="px-3 py-1.5 text-xs rounded bg-green-600 hover:bg-green-700 disabled:opacity-50 text-white"
-              onClick={handleSave}
-            >
-              {saving ? "Saving…" : "Save Changes"}
-            </button>
-          </div>
+          <Button variant="action" size="toolbar" disabled={saving || invalid || !changed.length} onClick={handleSave}>
+            {saving ? "Saving…" : "Save changes"}
+          </Button>
         </div>
-      </div>
-    </div>
+    </SettingsDialog>
   )
 }

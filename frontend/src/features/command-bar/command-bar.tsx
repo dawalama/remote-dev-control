@@ -1,3 +1,5 @@
+import { CollectionsManagerModal } from "@/features/modals/collections-manager"
+import { useAuthStore } from "@/stores/auth-store"
 import { useState, useCallback, useRef } from "react"
 import { useUIStore } from "@/stores/ui-store"
 import { LogsPill } from "@/features/logs/logs-panel"
@@ -232,6 +234,8 @@ export function CommandBar() {
 }
 
 function SettingsButton() {
+  const [collectionsOpen, setCollectionsOpen] = useState(false)
+  const canManageProjects = useAuthStore((s) => s.role === "admin" || s.permissions.includes("projects.control"))
   const [open, setOpen] = useState(false)
   const currentProject = useProjectStore((s) => s.currentProject)
   const channels = useChannelStore((s) => s.channels)
@@ -251,10 +255,11 @@ function SettingsButton() {
       <button
         className="w-8 h-8 rounded-full flex items-center justify-center text-sm bg-gray-700 text-gray-300 hover:bg-gray-600"
         onClick={() => setOpen(!open)}
-        title="Settings"
+        title="Settings" aria-label="Settings" aria-expanded={open}
       >
         ⚙
       </button>
+      {collectionsOpen && <CollectionsManagerModal onClose={() => setCollectionsOpen(false)} />}
       {open && (
         <>
           <div className="fixed inset-0 z-40" onClick={() => setOpen(false)} />
@@ -269,6 +274,12 @@ function SettingsButton() {
               >
                 Project Settings
                 <span className="text-[10px] text-gray-500 ml-1">{currentProject}</span>
+              </button>
+            )}
+            {canManageProjects && (
+              <button className="w-full px-3 py-2 text-xs text-gray-200 hover:bg-gray-700 text-left"
+                onClick={() => { setOpen(false); setCollectionsOpen(true) }}>
+                Collections &amp; Clients
               </button>
             )}
             {activeWorkstream && (

@@ -43,7 +43,7 @@ interface ChannelState {
   loading: boolean
 
   loadChannels: () => Promise<void>
-  selectChannel: (id: string) => void
+  selectChannel: (id: string, project?: string) => void
   createChannel: (name: string, type?: string, projectIds?: string[], collectionId?: string) => Promise<Channel | null>
   updateChannel: (id: string, updates: { name?: string; collection_id?: string; project_ids?: string[]; auto_mode?: boolean }) => Promise<void>
   archiveChannel: (id: string) => Promise<void>
@@ -93,15 +93,15 @@ export const useChannelStore = create<ChannelState>((set, get) => ({
     }
   },
 
-  selectChannel: (id) => {
+  selectChannel: (id, project) => {
+    const ch = get().channels.find((c) => c.id === id)
+    const linkedProject = project && ch?.project_names?.includes(project) ? project : ch?.project_names?.[0] ?? null
     const prevId = get().activeChannelId
     localStorage.setItem(ACTIVE_CHANNEL_KEY, id)
     set({ activeChannelId: id, messages: [] })
     // When switching to a different workstream, land on an active terminal/log
     // in the target workstream if one exists; otherwise reset to "control".
     if (prevId !== id) {
-      const ch = get().channels.find((c) => c.id === id)
-      const firstProject = ch?.project_names?.[0] ?? null
       void Promise.all([
         import("@/stores/ui-store"),
         import("@/stores/terminal-store"),
@@ -126,7 +126,7 @@ export const useChannelStore = create<ChannelState>((set, get) => ({
           ch,
           id,
           terminalChannels,
-          firstProject,
+          linkedProject,
         )
         const activeTerm =
           wsTerminals.find((t) => t.waiting_for_input) ||
@@ -157,11 +157,10 @@ export const useChannelStore = create<ChannelState>((set, get) => ({
     // System/ephemeral channels with no linked project clear the selection.
     // Lazy import to avoid a channel-store ↔ project-store ↔ state-store cycle.
     void import("@/stores/project-store").then(({ useProjectStore }) => {
-      const ch = get().channels.find((c) => c.id === id)
+      if (get().activeChannelId !== id) return
       const projectStore = useProjectStore.getState()
-      const firstProject = ch?.project_names?.[0] ?? null
-      if (firstProject !== projectStore.currentProject) {
-        projectStore.selectProject(firstProject)
+      if (linkedProject !== projectStore.currentProject) {
+        projectStore.selectProject(linkedProject)
       }
     })
     get().loadMessages(id)
@@ -194,28 +193,20 @@ export const useChannelStore = create<ChannelState>((set, get) => ({
   },
 
   archiveChannel: async (id) => {
-    try {
-      await POST(`/channels/${id}/archive`, {})
-      set((s) => ({
-        channels: s.channels.filter((c) => c.id !== id),
-        activeChannelId: s.activeChannelId === id ? null : s.activeChannelId,
-      }))
-    } catch {
-      // ignore
-    }
+    await POST(`/channels/${id}/archive`, {})
+    set((s) => ({
+      channels: s.channels.filter((c) => c.id !== id),
+      activeChannelId: s.activeChannelId === id ? null : s.activeChannelId,
+    }))
   },
 
   deleteChannel: async (id) => {
-    try {
-      await DEL(`/channels/${id}`)
-      set((s) => ({
-        channels: s.channels.filter((c) => c.id !== id),
-        activeChannelId: s.activeChannelId === id ? null : s.activeChannelId,
-        messages: s.activeChannelId === id ? [] : s.messages,
-      }))
-    } catch {
-      // ignore
-    }
+    await DEL(`/channels/${id}`)
+    set((s) => ({
+      channels: s.channels.filter((c) => c.id !== id),
+      activeChannelId: s.activeChannelId === id ? null : s.activeChannelId,
+      messages: s.activeChannelId === id ? [] : s.messages,
+    }))
   },
 
   loadMessages: async (channelId) => {
@@ -250,16 +241,12 @@ export const useChannelStore = create<ChannelState>((set, get) => ({
   toggleAutoMode: async (channelId) => {
     const ch = get().channels.find((c) => c.id === channelId)
     if (!ch) return
-    try {
-      await PATCH(`/channels/${channelId}`, { auto_mode: !ch.auto_mode })
-      set((s) => ({
-        channels: s.channels.map((c) =>
-          c.id === channelId ? { ...c, auto_mode: !c.auto_mode } : c
-        ),
-      }))
-    } catch {
-      // ignore
-    }
+    await PATCH(`/channels/${channelId}`, { auto_mode: !ch.auto_mode })
+    set((s) => ({
+      channels: s.channels.map((c) =>
+        c.id === channelId ? { ...c, auto_mode: !ch.auto_mode } : c
+      ),
+    }))
   },
 
   setOrchestratorStatus: (channelId, next) => {

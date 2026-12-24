@@ -1,372 +1,190 @@
 import { useState } from "react"
+import { ChevronDown, ChevronRight } from "lucide-react"
+import { SettingsDialog } from "@/components/settings-dialog"
+import { Button } from "@/components/ui/button"
 import { GET, POST, PATCH, DELETE as DEL } from "@/lib/api"
+import { moveImpact, moveProject, refreshAssignments } from "@/lib/project-assignment"
 import { useProjectStore } from "@/stores/project-store"
 import { useUIStore } from "@/stores/ui-store"
 import { useMountEffect } from "@/hooks/use-mount-effect"
 import type { Collection, Project } from "@/types"
 
-export function CollectionsManagerModal({ onClose }: { onClose: () => void }) {
-  const toast = useUIStore((s) => s.toast)
-  const loadCollections = useProjectStore((s) => s.loadCollections)
-  const loadProjects = useProjectStore((s) => s.loadProjects)
+type Agent = { id: string; label: string; ready: boolean }
 
+export function CollectionsManagerModal({ onClose, startNew = false }: { onClose: () => void; startNew?: boolean }) {
+  const toast = useUIStore((s) => s.toast)
   const [collections, setCollections] = useState<Collection[]>([])
-  const [allProjects, setAllProjects] = useState<Project[]>([])
-  const [agents, setAgents] = useState<Array<{ id: string; label: string; ready: boolean }>>([])
+  const [projects, setProjects] = useState<Project[]>([])
+  const [agents, setAgents] = useState<Agent[]>([])
   const [expanded, setExpanded] = useState<string | null>(null)
-  const [showNew, setShowNew] = useState(false)
-  const [newName, setNewName] = useState("")
-  const [newDesc, setNewDesc] = useState("")
-  const [newRole, setNewRole] = useState<"unsorted" | "own" | "client" | "personal">("unsorted")
-  const [newAgent, setNewAgent] = useState<string>("")
+  const [draft, setDraft] = useState<Collection | null>(startNew ? { id: "", name: "" } : null)
   const [loading, setLoading] = useState(true)
+  const [failed, setFailed] = useState(false)
+  const [busy, setBusy] = useState(false)
 
   const load = async () => {
-    setLoading(true)
+    setFailed(false)
     try {
       const [colls, projs, agentData] = await Promise.all([
         GET<Collection[]>("/collections?include_archived=true"),
         GET<Project[]>("/projects"),
-        GET<{ providers: Array<{ id: string; label: string; ready: boolean }> }>("/settings/agent-providers").catch(() => null),
+        GET<{ providers: Agent[] }>("/settings/agent-providers").catch(() => null),
       ])
-      setCollections(colls || [])
-      setAllProjects(projs || [])
+      setCollections(colls)
+      setProjects(projs)
       setAgents(agentData?.providers || [])
-    } catch { /* */ }
-    setLoading(false)
-  }
-
-  useMountEffect(() => {
-    void load()
-  })
-
-  const handleCreate = async () => {
-    if (!newName.trim()) { toast("Name is required", "error"); return }
-    try {
-      await POST("/collections", {
-        name: newName.trim(),
-        description: newDesc.trim() || null,
-        role: newRole,
-        default_agent_id: newAgent.trim() || null,
-      })
-      setNewName("")
-      setNewDesc("")
-      setNewRole("unsorted")
-      setNewAgent("")
-      setShowNew(false)
-      await load()
-      void loadCollections()
-      toast("Collection created", "success")
     } catch {
-      toast("Failed to create", "error")
+      setFailed(true)
+    } finally {
+      setLoading(false)
     }
   }
 
-  const handleRoleChange = async (c: Collection, role: "unsorted" | "own" | "client" | "personal") => {
+  useMountEffect(() => { void load() })
+
+  const update = async (action: () => Promise<unknown>, message: string, assignments = false) => {
+    setBusy(true)
     try {
-      await PATCH(`/collections/${c.id}`, { role })
-      await load()
-      void loadCollections()
-      toast(`Updated role for "${c.name}"`, "success")
+      await action()
+      setDraft(null)
+      await Promise.all([load(), assignments ? refreshAssignments() : useProjectStore.getState().loadCollections()])
+      toast(message, "success")
     } catch {
-      toast("Failed to update role", "error")
+      toast("Could not save collection changes. Try again.", "error")
+    } finally {
+      setBusy(false)
     }
   }
 
-  const handleAgentChange = async (c: Collection, default_agent_id: string) => {
-    try {
-      await PATCH(`/collections/${c.id}`, { default_agent_id: default_agent_id || "" })
-      await load()
-      void loadCollections()
-      toast(`Updated default agent for "${c.name}"`, "success")
-    } catch {
-      toast("Failed to update default agent", "error")
+  const save = () => {
+    if (!draft?.name.trim()) return
+    const fields = {
+      name: draft.name.trim(), description: draft.description?.trim() || "",
+      role: draft.role || "unsorted", default_agent_id: draft.default_agent_id || "",
+    }
+    if (draft.id) {
+      const original = collections.find((c) => c.id === draft.id)
+      const agentChanged = (original?.default_agent_id || "") !== fields.default_agent_id
+      void update(() => PATCH(`/collections/${draft.id}`, {
+        ...fields, default_agent_id: agentChanged ? fields.default_agent_id : undefined,
+      }), "Collection updated")
+    } else {
+      void update(() => POST("/collections", { ...fields, default_agent_id: fields.default_agent_id || null }), "Collection created")
     }
   }
 
-  const handleEdit = async (c: Collection) => {
-    const name = prompt("Collection name:", c.name)
-    if (name === null) return
-    const description = prompt("Description:", c.description || "")
-    if (description === null) return
-    try {
-      await PATCH(`/collections/${c.id}`, { name: name.trim() || c.name, description: description.trim() || null })
-      await load()
-      void loadCollections()
-      toast("Collection updated", "success")
-    } catch {
-      toast("Failed to update", "error")
+  const remove = (c: Collection) => {
+    if (confirm(`Delete “${c.name}” and move its projects to Unclassified? Shared workstreams may lose project links.`)) {
+      void update(() => DEL(`/collections/${c.id}`), "Collection deleted", true)
     }
   }
 
-  const handleDelete = async (c: Collection) => {
-    if (!confirm(`Delete collection "${c.name}"? Projects will be moved to Unclassified.`)) return
-    try {
-      await DEL(`/collections/${c.id}`)
-      if (expanded === c.id) setExpanded(null)
-      await load()
-      void loadCollections()
-      toast("Collection deleted", "success")
-    } catch {
-      toast("Failed to delete", "error")
-    }
-  }
-
-  const handleArchive = async (c: Collection) => {
-    if (!confirm(`Archive "${c.name}"? It will be hidden, along with its projects and workstreams. Nothing is moved or deleted. You can restore it here.`)) return
-    try {
-      await POST(`/collections/${c.id}/archive`, {})
-      await load()
-      void loadCollections()
-      toast(`Archived "${c.name}"`, "success")
-    } catch {
-      toast("Failed to archive", "error")
-    }
-  }
-
-  const handleRestore = async (c: Collection) => {
-    try {
-      await POST(`/collections/${c.id}/unarchive`, {})
-      await load()
-      void loadCollections()
-      toast(`Restored "${c.name}"`, "success")
-    } catch {
-      toast("Failed to restore", "error")
-    }
-  }
-
-  const handleMove = async (projectName: string, collectionId: string) => {
-    if (!collectionId) return
-    try {
-      await POST(`/projects/${encodeURIComponent(projectName)}/move`, { collection_id: collectionId })
-      await load()
-      void loadCollections()
-      void loadProjects()
-      toast(`Moved "${projectName}"`, "success")
-    } catch {
-      toast("Failed to move", "error")
-    }
-  }
-
+  const active = collections.filter((c) => !c.archived_at)
+  const archived = collections.filter((c) => c.archived_at)
   return (
-    <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50" onClick={onClose}>
-      <div
-        className="bg-gray-800 rounded-lg w-full max-w-lg shadow-xl border border-gray-700 max-h-[80vh] flex flex-col"
-        onClick={(e) => e.stopPropagation()}
-      >
-        {/* Header */}
-        <div className="flex items-center justify-between px-4 py-3 border-b border-gray-700 flex-shrink-0">
-          <h3 className="text-sm font-semibold">Collections &amp; Client Roles</h3>
-          <div className="flex items-center gap-2">
-            <button
-              className="px-2 py-1 text-xs rounded bg-green-600 hover:bg-green-700 text-white"
-              onClick={() => setShowNew(!showNew)}
-            >
-              + New
-            </button>
-            <button className="text-gray-400 hover:text-gray-200" onClick={onClose}>&times;</button>
-          </div>
-        </div>
-
-        {/* New collection form */}
-        {showNew && (
-          <div className="px-4 py-3 border-b border-gray-700 flex flex-wrap gap-2 flex-shrink-0">
-            <input
-              className="flex-1 min-w-[120px] bg-gray-900 border border-gray-600 rounded px-2 py-1 text-xs text-gray-200 outline-none"
-              value={newName}
-              onChange={(e) => setNewName(e.target.value)}
-              placeholder="Collection name"
-              autoFocus
-            />
-            <input
-              className="flex-1 min-w-[120px] bg-gray-900 border border-gray-600 rounded px-2 py-1 text-xs text-gray-200 outline-none"
-              value={newDesc}
-              onChange={(e) => setNewDesc(e.target.value)}
-              placeholder="Description (optional)"
-            />
-            <select
-              value={newRole}
-              onChange={(e) => setNewRole(e.target.value as "unsorted" | "own" | "client" | "personal")}
-              className="bg-gray-900 border border-gray-600 rounded px-2 py-1 text-xs text-gray-200 outline-none"
-            >
-              <option value="unsorted">Unsorted</option>
-              <option value="client">Client</option>
-              <option value="own">Own</option>
-              <option value="personal">Personal</option>
-            </select>
-            <select
-              value={newAgent}
-              onChange={(e) => setNewAgent(e.target.value)}
-              className="bg-gray-900 border border-gray-600 rounded px-2 py-1 text-xs text-gray-200 outline-none max-w-[130px] truncate"
-              title="Default agent"
-            >
-              <option value="">Machine default</option>
-              {agents.map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.label} {a.ready ? "✓" : "✗"}
-                </option>
-              ))}
-            </select>
-            <button
-              className="px-2.5 py-1 text-xs rounded bg-blue-600 hover:bg-blue-700 text-white font-medium"
-              onClick={handleCreate}
-            >
-              Create
-            </button>
-          </div>
-        )}
-
-        {/* Collections list */}
-        <div className="flex-1 min-h-0 overflow-auto p-3">
-          {loading ? (
-            <p className="text-xs text-gray-500 animate-pulse">Loading...</p>
-          ) : collections.length === 0 ? (
-            <p className="text-xs text-gray-500 text-center py-4">No collections yet.</p>
-          ) : (
-            <div className="space-y-1">
-              {collections.filter((c) => !c.archived_at).map((c) => {
-                const isExpanded = expanded === c.id
-                const collProjects = allProjects.filter((p) => p.collection_id === c.id)
-                const isGeneral = c.id === "general"
-                const currentRole = c.role || "unsorted"
-
-                return (
-                  <div key={c.id} className={`rounded-lg ${isExpanded ? "bg-gray-700/50" : ""}`}>
-                    {/* Collection row */}
-                    <div
-                      className="flex items-center justify-between p-2 cursor-pointer hover:bg-gray-700/30 rounded"
-                      onClick={() => setExpanded(isExpanded ? null : c.id)}
-                    >
-                      <div className="flex items-center gap-2">
-                        <span className="text-xs text-gray-400">{isExpanded ? "\u25BC" : "\u25B6"}</span>
-                        <span className="text-xs font-medium">{c.name}</span>
-                        <span className="text-[10px] text-gray-500">
-                          {c.project_count || collProjects.length} project{(c.project_count || collProjects.length) !== 1 ? "s" : ""}
-                        </span>
-                      </div>
-                      <div className="flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
-                        {/* Role selector */}
-                        {isGeneral ? (
-                          <span className="rounded bg-gray-700 px-1.5 py-0.5 text-[9px] text-gray-400 font-medium">
-                            Unclassified
-                          </span>
-                        ) : (
-                          <select
-                            value={currentRole}
-                            onChange={(e) => handleRoleChange(c, e.target.value as "unsorted" | "own" | "client" | "personal")}
-                            className="rounded border border-gray-600 bg-gray-900 px-1.5 py-0.5 text-[10px] text-gray-300 outline-none"
-                          >
-                            <option value="unsorted">Unsorted</option>
-                            <option value="client">Client</option>
-                            <option value="own">Own</option>
-                            <option value="personal">Personal</option>
-                          </select>
-                        )}
-                        {/* Default agent selector */}
-                        <select
-                          value={c.default_agent_id || ""}
-                          onChange={(e) => handleAgentChange(c, e.target.value)}
-                          className="rounded border border-gray-600 bg-gray-900 px-1.5 py-0.5 text-[10px] text-gray-300 outline-none max-w-[110px] truncate"
-                          title="Default agent"
-                        >
-                          <option value="">Machine default</option>
-                          {agents.map((a) => (
-                            <option key={a.id} value={a.id}>
-                              {a.label} {a.ready ? "✓" : "✗"}
-                            </option>
-                          ))}
-                        </select>
-                        {!isGeneral && (
-                          <div className="flex gap-1">
-                            <button
-                              className="px-1.5 py-0.5 text-[10px] rounded bg-gray-600 hover:bg-gray-500 text-gray-200"
-                              onClick={() => handleEdit(c)}
-                            >
-                              Edit
-                            </button>
-                            <button
-                              className="px-1.5 py-0.5 text-[10px] rounded bg-gray-600 hover:bg-gray-500 text-gray-200"
-                              onClick={() => handleArchive(c)}
-                            >
-                              Archive
-                            </button>
-                            <button
-                              className="px-1.5 py-0.5 text-[10px] rounded bg-red-600 hover:bg-red-700 text-white"
-                              onClick={() => handleDelete(c)}
-                            >
-                              Delete
-                            </button>
-                          </div>
-                        )}
-                      </div>
-                    </div>
-
-                    {/* Expanded projects */}
-                    {isExpanded && (
-                      <div className="border-t border-gray-700 p-2 pl-6">
-                        {collProjects.length === 0 ? (
-                          <p className="text-[10px] text-gray-500">No projects in this collection</p>
-                        ) : (
-                          <div className="flex flex-wrap gap-1.5">
-                            {collProjects.map((p) => (
-                              <div key={p.name} className="flex items-center gap-1 bg-gray-600/50 rounded-full px-2.5 py-1 text-xs">
-                                <span>{p.name}</span>
-                                <select
-                                  className="bg-transparent text-[10px] text-gray-400 outline-none cursor-pointer ml-1"
-                                  value=""
-                                  onChange={(e) => handleMove(p.name, e.target.value)}
-                                >
-                                  <option value="">Move to...</option>
-                                  {collections.filter((cc) => cc.id !== c.id && !cc.archived_at).map((cc) => (
-                                    <option key={cc.id} value={cc.id}>{cc.name}</option>
-                                  ))}
-                                </select>
-                              </div>
-                            ))}
-                          </div>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                )
-              })}
-              {collections.some((c) => c.archived_at) && (
-                <div className="pt-2">
-                  <p className="px-2 pb-1 text-[10px] uppercase tracking-wide text-gray-500">Archived</p>
-                  {collections.filter((c) => c.archived_at).map((c) => {
-                    const collProjects = allProjects.filter((p) => p.collection_id === c.id)
-                    return (
-                      <div key={c.id} className="flex items-center justify-between p-2 rounded opacity-70">
-                        <div className="flex items-center gap-2 min-w-0">
-                          <span className="text-xs font-medium truncate">{c.name}</span>
-                          <span className="text-[10px] text-gray-500">
-                            {c.project_count || collProjects.length} project{(c.project_count || collProjects.length) !== 1 ? "s" : ""}
-                          </span>
-                        </div>
-                        <div className="flex gap-1">
-                          <button
-                            className="px-1.5 py-0.5 text-[10px] rounded bg-gray-600 hover:bg-gray-500 text-gray-200"
-                            onClick={() => handleRestore(c)}
-                          >
-                            Restore
-                          </button>
-                          <button
-                            className="px-1.5 py-0.5 text-[10px] rounded bg-red-600 hover:bg-red-700 text-white"
-                            onClick={() => handleDelete(c)}
-                          >
-                            Delete
-                          </button>
-                        </div>
-                      </div>
-                    )
-                  })}
-                </div>
-              )}
+    <SettingsDialog title="Collections" onClose={onClose} busy={busy}>
+      <fieldset disabled={busy} className="min-w-0 overflow-y-auto overscroll-contain p-4 space-y-3 text-sm">
+        {draft ? (
+          <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); save() }}>
+            <h3 className="font-semibold">{draft.id ? "Edit collection" : "New collection"}</h3>
+            <label className="block">Name
+              <input className="input-cls mt-1" autoFocus required disabled={draft.id === "general"} value={draft.name}
+                onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
+            </label>
+            <label className="block">Description (optional)
+              <input className="input-cls mt-1" value={draft.description || ""}
+                onChange={(e) => setDraft({ ...draft, description: e.target.value })} />
+            </label>
+            <label className="block">Role
+              <select className="input-cls mt-1" disabled={draft.id === "general"} value={draft.role || "unsorted"}
+                onChange={(e) => setDraft({ ...draft, role: e.target.value as Collection["role"] })}>
+                <option value="unsorted">Unsorted</option>
+                <option value="client">Client</option>
+                <option value="own">Own</option>
+                <option value="personal">Personal</option>
+              </select>
+            </label>
+            <label className="block">Default agent
+              <select className="input-cls mt-1" value={draft.default_agent_id || ""}
+                onChange={(e) => setDraft({ ...draft, default_agent_id: e.target.value })}>
+                <option value="">Machine default</option>
+                {draft.default_agent_id && !agents.some((a) => a.id === draft.default_agent_id) &&
+                  <option value={draft.default_agent_id}>{draft.default_agent_id} (unavailable)</option>}
+                {agents.map((a) => <option key={a.id} value={a.id}>{a.label}{a.ready ? "" : " (not ready)"}</option>)}
+              </select>
+            </label>
+            <div className="flex justify-end gap-2">
+              <Button type="button" variant="utility" size="toolbar" onClick={() => setDraft(null)}>Cancel</Button>
+              <Button variant="action" size="toolbar" disabled={!draft.name.trim()}>{busy ? "Saving…" : draft.id ? "Save changes" : "Create collection"}</Button>
             </div>
-          )}
-        </div>
-      </div>
-    </div>
+          </form>
+        ) : loading ? <p>Loading collections…</p> : failed ? (
+          <div role="alert">Could not load collections. <Button variant="utility" size="toolbar" onClick={load}>Retry</Button></div>
+        ) : (
+          <>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-xs text-gray-400">Expand a collection to manage projects and defaults.</p>
+              <Button size="toolbar" variant="action" onClick={() => setDraft({ id: "", name: "" })}>New collection</Button>
+            </div>
+            {active.map((c) => {
+              const open = expanded === c.id
+              const members = projects.filter((p) => (p.collection_id || "general") === c.id)
+              const targets = active.filter((other) => other.id !== c.id)
+              return (
+                <div key={c.id} className="rounded-lg border border-gray-700">
+                  <button className="w-full flex items-center gap-2 p-3 text-left hover:bg-gray-700/30" aria-expanded={open}
+                    onClick={() => setExpanded(open ? null : c.id)}>
+                    {open ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
+                    <span className="flex-1 min-w-0 break-words font-medium">{c.name}</span>
+                    <span className="text-xs text-gray-400">{members.length} {members.length === 1 ? "project" : "projects"}</span>
+                  </button>
+                  {open && (
+                    <div className="border-t border-gray-700 p-3 space-y-3">
+                      {c.description && <p className="break-words">{c.description}</p>}
+                      <p className="text-xs text-gray-400 capitalize">{c.role || "unsorted"} · {agents.find((a) => a.id === c.default_agent_id)?.label || c.default_agent_id || "Machine default"}</p>
+                      <div className="flex flex-wrap gap-1">
+                        <Button variant="utility" size="toolbar" onClick={() => setDraft(c)}>Edit</Button>
+                        {c.id !== "general" && <>
+                          <Button variant="utility" size="toolbar" onClick={() => {
+                            if (confirm(`Archive “${c.name}”? Its projects and workstreams will be hidden until you restore it here.`)) {
+                              void update(() => POST(`/collections/${c.id}/archive`, {}), "Collection archived")
+                            }
+                          }}>Archive</Button>
+                          <Button variant="utility" size="toolbar" className="text-red-400" onClick={() => remove(c)}>Delete</Button>
+                        </>}
+                      </div>
+                      {!members.length && <p className="text-xs text-gray-400">No projects in this collection.</p>}
+                      {members.map((p) => (
+                        <label key={p.name} className="grid sm:grid-cols-2 gap-2 items-center text-xs">
+                          <span className="break-words">{p.name}</span>
+                          <select className="input-cls min-w-0" value="" disabled={!targets.length} aria-label={`Move ${p.name} to collection`}
+                            onChange={(e) => {
+                              const target = targets.find((t) => t.id === e.target.value)
+                              if (target && confirm(`Move “${p.name}” to “${target.name}”?\n\n${moveImpact}`)) {
+                                void update(() => moveProject(p.name, target.id), `Moved ${p.name} to ${target.name}`, true)
+                              }
+                            }}>
+                            <option value="">{targets.length ? "Move to…" : "Create another collection to move"}</option>
+                            {targets.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+                          </select>
+                        </label>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )
+            })}
+            {!!archived.length && <h3 className="font-semibold">Archived</h3>}
+            {archived.map((c) => (
+              <div key={c.id} className="flex flex-wrap items-center gap-1">
+                <span className="flex-1 break-words min-w-0">{c.name}</span>
+                <Button variant="utility" size="toolbar" onClick={() => update(() => POST(`/collections/${c.id}/unarchive`, {}), "Collection restored")}>Restore</Button>
+                <Button variant="utility" size="toolbar" className="text-red-400" onClick={() => remove(c)}>Delete</Button>
+              </div>
+            ))}
+          </>
+        )}
+      </fieldset>
+    </SettingsDialog>
   )
 }
-
