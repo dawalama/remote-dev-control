@@ -116,7 +116,15 @@ rdc remote enable --provider tailscale  # Private HTTPS via Tailscale Serve
 rdc remote enable --provider cloudflare # Cloudflare Tunnel + Caddy previews
 rdc remote status | disable             # Inspect or lock back to 127.0.0.1
 
+# Collections
+rdc collections list [--all]            # Show IDs and counts. --all includes archived collections
+rdc collections add "My Client" --role client
+rdc collections show "My Client"        # Show details and member projects
+rdc collections move my-project "My Client"
+
 # Projects & Agents
+rdc --version                           # Also available as rdc -V or rdc version
+rdc add . --collection "My Client"      # Use a collection name or ID
 rdc add <path> [-n name]                # Register a project
 rdc list | remove <name>                # List or unregister projects
 rdc wrapper list                        # Check installed CLI agents (claude, codex, cursor)
@@ -127,6 +135,13 @@ rdc token list | revoke <id>            # Manage tokens (revoking cascades to pa
 rdc config show                         # Display ~/.rdc/config.yml
 rdc config set-secret KEY VALUE         # Store secret in 0600 vault (age-encrypted if installed)
 ```
+
+Collection names are case-insensitive. If `rdc add -c` cannot find a collection,
+it asks whether to create it. Declining cancels registration. Omit `-c` to use
+Unclassified. Collection roles are `client`, `own`, `personal`, and `unsorted` (default).
+
+Moving a project moves its dedicated workstreams and unlinks it from shared
+workstreams. Use `rdc collections move --yes` to skip confirmation in scripts.
 
 ---
 

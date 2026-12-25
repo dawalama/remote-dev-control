@@ -4,14 +4,18 @@ import json
 import os
 from datetime import datetime
 from pathlib import Path
-from typing import Annotated, Optional
+from typing import TYPE_CHECKING, Annotated, Optional
 
 import typer
 from rich import print as rprint
 from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
-from rich.tree import Tree
+
+from . import __version__
+
+if TYPE_CHECKING:
+    from .server.db.models import Collection
 
 
 app = typer.Typer(
@@ -20,6 +24,34 @@ app = typer.Typer(
     no_args_is_help=True,
 )
 console = Console()
+
+
+@app.command()
+def version() -> None:
+    """Show the RDC version."""
+    typer.echo(f"rdc {__version__}")
+
+
+def _show_version(value: bool) -> None:
+    if value:
+        version()
+        raise typer.Exit()
+
+
+@app.callback()
+def main(
+    show_version: Annotated[
+        bool,
+        typer.Option(
+            "--version",
+            "-V",
+            callback=_show_version,
+            is_eager=True,
+            help="Show the RDC version and exit.",
+        ),
+    ] = False,
+) -> None:
+    pass
 
 
 @app.command()
@@ -268,7 +300,19 @@ def add(
     if not path.exists():
         rprint(f"[red]Error:[/red] Path does not exist: {path}")
         raise typer.Exit(1)
-    
+
+    from .server.db import ProjectRepository, init_databases
+
+    init_databases()
+    target = None
+    if collection is not None:
+        collection = collection.strip()
+        target = _find_collection(collection)
+        if target is None:
+            typer.confirm(
+                f'Collection "{collection}" not found. Create it?', default=False, abort=True
+            )
+
     project_name = name or path.name
     tag_list = [t.strip() for t in tags.split(",")] if tags else []
     
@@ -353,10 +397,8 @@ def add(
         rprint(f"[green]✓[/green] Created .ai/ directory with templates")
 
     # Register in DB
-    from .server.db import init_databases, ProjectRepository
     from .server.db.models import Project as DBProject
     from .server.channel_manager import get_channel_manager
-    init_databases()
     repo = ProjectRepository()
     existing = repo.get(project_name)
     if existing:
@@ -369,25 +411,15 @@ def add(
         rprint(f"[yellow]Project already registered:[/yellow] {project_name}")
         raise typer.Exit(1)
 
-    collection_id = "general"
-    if collection:
-        from .server.db.repositories import get_collection_repo
-        coll_repo = get_collection_repo()
-        match = next(
-            (c for c in coll_repo.list() if c.id == collection or c.name.lower() == collection.lower()),
-            None,
-        )
-        if match:
-            collection_id = match.id
-        else:
-            rprint(f"[yellow]Collection not found ({collection}); using 'general'[/yellow]")
+    if collection and target is None:
+        target = _create_collection(collection)
 
     db_proj = repo.create(DBProject(
         name=project_name,
         path=str(path),
         description=description,
         tags=tag_list,
-        collection_id=collection_id,
+        collection_id=target.id if target else "general",
     ))
 
     # Create default workstream channel so the project immediately appears in the dashboard sidebar
@@ -403,6 +435,8 @@ def add(
 
     rprint(f"[green]✓[/green] Registered project: {project_name}")
     rprint(f"   Path: {path}")
+    if target:
+        typer.echo(f"   Collection: {target.name} ({target.id})")
     if description:
         rprint(f"   Description: {description}")
     if tag_list:
@@ -1845,6 +1879,123 @@ def queue_stats():
 
 collections_app = typer.Typer(help="Manage collections")
 app.add_typer(collections_app, name="collections")
+
+
+@collections_app.callback()
+def _init_collections() -> None:
+    from .server.db import init_databases
+
+    init_databases()
+
+
+def _find_collection(value: str, *, include_archived: bool = False) -> "Collection | None":
+    from .server.db.repositories import get_collection_repo
+
+    value = value.strip()
+    if not value:
+        raise typer.BadParameter("Provide a collection name or ID.")
+    items = get_collection_repo().list(include_archived=True)
+    matches = [c for c in items if c.id == value] or [
+        c for c in items if c.name.casefold() == value.casefold()
+    ]
+    if len(matches) > 1:
+        raise typer.BadParameter("Multiple collections match. Use an ID from rdc collections list.")
+    if not matches:
+        return None
+    if matches[0].archived_at and not include_archived:
+        raise typer.BadParameter("This collection is archived. Restore it in Collections first.")
+    return matches[0]
+
+
+def _create_collection(name: str, role: str = "unsorted") -> "Collection":
+    from .server.db.models import Collection
+    from .server.db.repositories import get_collection_repo
+
+    if _find_collection(name):
+        raise typer.BadParameter(f"Collection already exists: {name}")
+    if role not in get_collection_repo().VALID_ROLES:
+        raise typer.BadParameter("Choose client, own, personal, or unsorted.", param_hint="--role")
+    created = get_collection_repo().create(Collection(name=name.strip(), role=role))
+    typer.echo(f"Created collection {created.name} ({created.id})")
+    return created
+
+
+@collections_app.command("list")
+def collections_list(
+    include_archived: Annotated[
+        bool, typer.Option("--all", help="Include archived collections.")
+    ] = False,
+) -> None:
+    """List collection names, IDs, roles and project counts."""
+    from .server.db.repositories import get_collection_repo
+
+    repo = get_collection_repo()
+    counts = repo.project_counts()
+    typer.echo("Name\tID\tRole\tProjects")
+    for item in repo.list(include_archived=include_archived):
+        label = item.name + (" (archived)" if item.archived_at else "")
+        typer.echo(f"{label}\t{item.id}\t{item.role}\t{counts.get(item.id, 0)}")
+
+
+@collections_app.command("add")
+def collections_add(
+    name: str,
+    role: Annotated[str, typer.Option(help="client, own, personal, or unsorted")] = "unsorted",
+) -> None:
+    """Create a collection and print its ID."""
+    _create_collection(name, role)
+    _notify_running_server_projects_changed()
+
+
+@collections_app.command("show")
+def collections_show(collection: str) -> None:
+    """Show a collection and its projects by name or ID."""
+    from .server.db.repositories import get_project_repo
+
+    item = _find_collection(collection, include_archived=True)
+    if not item:
+        raise typer.BadParameter("Collection not found. Run rdc collections list --all.")
+    typer.echo(f"Name: {item.name}\nID: {item.id}\nRole: {item.role}")
+    typer.echo("Status: archived" if item.archived_at else "Status: active")
+    if item.description:
+        typer.echo(f"Description: {item.description}")
+    projects = [p.name for p in get_project_repo().list() if p.collection_id == item.id]
+    typer.echo(f"Projects ({len(projects)})")
+    for name in sorted(projects):
+        typer.echo(f"  {name}")
+
+
+@collections_app.command("move")
+def collections_move(
+    project: str,
+    collection: str,
+    yes: Annotated[bool, typer.Option("--yes", "-y", help="Skip move confirmation.")] = False,
+) -> None:
+    """Move a registered project to a collection by name or ID."""
+    from .server.db.repositories import get_project_repo
+    from .server.project_move import move_project_to_collection
+
+    source = get_project_repo().get(project)
+    if not source:
+        raise typer.BadParameter(f"Project not found: {project}")
+    target = _find_collection(collection)
+    if not target:
+        raise typer.BadParameter("Collection not found. Run rdc collections list.")
+    if source.collection_id == target.id:
+        typer.echo(f"{source.name} already belongs to {target.name}.")
+        return
+    if not yes:
+        typer.echo("Dedicated workstreams move with the project. Shared workstreams lose its link.")
+        typer.confirm(f"Move {source.name} to {target.name}?", abort=True)
+    result = move_project_to_collection(source, target.id)
+    _notify_running_server_projects_changed()
+    typer.echo(f"Moved {source.name} to {target.name} ({target.id})")
+    typer.echo(
+        f"Workstreams moved: {len(result['channels_moved'])}, "
+        f"links removed: {len(result['links_dropped'])}"
+    )
+    if result["knowledge_warning"]:
+        typer.echo("Warning: Some knowledge pages could not be moved.", err=True)
 
 
 @collections_app.command("bootstrap")
