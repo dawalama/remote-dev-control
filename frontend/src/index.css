@@ -567,10 +567,18 @@
 /* Terminal areas stay dark across all themes */
 [data-theme] .xterm { background: var(--t-terminal-bg) !important; }
 
-/* Kiosk: force GPU compositing layer on xterm canvas to prevent
-   font jitter on embedded browsers (e.g. Tesla Chromium) */
-[data-layout="kiosk"] .xterm canvas {
-  will-change: transform;
+/* Keep embedded browsers from autosizing text after xterm measures its grid. */
+[data-layout="kiosk"] .terminal-log {
+  font-family: "JetBrains Mono", monospace;
+}
+
+[data-layout="kiosk"] .terminal-log,
+[data-layout="kiosk"] .xterm {
+  -webkit-text-size-adjust: none;
+  text-size-adjust: none;
+  font-variant-ligatures: none;
+  word-spacing: normal;
+  letter-spacing: normal;
 }
 
 /* Force visible scrollbar on xterm viewport (mobile/macOS hide overlay scrollbars) */

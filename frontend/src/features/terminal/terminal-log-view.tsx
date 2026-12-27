@@ -4,6 +4,28 @@ import { GET } from "@/lib/api"
 import { useMountEffect } from "@/hooks/use-mount-effect"
 import { useUIStore } from "@/stores/ui-store"
 
+export function TerminalViewToggle({ showLog, onChange }: {
+  showLog: boolean
+  onChange: (showLog: boolean) => void
+}) {
+  return (
+    <div role="group" aria-label="Terminal view" className="inline-flex shrink-0 overflow-hidden rounded-lg border border-gray-700">
+      {["Terminal", "Log"].map((label) => (
+        <button
+          key={label}
+          type="button"
+          aria-pressed={showLog === (label === "Log")}
+          title={label === "Log" ? "View and search terminal output" : "Live terminal"}
+          onClick={() => onChange(label === "Log")}
+          className="btn-touch min-h-11 bg-gray-800 px-3 text-sm font-medium text-gray-300 aria-pressed:bg-blue-600 aria-pressed:text-white"
+        >
+          {label}
+        </button>
+      ))}
+    </div>
+  )
+}
+
 interface TerminalOutputResponse {
   id: string
   status: string
@@ -56,6 +78,10 @@ export function TerminalLogView({ sessionId }: { sessionId: string }) {
     : output
 
   const copyAll = () => {
+    if (!navigator.clipboard?.writeText) {
+      toast("Clipboard unavailable. Select the output to copy it.", "warning")
+      return
+    }
     void navigator.clipboard.writeText(visibleText).then(
       () => toast("Copied terminal log", "success"),
       () => toast("Copy failed", "error"),
@@ -77,6 +103,8 @@ export function TerminalLogView({ sessionId }: { sessionId: string }) {
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
+            data-no-global-intercept
+            aria-label="Filter log lines"
             placeholder="Filter log lines..."
             className="w-full rounded border border-gray-700 bg-gray-900 py-1 pl-7 pr-2 text-xs text-gray-200 outline-none placeholder-gray-500 focus:border-blue-500"
           />
@@ -118,7 +146,7 @@ export function TerminalLogView({ sessionId }: { sessionId: string }) {
 
       <pre
         ref={scrollRef}
-        className="flex-1 min-h-0 overflow-y-auto p-3 text-xs font-mono text-gray-200 whitespace-pre-wrap break-words leading-relaxed select-text"
+        className="terminal-log flex-1 min-h-0 overflow-y-auto p-3 text-xs font-mono text-gray-200 whitespace-pre-wrap break-words leading-relaxed select-text"
       >
         {loading && !output
           ? "Loading terminal output…"

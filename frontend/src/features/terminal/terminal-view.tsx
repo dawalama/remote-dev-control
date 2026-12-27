@@ -1,9 +1,10 @@
+import { scrollTarget } from "./scroll-target"
 import { TerminalKeyBar } from "./terminal-key-bar"
 import { useRef, useCallback, useState, type PointerEvent as ReactPointerEvent } from "react"
 import { Terminal } from "@xterm/xterm"
 import { FitAddon } from "@xterm/addon-fit"
 import { WebLinksAddon } from "@xterm/addon-web-links"
-import { WebglAddon } from "@xterm/addon-webgl"
+import { Unicode11Addon } from "@xterm/addon-unicode11"
 import { SerializeAddon } from "@xterm/addon-serialize"
 import { useProjectStore } from "@/stores/project-store"
 import { useUIStore } from "@/stores/ui-store"
@@ -13,6 +14,14 @@ import { api, GET } from "@/lib/api"
 import { createAuthenticatedWebSocket } from "@/lib/ws"
 import type { TabId } from "@/types"
 import "@xterm/xterm/css/xterm.css"
+import "@fontsource/jetbrains-mono/latin-400.css"
+import "@fontsource/jetbrains-mono/latin-700.css"
+import "@fontsource/jetbrains-mono/extra-400.css"
+import "@fontsource/jetbrains-mono/extra-700.css"
+
+const SYSTEM_MONO = 'Menlo, Monaco, "Courier New", monospace'
+const KIOSK_FONT = '"JetBrains Mono"'
+const KIOSK_FONT_SIZE = 14
 
 const XTERM_THEME = {
   background: "#1e1e2e",
@@ -50,7 +59,36 @@ interface TerminalViewProps {
 }
 
 export function TerminalView(props: TerminalViewProps) {
-  return <TerminalSession key={props.sessionId} {...props} />
+  const kiosk = useUIStore((s) => s.layout === "kiosk")
+  return kiosk ? <KioskTerminal {...props} /> : <TerminalSession key={props.sessionId} {...props} />
+}
+
+function KioskTerminal(props: TerminalViewProps) {
+  const [family, setFamily] = useState<string | null>(null)
+
+  // xterm caches character widths at open. Never swap fonts under a live grid.
+  useMountEffect(() => {
+    let active = true
+    const finish = (font: string) => {
+      if (!active) return
+      active = false
+      clearTimeout(timeout)
+      setFamily(font)
+    }
+    const timeout = window.setTimeout(() => finish("monospace"), 1500)
+    if (!document.fonts) finish("monospace")
+    else {
+      void Promise.all([400, 700].map((weight) =>
+        document.fonts.load(`${weight} ${KIOSK_FONT_SIZE}px ${KIOSK_FONT}`, "Wi0─")
+      )).then((faces) => {
+        finish(faces.every((group) => group.length > 0) ? KIOSK_FONT + ", monospace" : "monospace")
+      }).catch(() => finish("monospace"))
+    }
+    return () => { active = false; clearTimeout(timeout) }
+  })
+
+  if (!family) return <div className="flex-1 min-h-0" aria-busy="true" />
+  return <TerminalSession key={props.sessionId} {...props} fontFamily={family} fontSize={KIOSK_FONT_SIZE} />
 }
 
 function TerminalSession({
@@ -59,10 +97,10 @@ function TerminalSession({
   sessionId,
   className = "",
   fontSize = 13,
+  fontFamily = SYSTEM_MONO,
   onSendReady,
   onRedrawReady,
-}: TerminalViewProps) {
-  const layout = useUIStore((s) => s.layout)
+}: TerminalViewProps & { fontFamily?: string }) {
   const typeHelper = useUIStore((s) => s.typeHelper)
   const containerRef = useRef<HTMLDivElement>(null)
   const termRef = useRef<Terminal | null>(null)
@@ -75,9 +113,6 @@ function TerminalSession({
   })
   const intentionalCloseRef = useRef(false)
   const isAtBottomRef = useRef(true)
-  const pendingFitRef = useRef<number | null>(null)
-  const startupTimersRef = useRef<number[]>([])
-  const startupRafRef = useRef<number | null>(null)
   const connectStartedRef = useRef(false)
   const lastSentDimsRef = useRef<{ cols: number; rows: number } | null>(null)
   const [isAtBottom, setIsAtBottom] = useState(true)
@@ -105,130 +140,102 @@ function TerminalSession({
     return true
   }, [])
 
-  const scrollLines = useCallback((lines: number) => {
+  const scrollLines = useCallback((lines: number, source: "button" | "swipe" = "button") => {
     const term = termRef.current
     if (!term || !lines) return
-    const tracking = term.modes.mouseTrackingMode
-    if (tracking !== "none" && tracking !== "x10" && term.element) {
+    const target = scrollTarget(term.buffer.active, term.modes.mouseTrackingMode, source)
+    if (target === "wheel" && term.element) {
       // Let xterm encode the wheel event using the application's mouse protocol.
       const rect = term.element.getBoundingClientRect()
       term.element.dispatchEvent(new WheelEvent("wheel", {
         bubbles: true, cancelable: true, deltaMode: WheelEvent.DOM_DELTA_LINE,
         deltaY: Math.sign(lines), clientX: rect.left + rect.width / 2, clientY: rect.top + rect.height / 2,
       }))
-    } else if (term.buffer.active.type === "alternate") {
+    } else if (target === "page") {
       sendToTerminal(lines < 0 ? "\x1b[5~" : "\x1b[6~")
     } else {
       term.scrollLines(lines)
     }
   }, [sendToTerminal])
 
-  const redraw = useCallback(() => {
+  const syncGrid = useCallback((force = false) => {
     const container = containerRef.current
     const term = termRef.current
     const fit = fitRef.current
-    const ws = wsRef.current
-    if (!container || !term || !fit) return
-    if (container.clientWidth <= 0 || container.clientHeight <= 0) return
-    try { fit.fit() } catch {}
-    try { term.refresh(0, Math.max(term.rows - 1, 0)) } catch {}
-
-    if (ws?.readyState === WebSocket.OPEN && term.cols > 0 && term.rows > 0) {
-      try {
-        // First ensure the server knows our current dims, then ask it to
-        // force a SIGWINCH via the rows-bounce in redraw_for_client.
-        lastSentDimsRef.current = { cols: term.cols, rows: term.rows }
-        ws.send(JSON.stringify({ type: "resize", cols: term.cols, rows: term.rows }))
-        ws.send(JSON.stringify({ type: "redraw" }))
-      } catch {
-        // Best-effort repaint trigger only.
-      }
+    if (!container?.clientWidth || !container.clientHeight || !term || !fit) return false
+    const dims = fit.proposeDimensions()
+    if (!dims || !(dims.cols > 2 && dims.rows > 1)) return false
+    if (term.cols !== dims.cols || term.rows !== dims.rows) {
+      term.resize(dims.cols, dims.rows)
+      // The DOM renderer rounds the entire row to CSS pixels. Recheck once
+      // with the new cell width before sending a resize to the PTY.
+      fit.fit()
     }
-  }, [])
+    if (force) term.refresh(0, term.rows - 1)
 
-    // Local-only refit & repaint (never triggers a server SIGWINCH row-bounce unless dims actually changed
-    // on the server — when syncServer=true, sends current dims so returning to desktop after mobile resizes
-    // the PTY back, while remaining a server-side no-op if the PTY already matches).
-    const localRefit = useCallback((syncServer = false) => {
-    const container = containerRef.current
-    const term = termRef.current
-    const fit = fitRef.current
     const ws = wsRef.current
-    if (!container || !term || !fit) return
-    if (container.clientWidth <= 0 || container.clientHeight <= 0) return
-    try { fit.fit() } catch {}
-    try { term.refresh(0, Math.max(term.rows - 1, 0)) } catch {}
-
-    if (ws?.readyState === WebSocket.OPEN && term.cols > 0 && term.rows > 0) {
+    const prev = lastSentDimsRef.current
+    if (ws?.readyState === WebSocket.OPEN &&
+        (force || !prev || prev.cols !== term.cols || prev.rows !== term.rows)) {
+      lastSentDimsRef.current = { cols: term.cols, rows: term.rows }
       useTerminalStore.getState().setViewportDims(term.cols, term.rows)
-      const prev = lastSentDimsRef.current
-      if (syncServer || !prev || prev.cols !== term.cols || prev.rows !== term.rows) {
-        lastSentDimsRef.current = { cols: term.cols, rows: term.rows }
-        try {
-          ws.send(JSON.stringify({ type: "resize", cols: term.cols, rows: term.rows }))
-        } catch {}
-      }
+      ws.send(JSON.stringify({ type: "resize", cols: term.cols, rows: term.rows }))
     }
+    return true
   }, [])
 
-  useMountEffect(() => { onRedrawReady?.(redraw) })
+  useMountEffect(() => {
+    onRedrawReady?.(() => {
+      if (!syncGrid(true)) return
+      const ws = wsRef.current
+      if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "redraw" }))
+    })
+  })
 
-  function connectWs() {
+  function retryConnection() {
+    const state = reconnectRef.current
+    if (intentionalCloseRef.current || state.timer) return
+    if (state.attempts >= 10) {
+      connectStartedRef.current = true
+      termRef.current?.write("\r\n\x1b[31m● Could not reconnect after 10 attempts.\x1b[0m\r\n")
+      return
+    }
+    const delay = Math.min(1000 * 2 ** state.attempts, 8000)
+    state.attempts++
+    state.timer = setTimeout(() => {
+      state.timer = null
+      connectWs()
+    }, delay)
+  }
+
+  async function connectWs() {
     if (!sessionId || connectStartedRef.current) return
     connectStartedRef.current = true
 
-    void createAuthenticatedWebSocket(`/terminals/${encodeURIComponent(sessionId)}/ws`).then((ws) => {
+    let ws: WebSocket
+    try {
+      ws = await createAuthenticatedWebSocket(`/terminals/${encodeURIComponent(sessionId)}/ws`)
+    } catch {
+      connectStartedRef.current = false
+      retryConnection()
+      return
+    }
     if (intentionalCloseRef.current) { ws.close(); return }
     ws.binaryType = "arraybuffer"
 
+    let snapshotInterval: number | undefined
+    let needsSnapshot = false
     ws.onopen = () => {
       reconnectRef.current.attempts = 0
 
-      const term = termRef.current
-      const fit = fitRef.current
-
-      // Fit to the current container before the handshake so we send the real
-      // viewport dimensions (not xterm's default 80x24) immediately on connect.
-      if (term && fit) {
-        try { fit.fit() } catch {}
-      }
-
-      // Handshake: send current dimensions. Do NOT call term.reset() here —
-      // the server prepends its own reset sequence on redraw, and reset()
-      // would wipe xterm's local scrollback on every reconnect.
-      if (term && term.cols > 0 && term.rows > 0) {
-        lastSentDimsRef.current = { cols: term.cols, rows: term.rows }
-        useTerminalStore.getState().setViewportDims(term.cols, term.rows)
-        ws.send(JSON.stringify({ type: "resize", cols: term.cols, rows: term.rows }))
-      }
-
-      // After layout settles, refit locally and only send resize if dims changed
-      const sendResizeIfChanged = () => {
-        if (ws.readyState !== WebSocket.OPEN) return
-        const t = termRef.current
-        const f = fitRef.current
-        if (t && f) {
-          try { f.fit() } catch {}
-          if (t.cols > 0 && t.rows > 0) {
-            const prev = lastSentDimsRef.current
-            if (!prev || prev.cols !== t.cols || prev.rows !== t.rows) {
-              lastSentDimsRef.current = { cols: t.cols, rows: t.rows }
-              ws.send(JSON.stringify({ type: "resize", cols: t.cols, rows: t.rows }))
-            }
-          }
-        }
-      }
-      setTimeout(sendResizeIfChanged, 300)
-      setTimeout(sendResizeIfChanged, 1200)
-
-      // Auto-focus the terminal so keystrokes go to it immediately
-      if (!onTextInput) setTimeout(() => { termRef.current?.focus() }, 100)
+      lastSentDimsRef.current = null
+      syncGrid()
 
       // Periodically send screen snapshots to server so other clients
       // (or reconnects at different dimensions) can restore cleanly.
       // Only visible screen + small scrollback; sent every 15s to limit bandwidth.
-      const snapshotInterval = setInterval(() => {
-        if (ws.readyState !== WebSocket.OPEN) return
+      snapshotInterval = window.setInterval(() => {
+        if (!needsSnapshot || ws.readyState !== WebSocket.OPEN || ws.bufferedAmount) return
         const t = termRef.current
         const s = serializeRef.current
         if (!t || !s) return
@@ -241,11 +248,10 @@ function TerminalSession({
               rows: t.rows,
               data,
             }))
+            needsSnapshot = false
           }
         } catch {}
       }, 15000)
-
-      ;(ws as WebSocket & { _snapshotInterval?: ReturnType<typeof setInterval> })._snapshotInterval = snapshotInterval
 
       // Bind the sender to this connection so a closed terminal cannot receive input.
       onSendReady?.((data: string) => {
@@ -256,6 +262,7 @@ function TerminalSession({
     }
 
     ws.onmessage = (event) => {
+      needsSnapshot = true
       const term = termRef.current
       if (!term) return
 
@@ -273,11 +280,10 @@ function TerminalSession({
     }
 
     ws.onclose = (event) => {
-      connectStartedRef.current = false
-      // Clear snapshot interval
-      const si = (ws as WebSocket & { _snapshotInterval?: ReturnType<typeof setInterval> })._snapshotInterval
-      if (si) clearInterval(si)
-
+      clearInterval(snapshotInterval)
+      // A stopped session must stay closed even if its pane resizes.
+      if (wsRef.current !== ws) return
+      wsRef.current = null
       if (intentionalCloseRef.current) return
 
       onDisconnect?.()
@@ -295,26 +301,11 @@ function TerminalSession({
 
       // Transient disconnect — reconnect with backoff
       term?.write("\r\n\x1b[33m● Connection lost, reconnecting...\x1b[0m\r\n")
-      const attempts = reconnectRef.current.attempts
-      if (attempts < 10) {
-        const delay = Math.min(1000 * Math.pow(2, attempts), 8000)
-        reconnectRef.current.attempts++
-        reconnectRef.current.timer = setTimeout(() => {
-          connectWs()
-        }, delay)
-      } else {
-        term?.write(
-          "\r\n\x1b[31m● Could not reconnect after 10 attempts.\x1b[0m\r\n"
-        )
-      }
-    }
-
-    ws.onerror = () => {
-      // onclose will handle reconnect
+      connectStartedRef.current = false
+      retryConnection()
     }
 
     wsRef.current = ws
-    }).catch(() => { connectStartedRef.current = false })
   }
 
   // Initialize xterm
@@ -327,7 +318,8 @@ function TerminalSession({
 
     const term = new Terminal({
       fontSize,
-      fontFamily: 'Menlo, Monaco, "Courier New", monospace',
+      fontFamily,
+      allowProposedApi: true,
       scrollback: 10000,
       cursorBlink: true,
       // Connected to a real Unix PTY — keep convertEol false so raw-mode TUIs
@@ -339,36 +331,13 @@ function TerminalSession({
 
     const fitAddon = new FitAddon()
     const serializeAddon = new SerializeAddon()
+    term.loadAddon(new Unicode11Addon())
+    term.unicode.activeVersion = "11"
     term.loadAddon(fitAddon)
     term.loadAddon(serializeAddon)
     term.loadAddon(new WebLinksAddon())
 
     term.open(containerRef.current)
-
-    // WebGL is useful in kiosk browsers where canvas jitter is visible,
-    // but on desktop refresh/reconnect it can leave the glyph layer blank
-    // until a later resize. Use the default renderer outside kiosk mode.
-    if (layout === "kiosk") {
-      try {
-        const webgl = new WebglAddon()
-        webgl.onContextLoss(() => { webgl.dispose() })
-        term.loadAddon(webgl)
-      } catch {
-        // WebGL not available — canvas renderer remains active
-      }
-    }
-
-    const connectWhenReady = () => {
-      if (connectStartedRef.current) return
-      if (term.cols <= 0 || term.rows <= 0) return
-      if (!onTextInput) term.focus()
-      connectWs()
-    }
-
-    requestAnimationFrame(() => {
-      try { fitAddon.fit() } catch {}
-      connectWhenReady()
-    })
 
     termRef.current = term
     fitRef.current = fitAddon
@@ -418,97 +387,37 @@ function TerminalSession({
       }
     })
 
-    // ResizeObserver — debounce via rAF to avoid firing with stale/zero
-    // dimensions during layout transitions (e.g. embedded → fullscreen).
-    const debouncedFit = () => {
-      if (pendingFitRef.current) cancelAnimationFrame(pendingFitRef.current)
-      pendingFitRef.current = requestAnimationFrame(() => {
-        pendingFitRef.current = null
-        try {
-          fitAddon.fit()
-          connectWhenReady()
-          // Guard: don't send zero dimensions or redundant unchanged resizes to the PTY
-          if (term.cols > 0 && term.rows > 0) {
-            useTerminalStore.getState().setViewportDims(term.cols, term.rows)
-            const prev = lastSentDimsRef.current
-            const ws = wsRef.current
-            if (ws?.readyState === WebSocket.OPEN && (!prev || prev.cols !== term.cols || prev.rows !== term.rows)) {
-              lastSentDimsRef.current = { cols: term.cols, rows: term.rows }
-              ws.send(JSON.stringify({ type: "resize", cols: term.cols, rows: term.rows }))
-            }
-          }
-        } catch {
-          // fit() can throw if element is not visible
+    // Coalesce viewport, cell-size and focus changes into a single fit per frame.
+    let pendingFit = 0
+    let restore = false
+    const scheduleFit = () => {
+      if (pendingFit) return
+      pendingFit = requestAnimationFrame(() => {
+        pendingFit = 0
+        if (!syncGrid(restore)) return
+        restore = false
+        if (!connectStartedRef.current && !reconnectRef.current.timer) {
+          if (!onTextInput) term.focus()
+          connectWs()
         }
       })
     }
-    const observer = new ResizeObserver(debouncedFit)
+    const resume = () => {
+      if (document.visibilityState !== "visible") return
+      restore = true
+      scheduleFit()
+    }
+    const observer = new ResizeObserver(scheduleFit)
     observer.observe(containerRef.current)
-
-    const runStartupRecovery = (syncServer = false) => {
-      if (startupRafRef.current) cancelAnimationFrame(startupRafRef.current)
-      startupRafRef.current = requestAnimationFrame(() => {
-        startupRafRef.current = null
-        connectWhenReady()
-        localRefit(syncServer)
-      })
-    }
-
-    // Refresh reloads and BFCache restores can leave xterm mounted before the
-    // final viewport size is stable. Use localRefit (not server SIGWINCH redraw)
-    // so focusing the window never resets an active TUI prompt mid-stream.
-    const queueStartupRecovery = (syncServer = false) => {
-      startupTimersRef.current.forEach(clearTimeout)
-      startupTimersRef.current = [0, 150, 500].map((delay) =>
-        window.setTimeout(() => runStartupRecovery(syncServer), delay)
-      )
-    }
-    queueStartupRecovery()
-
-    // VisualViewport resize — safety net for mobile browsers where the
-    // visible viewport changes (Safari address bar, Android toolbar) but
-    // ResizeObserver on the container doesn't fire quickly enough.
+    const grid = term.element?.querySelector(".xterm-screen")
+    // Observe the available space only. Fitting changes the grid itself.
+    window.addEventListener("resize", scheduleFit)
     const vv = window.visualViewport
-    if (vv) vv.addEventListener("resize", debouncedFit)
-
-    const onVisibilityChange = () => {
-      if (document.visibilityState === "visible") queueStartupRecovery(true)
-    }
-    const onPageShow = () => queueStartupRecovery(true)
-    const onWindowFocus = () => runStartupRecovery(true)
-    const onFontsReady = () => runStartupRecovery(false)
-    window.addEventListener("pageshow", onPageShow)
-    document.addEventListener("visibilitychange", onVisibilityChange)
-    window.addEventListener("focus", onWindowFocus)
-
-    if ("fonts" in document) {
-      void (document.fonts as FontFaceSet).ready.then(onFontsReady).catch(() => {})
-    }
-
-    // Post-layout verification — on slow devices (Tesla kiosk, low-end
-    // tablets), the grid+flex layout may not settle before the initial fit
-    // or ResizeObserver fires. We verify the fit at increasing intervals
-    // and re-fit if the container dimensions don't match xterm's row/col
-    // count. Stops as soon as a check finds no mismatch.
-    const verifyFit = () => {
-      const el = containerRef.current
-      if (!el || !term.element) return false
-      const core = (term as unknown as { _core: { _renderService: { dimensions: { css: { cell: { width: number; height: number } } } } } })._core
-      const cellH = core?._renderService?.dimensions?.css?.cell?.height
-      const cellW = core?._renderService?.dimensions?.css?.cell?.width
-      if (!cellH || !cellW) return false
-      const expectedRows = Math.floor(el.clientHeight / cellH)
-      const expectedCols = Math.floor(el.clientWidth / cellW)
-      if (expectedRows > 0 && expectedCols > 0 &&
-          (Math.abs(expectedRows - term.rows) > 1 || Math.abs(expectedCols - term.cols) > 1)) {
-        debouncedFit()
-        return true // mismatch found, keep checking
-      }
-      return false // dimensions match
-    }
-    const verifyTimers = [500, 1000, 2000].map((delay) =>
-      setTimeout(() => { verifyFit() }, delay)
-    )
+    vv?.addEventListener("resize", scheduleFit)
+    window.addEventListener("pageshow", resume)
+    document.addEventListener("visibilitychange", resume)
+    window.addEventListener("focus", resume)
+    scheduleFit()
 
     let lastY = 0
     let distance = 0
@@ -523,13 +432,13 @@ function TerminalSession({
       lastY = y
       if (event.cancelable) event.preventDefault()
       event.stopPropagation()
-      const rowHeight = (term.options.fontSize ?? fontSize) * 1.2
-      const tracking = term.modes.mouseTrackingMode
-      const step = tracking !== "none" && tracking !== "x10" ? rowHeight * 2
-        : term.buffer.active.type === "alternate" ? Math.max(72, rowHeight * 6) : rowHeight
+      const rowHeight = grid?.clientHeight ? grid.clientHeight / term.rows : fontSize * 1.2
+      const target = scrollTarget(term.buffer.active, term.modes.mouseTrackingMode, "swipe")
+      const step = target === "wheel" ? rowHeight * 2
+        : target === "page" ? Math.max(72, rowHeight * 6) : rowHeight
       const lines = Math.trunc(distance / step)
       if (lines) {
-        scrollLines(lines)
+        scrollLines(lines, "swipe")
         distance -= lines * step
       }
     }
@@ -541,22 +450,21 @@ function TerminalSession({
     return () => {
       intentionalCloseRef.current = true
       if (reconnectRef.current.timer) clearTimeout(reconnectRef.current.timer)
-      if (pendingFitRef.current) cancelAnimationFrame(pendingFitRef.current)
-      if (startupRafRef.current) cancelAnimationFrame(startupRafRef.current)
-      startupTimersRef.current.forEach(clearTimeout)
-      startupTimersRef.current = []
+      reconnectRef.current.timer = null
+      cancelAnimationFrame(pendingFit)
       wsRef.current?.close()
       observer.disconnect()
-      if (vv) vv.removeEventListener("resize", debouncedFit)
-      window.removeEventListener("pageshow", onPageShow)
-      document.removeEventListener("visibilitychange", onVisibilityChange)
-      window.removeEventListener("focus", onWindowFocus)
-      verifyTimers.forEach(clearTimeout)
+      window.removeEventListener("resize", scheduleFit)
+      vv?.removeEventListener("resize", scheduleFit)
+      window.removeEventListener("pageshow", resume)
+      document.removeEventListener("visibilitychange", resume)
+      window.removeEventListener("focus", resume)
       screenEl.removeEventListener("touchstart", onTouchStart, true)
       screenEl.removeEventListener("touchmove", onTouchMove, true)
       term.dispose()
       termRef.current = null
       fitRef.current = null
+      serializeRef.current = null
       wsRef.current = null
     }
   })
@@ -566,9 +474,9 @@ function TerminalSession({
     const term = termRef.current
     if (node && term && term.options.fontSize !== fontSize) {
       term.options.fontSize = fontSize
-      fitRef.current?.fit()
+      syncGrid()
     }
-  }, [fontSize])
+  }, [fontSize, syncGrid])
 
   const controls = (
     <>
@@ -664,6 +572,7 @@ export function TerminalToolbar(props: TerminalToolbarProps) {
 }
 
 interface TerminalToolbarProps {
+  children?: React.ReactNode
   project: string
   sessionId: string
   connected: boolean
@@ -677,6 +586,7 @@ interface TerminalToolbarProps {
 }
 
 function ProjectToolbar({
+  children,
   project,
   connected,
   onRestart,
@@ -728,7 +638,8 @@ function ProjectToolbar({
 
   return (
     <div className="flex flex-wrap items-center justify-between gap-1 px-3 py-1.5 bg-gray-800 flex-shrink-0">
-      <div className="flex items-center gap-2">
+      <div className="flex min-w-0 items-center gap-2">
+        {children}
         <span
           className={`w-2 h-2 rounded-full ${connected ? "bg-green-500" : "bg-red-500"}`}
         />

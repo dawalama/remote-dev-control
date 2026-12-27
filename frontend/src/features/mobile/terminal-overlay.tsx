@@ -1,7 +1,7 @@
 import { useState, useRef, useCallback } from "react"
 import { useMountEffect } from "@/hooks/use-mount-effect"
 import { TerminalView } from "@/features/terminal/terminal-view"
-import { TerminalLogView } from "@/features/terminal/terminal-log-view"
+import { TerminalLogView, TerminalViewToggle } from "@/features/terminal/terminal-log-view"
 import { useTerminalStore } from "@/stores/terminal-store"
 import { useStateStore } from "@/stores/state-store"
 import { useUIStore } from "@/stores/ui-store"
@@ -80,7 +80,7 @@ export function TerminalOverlay({
       {/* Header */}
       <div className={`flex items-center justify-between bg-gray-800 border-b border-gray-700 flex-shrink-0 ${layout === "kiosk" ? "px-4 py-3" : "px-3 py-2"}`}>
         <button
-          className={`text-blue-400 btn-touch ${layout === "kiosk" ? "text-base px-3 py-2" : "text-sm"}`}
+          className={`shrink-0 text-blue-400 btn-touch ${layout === "kiosk" ? "text-base px-3 py-2" : "text-sm"}`}
           onClick={onClose}
           onPointerDown={() => {
             longPressTimer.current = setTimeout(() => setSwitcherOpen(true), 400)
@@ -95,7 +95,7 @@ export function TerminalOverlay({
           ← Back
         </button>
         <button
-          className={`text-gray-300 font-medium truncate mx-2 ${layout === "kiosk" ? "text-base" : "text-sm"}`}
+          className={`min-w-0 text-gray-300 font-medium truncate mx-2 ${layout === "kiosk" ? "text-base" : "text-sm"}`}
           onClick={() => setSwitcherOpen((o) => !o)}
         >
           {(() => {
@@ -103,30 +103,26 @@ export function TerminalOverlay({
             return t?.project ? `${t.project} ▾` : `Terminal ▾`
           })()}
         </button>
-        <div className={`flex ${layout === "kiosk" ? "gap-2" : "gap-1"}`}>
+        <TerminalViewToggle showLog={showLog} onChange={setShowLog} />
+      </div>
+      {!showLog && (
+        <div className="flex shrink-0 flex-wrap justify-end gap-1 bg-gray-800 px-2 pb-1">
           <button
-            className={`rounded btn-touch ${showLog ? "bg-blue-600 text-white" : "bg-gray-600 text-gray-300"} ${layout === "kiosk" ? "px-4 py-2 text-sm" : "px-2 py-0.5 text-[10px]"}`}
-            onClick={() => setShowLog((v) => !v)}
-            title={showLog ? "Back to live terminal" : "Selectable text view for copy/paste"}
-          >
-            {showLog ? "Term" : "Select"}
-          </button>
-          <button
-            className={`rounded btn-touch bg-gray-600 text-gray-300 ${layout === "kiosk" ? "px-4 py-2 text-sm" : "px-2 py-0.5 text-[10px]"}`}
+            className={`rounded btn-touch bg-gray-600 text-gray-300 ${layout === "kiosk" ? "px-4 py-2 text-sm" : "flex-1 min-h-10 px-1 text-xs"}`}
             onClick={activateTextInput}
             title="Text input mode"
           >
             Txt
           </button>
           <button
-            className={`rounded bg-gray-600 text-gray-300 btn-touch ${layout === "kiosk" ? "px-4 py-2 text-sm" : "px-2 py-0.5 text-[10px]"}`}
+            className={`rounded bg-gray-600 text-gray-300 btn-touch ${layout === "kiosk" ? "px-4 py-2 text-sm" : "flex-1 min-h-10 px-1 text-xs"}`}
             onClick={() => setContextPickerOpen(true)}
             title="Insert context"
           >
             Ctx
           </button>
           <button
-            className={`rounded bg-gray-600 text-gray-300 btn-touch ${layout === "kiosk" ? "px-4 py-2 text-sm" : "px-2 py-0.5 text-[10px]"}`}
+            className={`rounded bg-gray-600 text-gray-300 btn-touch ${layout === "kiosk" ? "px-4 py-2 text-sm" : "flex-1 min-h-10 px-1 text-xs"}`}
             onClick={() => {
               redrawRef.current?.()
               toast("Terminal redrawn", "success")
@@ -136,7 +132,7 @@ export function TerminalOverlay({
             Redraw
           </button>
           <button
-            className={`rounded bg-yellow-600 text-white btn-touch ${layout === "kiosk" ? "px-4 py-2 text-sm" : "px-2 py-0.5 text-[10px]"}`}
+            className={`rounded bg-yellow-600 text-white btn-touch ${layout === "kiosk" ? "px-4 py-2 text-sm" : "flex-1 min-h-10 px-1 text-xs"}`}
             onClick={async () => {
               await restartTerminal(sessionId)
               toast("Restarted", "success")
@@ -145,7 +141,7 @@ export function TerminalOverlay({
             Restart
           </button>
           <button
-            className={`rounded bg-red-600 text-white btn-touch ${layout === "kiosk" ? "px-4 py-2 text-sm" : "px-2 py-0.5 text-[10px]"}`}
+            className={`rounded bg-red-600 text-white btn-touch ${layout === "kiosk" ? "px-4 py-2 text-sm" : "flex-1 min-h-10 px-1 text-xs"}`}
             onClick={async () => {
               if (
                 !window.confirm(
@@ -162,7 +158,7 @@ export function TerminalOverlay({
             Kill
           </button>
         </div>
-      </div>
+      )}
 
       {/* Terminal switcher dropdown */}
       {switcherOpen && (
@@ -208,18 +204,17 @@ export function TerminalOverlay({
 
       {/* Terminal or selectable log view */}
       <div className="flex-1 min-h-0 flex flex-col">
-        {showLog ? (
-          <TerminalLogView key={sessionId} sessionId={sessionId} />
-        ) : (
+        <div className={showLog ? "hidden" : "flex-1 min-h-0"}>
           <TerminalView
             sessionId={sessionId}
             project=""
-            fontSize={layout === "kiosk" ? 15 : 11}
+            fontSize={11}
             onTextInput={activateTextInput}
             onSendReady={handleSendReady}
             onRedrawReady={handleRedrawReady}
           />
-        )}
+        </div>
+        {showLog && <TerminalLogView key={sessionId} sessionId={sessionId} />}
       </div>
 
       {/* Context picker sheet */}

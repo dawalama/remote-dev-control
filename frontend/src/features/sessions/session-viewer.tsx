@@ -196,7 +196,6 @@ export function SessionViewer({
   hasArtifactRef.current = Boolean(artifact)
   const redrawRef = useRef<() => void>(() => {})
   const toast = useUIStore((s) => s.toast)
-  const layout = useUIStore((s) => s.layout)
 
   useMountEffect(() => {
     void loadSession()
@@ -1411,7 +1410,6 @@ export function SessionViewer({
                 key={`${terminalId}:${terminalGeneration}`}
                 sessionId={terminalId}
                 project={session.project}
-                fontSize={layout === "kiosk" ? 15 : 13}
                 onDisconnect={() => setConnected(false)}
                 onSendReady={() => setConnected(true)}
                 onRedrawReady={(redraw) => { redrawRef.current = redraw }}

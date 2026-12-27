@@ -8,6 +8,7 @@ import { useUIStore } from "@/stores/ui-store"
 import { useLogsStore } from "@/stores/logs-store"
 import { useTerminalPresetsStore } from "@/stores/terminal-presets-store"
 import { useMountEffect } from "@/hooks/use-mount-effect"
+import { TerminalLogView, TerminalViewToggle } from "./terminal-log-view"
 import { TerminalView, TerminalToolbar } from "./terminal-view"
 
 import { buildTerminalTabLabels, filterWorkstreamTerminals } from "@/features/workbench/workstream-workbench"
@@ -23,8 +24,8 @@ export function EmbeddedTerminal({ onOpenContext }: { onOpenContext: () => void 
   const mode = useTerminalStore((s) => s.mode)
   const setMode = useTerminalStore((s) => s.setMode)
   const toast = useUIStore((s) => s.toast)
+  const [showLog, setShowLog] = useState(false)
   const [connected, setConnected] = useState(false)
-  const layout = useUIStore((s) => s.layout)
   const openTextInput = useUIStore((s) => s.openTextInput)
   const sendRef = useRef<((data: string) => boolean) | null>(null)
   const redrawRef = useRef<(() => void) | null>(null)
@@ -206,10 +207,12 @@ export function EmbeddedTerminal({ onOpenContext }: { onOpenContext: () => void 
         onDisconnect={() => setMode("minimized")}
         onKill={handleKill}
         onOpenContext={onOpenContext}
-        onReset={() => redrawRef.current?.()}
+        onReset={showLog ? undefined : () => redrawRef.current?.()}
         mode={mode}
         onModeChange={setMode}
-      />
+      >
+        <TerminalViewToggle showLog={showLog} onChange={setShowLog} />
+      </TerminalToolbar>
       {isWaiting && (
         <div className="px-3 py-1 bg-yellow-900/60 flex items-center gap-2 flex-shrink-0">
           <span className="w-2 h-2 rounded-full bg-yellow-400 animate-pulse" />
@@ -217,7 +220,7 @@ export function EmbeddedTerminal({ onOpenContext }: { onOpenContext: () => void 
         </div>
       )}
       <div
-        className="flex-1 min-h-0 relative"
+        className={showLog ? "hidden" : "flex-1 min-h-0 relative"}
         onPointerDown={() => setTerminalFocused(true)}
       >
         {/* Always render TerminalView to show buffered output */}
@@ -225,7 +228,6 @@ export function EmbeddedTerminal({ onOpenContext }: { onOpenContext: () => void 
           key={showingTerminalId}
           sessionId={showingTerminalId}
           project={showingTerminal?.project || currentProject || ""}
-          fontSize={layout === "kiosk" ? 15 : 13}
           onTextInput={isTerminalStopped ? undefined : activateTextInput}
           onDisconnect={() => setConnected(false)}
           onSendReady={(send) => { sendRef.current = send; setConnected(true) }}
@@ -250,6 +252,7 @@ export function EmbeddedTerminal({ onOpenContext }: { onOpenContext: () => void 
           </div>
         )}
       </div>
+      {showLog && <TerminalLogView key={showingTerminalId} sessionId={showingTerminalId} />}
     </>
   ) : null
 
@@ -439,7 +442,7 @@ function LogContent({ pane }: { pane: { id: string; content: string; paused: boo
   return (
     <pre
       ref={scrollToEnd}
-      className="flex-1 text-xs font-mono text-gray-300 whitespace-pre-wrap overflow-auto p-3"
+      className="terminal-log flex-1 text-xs font-mono text-gray-300 whitespace-pre-wrap overflow-auto p-3"
     >
       {stripAnsi(pane.content) || "No output."}
     </pre>

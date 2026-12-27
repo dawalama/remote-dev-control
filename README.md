@@ -35,7 +35,7 @@ Screenshots show sample projects and terminal output.
 - **Surviving Live Tabs + Project Control**: One tabbed workbench per project—a persistent **Control** desk (`⌘1`), background **Goals** (`⌘2`), and live PTY tabs (`⌘T`) for shells, **Claude Code**, **Codex**, **Cursor**, and service logs that survive browser refreshes and server restarts.
 - **Verified Goals with Proof**: Delegate bounded work in an isolated Git worktree. RDC streams tool calls and diffs in real time, runs your project's test/build check automatically (retrying up to 3x on code tasks), and gives you a diff + test evidence before you accept.
 - **Voice and camera** — Hold the mic to ask Control for a brief. In a mobile or kiosk terminal, review the transcript before sending it. Use the camera beside the Control input to attach a photo to the active workstream.
-- **Kiosk and mobile** — Open a live terminal from its tab. Choose **Split** on a wide kiosk screen to keep the terminal beside Control, Goals, or Services. Under **More**, switch off **Type helper** for direct typing.
+- **Kiosk and mobile** — Open a live terminal from its tab. Tap **Log** to search or copy buffered output. Tap **Terminal** to return to the live session. Choose **Split** on a wide kiosk screen to keep the terminal beside Control, Goals, or Services. Under **More**, switch off **Type helper** for direct typing.
 - **Telegram** — Get approval notifications and voice briefs away from your desk.
 - **Local-First & Zero Repo Clutter**: Everything runs on your own machine with no vendor lock-in. Configs and artifacts live in `~/.rdc/` so RDC never dirties your repositories.
 
