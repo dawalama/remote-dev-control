@@ -1,6 +1,6 @@
 """HomeBase brief assembler — deterministic control-plane status.
 
-No LLM. Pure composition of sessions, approvals, and waiting terminals
+No LLM. Pure composition of sessions, approvals, and live terminals
 for voice/text "brief me" and later phone TTS reuse.
 """
 
@@ -8,13 +8,14 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import Any, Callable, Optional, Protocol
+from typing import Any, Optional, Protocol
 
-from .session_manager import Session, SessionStatus
+from .session_manager import SessionStatus
 
 GOAL_LIMIT = 160
 REASON_LIMIT = 240
 SPOKEN_LIMIT = 1200
+_AGENT_COMMANDS = {"codex", "claude", "agy", "cursor-agent", "agent", "gemini", "aider"}
 
 # Product-facing status labels (see sessions hub mapping).
 _STATUS_LABELS: dict[str, str] = {
@@ -60,6 +61,14 @@ class WaitingTerminal:
     summary: str = "Terminal waiting for input"
 
 
+@dataclass(frozen=True)
+class LiveTerminal:
+    terminal_id: str
+    project: str
+    agent: str | None
+    waiting: bool
+
+
 @dataclass
 class BriefInput:
     """Injectable snapshot for pure assembly (tests + production)."""
@@ -67,6 +76,7 @@ class BriefInput:
     sessions: list[SessionLike] = field(default_factory=list)
     pending_approvals: list[PendingApproval] = field(default_factory=list)
     waiting_terminals: list[WaitingTerminal] = field(default_factory=list)
+    standalone_terminals: list[LiveTerminal] = field(default_factory=list)
     workstream_id: Optional[str] = None
     collection_id: Optional[str] = None
     channel_collections: dict[str, str] = field(default_factory=dict)
@@ -193,6 +203,16 @@ def assemble_brief(data: BriefInput) -> dict[str, Any]:
             }
         )
 
+    terminals = data.standalone_terminals
+    for term in terminals:
+        if term.waiting:
+            needs_you.append({
+                "kind": "waiting_terminal",
+                "session_id": None,
+                "terminal_id": term.terminal_id,
+                "summary": f"{term.agent or 'Terminal'} waiting for input on {term.project}",
+            })
+
     active_payload = []
     for session in sorted(sessions, key=_sort_key_created):
         active_payload.append(
@@ -216,6 +236,15 @@ def assemble_brief(data: BriefInput) -> dict[str, Any]:
         default_workstream_hint=data.default_workstream_hint or data.workstream_id,
     )
 
+    if terminals and recommended["action"] == "start":
+        target = next((t for t in terminals if t.waiting), terminals[0])
+        recommended = {
+            "action": "check" if target.waiting else "monitor",
+            "summary": f"Open the {target.agent or 'live'} terminal on {target.project}",
+            "terminal_id": target.terminal_id,
+            "session_id": None,
+        }
+
     generated = data.generated_at or datetime.now(timezone.utc)
     project_counts: dict[str, int] = {}
     for item in active_payload:
@@ -223,6 +252,7 @@ def assemble_brief(data: BriefInput) -> dict[str, Any]:
         project_counts[proj] = project_counts.get(proj, 0) + 1
     spoken = _spoken_summary(
         active_count=len(active_payload),
+        terminals=terminals,
         needs_you=needs_you,
         recommended=recommended,
         idle_hint=data.default_workstream_hint or data.workstream_id,
@@ -238,6 +268,10 @@ def assemble_brief(data: BriefInput) -> dict[str, Any]:
         "generated_at": generated.isoformat(),
         "needs_you": needs_you,
         "active_sessions": active_payload,
+        "active_terminals": [
+            {"terminal_id": t.terminal_id, "project": t.project, "agent": t.agent, "waiting": t.waiting}
+            for t in terminals
+        ],
         "recommended_next": recommended,
         "spoken_summary": spoken,
     }
@@ -293,13 +327,14 @@ def _recommend(
 def _spoken_summary(
     *,
     active_count: int,
+    terminals: list[LiveTerminal],
     needs_you: list[dict[str, Any]],
     recommended: dict[str, Any],
     idle_hint: Optional[str],
     project_counts: Optional[dict[str, int]] = None,
     scope: str = "homebase",
 ) -> str:
-    if active_count == 0 and not needs_you:
+    if active_count == 0 and not terminals and not needs_you:
         target = idle_hint or "a workstream"
         if scope == "workstream" and idle_hint:
             text = f"Nothing running on {idle_hint}. Recommended: start a session here."
@@ -311,7 +346,13 @@ def _spoken_summary(
         return _truncate(text, SPOKEN_LIMIT)
 
     needs_count = len(needs_you)
-    parts = [f"You have {active_count} active session{'s' if active_count != 1 else ''}."]
+    parts = []
+    if active_count:
+        parts.append(f"You have {active_count} active session{'s' if active_count != 1 else ''}.")
+    if terminals:
+        labels = ", ".join(f"{t.agent or 'Terminal'} on {t.project}" for t in terminals[:5])
+        extra = f" and {len(terminals) - 5} more" if len(terminals) > 5 else ""
+        parts.append(f"{len(terminals)} live terminal{'s' if len(terminals) != 1 else ''} ({labels}{extra}).")
     if project_counts and len(project_counts) > 1:
         breakdown = ", ".join(
             f"{n} on {proj}" for proj, n in sorted(project_counts.items(), key=lambda x: (-x[1], x[0]))[:5]
@@ -353,40 +394,52 @@ def list_pending_approvals_from_db(db, session_ids: Optional[set[str]] = None) -
     return results
 
 
-def collect_waiting_terminals(
-    terminal_manager,
-    sessions: list[SessionLike],
-    is_waiting: Optional[Callable[[str], bool]] = None,
-) -> list[WaitingTerminal]:
-    """Find terminals waiting for input, linked to sessions when possible."""
-    check = is_waiting or terminal_manager.is_waiting_for_input
-    term_to_session: dict[str, str] = {}
-    for session in sessions:
-        for tid in session.terminal_ids or []:
-            term_to_session[tid] = session.id
+def _collect_terminals(
+    db, manager, sessions: list[SessionLike], workstream_id: str | None, collection_id: str | None,
+) -> tuple[list[LiveTerminal], list[WaitingTerminal]]:
+    """Use the same project and explicit tab links as the workstream tabs."""
+    owners = {tid: session.id for session in sessions for tid in session.terminal_ids or []}
+    projects, linked = set(), set()
+    if workstream_id:
+        projects = {row[0] for row in db.execute(
+            "SELECT p.name FROM projects p JOIN channel_projects cp ON cp.project_id = p.id "
+            "WHERE cp.channel_id = ?", (workstream_id,)
+        )}
+        linked = {row[0] for row in db.execute(
+            "SELECT terminal_id FROM terminal_channels WHERE channel_id = ?", (workstream_id,)
+        )}
+    elif collection_id:
+        projects = {row[0] for row in db.execute(
+            "SELECT name FROM projects WHERE collection_id = ?", (collection_id,)
+        )}
+        linked = {row[0] for row in db.execute(
+            "SELECT tc.terminal_id FROM terminal_channels tc JOIN channels c ON c.id = tc.channel_id "
+            "WHERE c.collection_id = ?", (collection_id,)
+        )}
 
-    waiting: list[WaitingTerminal] = []
-    try:
-        terminals = terminal_manager.list()
-    except Exception:
-        return waiting
-
-    for term in terminals:
-        tid = term.id
-        try:
-            if not check(tid):
-                continue
-        except Exception:
+    standalone, waiting = [], []
+    for term in manager.list():
+        if term.status != "running":
             continue
-        waiting.append(
-            WaitingTerminal(
-                terminal_id=tid,
-                project=getattr(term, "project", "") or "",
-                session_id=term_to_session.get(tid),
-                summary=f"Terminal waiting for input ({getattr(term, 'project', '') or tid})",
-            )
-        )
-    return waiting
+        owner = owners.get(term.id)
+        if not owner and (workstream_id or collection_id) and term.project not in projects and term.id not in linked:
+            continue
+        try:
+            needs_input = manager.is_waiting_for_input(term.id)
+        except Exception:
+            needs_input = False
+        if owner:
+            # Session scoping and approval deduplication happen in assemble_brief.
+            if needs_input:
+                waiting.append(WaitingTerminal(term.id, term.project, owner, f"Terminal waiting for input ({term.project})"))
+            continue
+
+        # Never include raw commands or arguments in a brief.
+        command = (term.command or "").strip().split(maxsplit=1)
+        name = command[0].rsplit("/", 1)[-1].lower() if command else ""
+        agent = name if name in _AGENT_COMMANDS else ("agent" if term.is_agent else None)
+        standalone.append(LiveTerminal(term.id, term.project, agent, needs_input))
+    return standalone, waiting
 
 
 def build_homebase_brief(
@@ -421,6 +474,7 @@ def build_homebase_brief(
     )
 
     waiting: list[WaitingTerminal] = []
+    standalone: list[LiveTerminal] = []
     if terminal_manager is None:
         try:
             from .terminal import get_terminal_manager
@@ -429,7 +483,9 @@ def build_homebase_brief(
         except Exception:
             terminal_manager = None
     if terminal_manager is not None:
-        waiting = collect_waiting_terminals(terminal_manager, sessions)
+        standalone, waiting = _collect_terminals(
+            session_manager._db(), terminal_manager, sessions, workstream_id, collection_id
+        )
 
     default_hint = workstream_id
     if not default_hint and sessions:
@@ -445,6 +501,7 @@ def build_homebase_brief(
             sessions=sessions,
             pending_approvals=approvals,
             waiting_terminals=waiting,
+            standalone_terminals=standalone,
             workstream_id=workstream_id,
             collection_id=collection_id,
             channel_collections=channel_collections,

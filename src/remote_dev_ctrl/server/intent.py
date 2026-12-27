@@ -468,7 +468,7 @@ ORCHESTRATOR_TOOLS = [
         "type": "function",
         "function": {
             "name": "brief_homebase",
-            "description": "Get a deterministic HomeBase status brief across the whole machine: active supervised sessions, what needs the user (approvals/blockers), and a recommended next step. Default is ALL workstreams/projects. Only pass workstream_id when the user explicitly asks about one workstream/project. Do NOT invent status via run_command when this tool is available.",
+            "description": "Get a deterministic HomeBase status brief across the whole machine: active supervised sessions, live terminal tabs (including standalone agents), what needs the user (approvals/blockers), and a recommended next step. Default is ALL workstreams/projects. Only pass workstream_id when the user explicitly asks about one workstream/project. Do NOT invent status via run_command when this tool is available.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -3143,6 +3143,7 @@ class ActionExecutor:
                         "recommended_next": brief.get("recommended_next"),
                         "needs_you": brief.get("needs_you"),
                         "active_sessions": brief.get("active_sessions"),
+                        "active_terminals": brief.get("active_terminals"),
                         "brief": brief,
                         "output": brief.get("spoken_summary") or "",
                     }

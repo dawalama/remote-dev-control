@@ -126,6 +126,7 @@ async function fetchHomebaseBrief(scopeWorkstreamId?: string | null): Promise<Or
       recommended_next?: { summary?: string; action?: string }
       needs_you?: unknown[]
       active_sessions?: unknown[]
+      active_terminals?: unknown[]
       scope?: string
     }>(`/homebase/brief${qs}`)
     const scopeLabel = filter ? " (workstream)" : collectionId ? " (client collection)" : " (all of HomeBase)"
@@ -141,6 +142,7 @@ async function fetchHomebaseBrief(scopeWorkstreamId?: string | null): Promise<Or
           recommended_next: brief.recommended_next,
           needs_you: brief.needs_you,
           active_sessions: brief.active_sessions,
+          active_terminals: brief.active_terminals,
         },
       ],
     }

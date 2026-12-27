@@ -440,3 +440,49 @@ def test_homebase_brief_endpoint_requires_auth_and_returns_structure():
     assert "active_sessions" in body
     assert "recommended_next" in body
     assert body["recommended_next"]["action"] in {"approve", "check", "monitor", "start"}
+
+
+def test_brief_counts_live_tabs_by_project_and_explicit_workstream_link(tmp_path):
+    from types import SimpleNamespace
+
+    from remote_dev_ctrl.server.channel_manager import get_channel_manager
+    from remote_dev_ctrl.server.db.models import Project
+    from remote_dev_ctrl.server.db.repositories import get_project_repo
+    from remote_dev_ctrl.server.terminal import TerminalSession, TerminalStatus
+
+    project = get_project_repo().create(Project(name="brief-tabs", path=str(tmp_path)))
+    channels = get_channel_manager()
+    channel = channels.create_channel(name="brief-tabs", project_ids=[project.id])
+    channels.link_terminal("linked", channel.id)
+
+    def tab(name, project_name, command="codex", status=TerminalStatus.RUNNING):
+        return TerminalSession(name, project_name, command, str(tmp_path), status=status)
+
+    tabs = [
+        tab("project", project.name, "/opt/bin/codex --sample-option"),
+        tab("linked", "linked-project", "claude"),
+        tab("unrelated", "other-project"),
+        tab("stopped", project.name, status=TerminalStatus.STOPPED),
+    ]
+    manager = SimpleNamespace(list=lambda: tabs, is_waiting_for_input=lambda tid: tid == "linked")
+    sessions = SimpleNamespace(_db=get_session_manager()._db, list_active=lambda: [])
+
+    def brief(**scope):
+        return build_homebase_brief(session_manager=sessions, terminal_manager=manager, **scope)
+
+    for scope in ({"workstream_id": channel.id}, {"collection_id": "general"}):
+        result = brief(**scope)
+        assert [t["agent"] for t in result["active_terminals"]] == ["codex", "claude"]
+        assert "2 live terminals" in result["spoken_summary"]
+        assert "sample-option" not in str(result)
+        assert "other-project" not in str(result)
+        assert result["recommended_next"]["action"] == "check"
+        assert result["needs_you"][0]["terminal_id"] == "linked"
+
+    assert not brief(collection_id="unrelated")["active_terminals"]
+    assert len(brief()["active_terminals"]) == 3
+    sessions.list_active = lambda: [FakeSession("goal", channel_id=channel.id, terminal_ids=["linked"])]
+    result = brief(workstream_id=channel.id)
+    assert len(result["active_sessions"]) == 1
+    assert [t["terminal_id"] for t in result["active_terminals"]] == ["project"]
+    assert result["needs_you"][0]["session_id"] == "goal"
