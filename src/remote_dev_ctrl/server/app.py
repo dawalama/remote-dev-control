@@ -20,6 +20,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, HTMLResponse, FileResponse
 from pydantic import BaseModel, Field
 
+from .terminal_log import clean_terminal_log as _clean_terminal_log
 from .debug_page import DEBUG_PAGE_HTML
 
 from .config import Config, ensure_rdc_home, get_rdc_home
@@ -4534,7 +4535,40 @@ async def get_context_screenshot(context_id: str):
     filepath = Path(ctx.screenshot_path)
     if not filepath.exists():
         raise HTTPException(status_code=404, detail="Screenshot file missing")
-    return FileResponse(filepath, media_type="image/png")
+    media = {
+        ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+        ".webp": "image/webp", ".gif": "image/gif", ".avif": "image/avif",
+    }.get(filepath.suffix.lower(), "application/octet-stream")
+    return FileResponse(filepath, media_type=media, headers={"X-Content-Type-Options": "nosniff"})
+
+
+class ContextUpdate(BaseModel):
+    title: str = Field(min_length=1, max_length=200)
+    project: str | None = None
+
+
+@app.patch("/context/{context_id}")
+async def update_context(context_id: str, req: ContextUpdate):
+    """Edit the display name and optionally reassign an upload without moving files."""
+    from .db.connection import get_db
+
+    title = req.title.strip()
+    if not title:
+        raise HTTPException(status_code=422, detail="A name is required")
+    project_id = None
+    if req.project is not None:
+        project_id = resolve_project_id(req.project)
+        if project_id is None:
+            raise HTTPException(status_code=404, detail="Project not found")
+    db = get_db("rdc")
+    with db:
+        result = db.execute(
+            "UPDATE contexts SET title = ?, project_id = COALESCE(?, project_id) WHERE id = ?",
+            (title, project_id, context_id),
+        )
+        if not result.rowcount:
+            raise HTTPException(status_code=404, detail="Context not found")
+    return {"success": True}
 
 
 @app.delete("/context/{context_id}")
@@ -4554,6 +4588,7 @@ async def upload_context(
     description: str = Form(""),
 ):
     """Upload a file (image or any other type) as a context snapshot."""
+    import sqlite3
     from .browser import CONTEXTS_DIR, get_browser_manager
     from .db.models import ContextSnapshot
     from .db.repositories import resolve_project_id
@@ -4566,8 +4601,6 @@ async def upload_context(
     ctx_id = secrets.token_hex(4)
     ext = Path(file.filename or "upload.bin").suffix or ".bin"
     file_path = CONTEXTS_DIR / f"{ctx_id}{ext}"
-    file_path.write_bytes(contents)
-
     project_id = resolve_project_id(project) or ""
 
     snapshot = ContextSnapshot(
@@ -4575,7 +4608,17 @@ async def upload_context(
         screenshot_path=str(file_path),
         description=description or file.filename or "Uploaded file",
     )
-    bm._save_context(snapshot)
+    # Only clean up the file created by this request if registration fails.
+    dest = file_path.open("xb")
+    try:
+        with dest:
+            dest.write(contents)
+        bm._save_context(snapshot)
+    except Exception as exc:
+        file_path.unlink(missing_ok=True)
+        if isinstance(exc, sqlite3.IntegrityError) and not project_id:
+            raise HTTPException(status_code=422, detail="Choose an existing project") from exc
+        raise
 
     return {
         "id": snapshot.id, "project": snapshot.project,
@@ -7372,40 +7415,6 @@ async def get_terminal(session_id: str):
     }
 
 
-def _clean_terminal_log(text: str) -> str:
-    """Turn a raw PTY buffer into a readable log by resolving \\r overwrites and TUI redraws."""
-    from .terminal import _ANSI_ESCAPE
-
-    stripped = _ANSI_ESCAPE.sub("", text).replace("\r\n", "\n")
-    spinner_re = re.compile(r"^[\s\u2800-\u28ff⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏|/\\\-─━│┃┌┐└┘├┤┬┴┼╭╮╯╰]+$")
-    lead_spinner_re = re.compile(r"^[\s\u2800-\u28ff⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]+")
-
-    out: list[str] = []
-    for raw_line in stripped.split("\n"):
-        # Carriage return overwrites the current line; keep the final frame.
-        line = raw_line.rsplit("\r", 1)[-1].rstrip()
-        if not line:
-            if out and out[-1] != "":
-                out.append("")
-            continue
-        if spinner_re.match(line):
-            continue
-        if out:
-            prev = out[-1]
-            if line == prev:
-                continue
-            # Collapse progressive typing/spinner frames like "Reading f" -> "Reading file..."
-            prev_core = lead_spinner_re.sub("", prev)
-            curr_core = lead_spinner_re.sub("", line)
-            if prev_core and curr_core and (
-                curr_core.startswith(prev_core) or prev_core.rstrip(".") == curr_core.rstrip(".")
-            ):
-                out[-1] = line
-                continue
-        out.append(line)
-    return "\n".join(out).strip()
-
-
 @app.get("/terminals/{session_id}/output")
 async def get_terminal_output(session_id: str, max_bytes: int = 200_000):
     """Return ANSI-stripped, deduplicated terminal output for native scrollable log viewing."""
@@ -7417,7 +7426,7 @@ async def get_terminal_output(session_id: str, max_bytes: int = 200_000):
         raise HTTPException(status_code=404, detail=f"Terminal not found: {session_id}")
 
     cache = session._log_cache
-    if cache and cache[0] == session._total_bytes and cache[1] == max_bytes:
+    if cache and cache[0] == session._total_bytes and cache[1] == max_bytes and cache[5] == session.rows:
         return {
             "id": session.id,
             "status": session.status.value,
@@ -7429,10 +7438,12 @@ async def get_terminal_output(session_id: str, max_bytes: int = 200_000):
     version = session._total_bytes
     raw = tm.get_buffer(session_id)
     capped = raw[-max_bytes:] if max_bytes > 0 and len(raw) > max_bytes else raw
-    text = capped.decode("utf-8", errors="replace")
-    clean = await asyncio.to_thread(_clean_terminal_log, text)
+    # A byte-limited tail may start or end inside a multibyte character.
+    text = capped.decode("utf-8", errors="ignore")
+    height = session.rows
+    clean = await asyncio.to_thread(_clean_terminal_log, text, height)
     truncated = len(raw) > len(capped)
-    session._log_cache = (version, max_bytes, len(raw), truncated, clean)
+    session._log_cache = (version, max_bytes, len(raw), truncated, clean, height)
     return {
         "id": session.id,
         "status": session.status.value,

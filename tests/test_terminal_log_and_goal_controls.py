@@ -26,7 +26,7 @@ def test_clean_terminal_log_collapses_carriage_returns_and_spinner_frames():
     lines = cleaned.splitlines()
     assert lines == [
         "Starting...",
-        "⠇ Reading file...",
+        "Reading file...",
         "progress 100%",
         "Done!",
     ]
@@ -121,3 +121,91 @@ def test_update_and_discard_session_endpoints(monkeypatch):
     assert fake_session.status == SessionStatus.CANCELLED
     assert fake_session.metadata.get("archived") is True
     assert "session.discarded" in events
+
+
+def test_log_preserves_indentation_prefix_lines_and_table_rules():
+    text = "    item\r\n    items\r\n---\r\n│\r\n  end\r"
+    assert _clean_terminal_log(text) == "    item\n    items\n---\n│\n  end"
+
+
+def test_log_renders_cursor_spacing_edits_and_wide_cells():
+    raw = "界\x1b[6Gcol\x1b[3Ctwo\r\nabc\bD\r\n12345\x1b[3Dxy\x1b[K"
+    assert _clean_terminal_log(raw) == "界   col   two\nabD\n12xy"
+
+
+def test_log_preserves_replies_across_screen_clears_without_repeating_frames():
+    raw = "history\r\nold row\r\nlast row\x1b[1A\r\x1b[2Kupdated"
+    assert _clean_terminal_log(raw, height=2) == "history\nupdated\nlast row"
+    assert _clean_terminal_log("answer\x1b[2J\x1b[Hanswer\r\nmore") == "answer\nmore"
+    assert _clean_terminal_log(raw + "\x1b[2J\x1b[Hready", height=2) == "history\nupdated\nlast row\n\nready"
+
+
+def test_log_removes_control_strings_and_incomplete_escape_sequences():
+    raw = "\x1b]8;;https://example.org\x1b\\docs\x1b]8;;\x1b\\\x07\x1b[32"
+    assert _clean_terminal_log(raw) == "docs"
+    assert _clean_terminal_log("visible\x1b]0;incomplete title") == "visible"
+    assert len(_clean_terminal_log("a\x1b[999999999999Cb")) <= 1026
+
+
+def test_log_endpoint_handles_split_utf8_and_rechecks_screen_height(monkeypatch):
+    import asyncio
+    from remote_dev_ctrl.server import terminal
+    from remote_dev_ctrl.server.app import get_terminal_output
+
+    raw = "界history\r\nold\r\nlast\x1b[H\x1b[Kready".encode() + b"\xf0\x9f"
+    session = terminal.TerminalSession("demo", "demo", "sh", ".", rows=2)
+    manager = SimpleNamespace(get=lambda _: session, get_buffer=lambda _: raw)
+    monkeypatch.setattr(terminal, "get_terminal_manager", lambda: manager)
+
+    def read():
+        return asyncio.run(get_terminal_output("demo", max_bytes=len(raw) - 1))
+
+    first = read()
+    assert first["truncated"]
+    assert first["output"] == "history\nready\nlast"
+    assert read() == first
+    session.rows = 3
+    assert read()["output"] == "ready\nold\nlast"
+
+
+def test_log_reads_as_transcript_without_agent_controls():
+    raw = """╭────────────────────────╮
+│ › Check the build      │
+╰────────────────────────╯
+• Working (12s • esc to interrupt)
+  └ Build succeeded
+──────────────────────────
+❯
+  ? for shortcuts
+  ⏵⏵ accept edits on (shift+tab to cycle)
+  gpt-5.4 high · 83% context left · ~/demo
+  ✻ Thinking… (esc to interrupt)
+  100% passed"""
+    assert _clean_terminal_log(raw) == "› Check the build\n  └ Build succeeded\n  100% passed"
+
+
+def test_log_omits_interactive_choices_but_keeps_the_question_and_normal_lists():
+    raw = """Allow this command?
+❯ 1. Yes
+  2. No
+Enter to confirm · Esc to cancel
+1. First result
+2. Second result
+Use Esc to cancel a pending change."""
+    assert _clean_terminal_log(raw) == (
+        "Allow this command?\n1. First result\n2. Second result\nUse Esc to cancel a pending change."
+    )
+
+
+def test_log_preserves_literal_examples_tables_and_braille():
+    raw = """```text
+? for shortcuts
+❯
+❯
+```
+┌───┬───┐
+│ a │ b │
+└───┴───┘
+⠓⠑⠇⠇⠕
+Error: press Enter to retry"""
+    assert _clean_terminal_log(raw) == raw

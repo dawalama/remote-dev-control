@@ -1,5 +1,5 @@
 import { useRef, useState } from "react"
-import { ArrowDown, Copy, RefreshCw, Search } from "lucide-react"
+import { ArrowDown, Copy, RefreshCw, Search, WrapText } from "lucide-react"
 import { GET } from "@/lib/api"
 import { useMountEffect } from "@/hooks/use-mount-effect"
 import { useUIStore } from "@/stores/ui-store"
@@ -44,6 +44,7 @@ export function TerminalLogView({ sessionId }: { sessionId: string }) {
   const [output, setOutput] = useState("")
   const [loading, setLoading] = useState(true)
   const [truncated, setTruncated] = useState(false)
+  const [wrap, setWrap] = useState(true)
   const [search, setSearch] = useState("")
   const scrollRef = useRef<HTMLPreElement | null>(null)
 
@@ -72,9 +73,8 @@ export function TerminalLogView({ sessionId }: { sessionId: string }) {
   })
 
   const query = search.trim().toLowerCase()
-  const lines = output ? output.split("\n") : []
   const visibleText = query
-    ? lines.filter((line) => line.toLowerCase().includes(query)).join("\n")
+    ? output.split("\n").filter((line) => line.toLowerCase().includes(query)).join("\n")
     : output
 
   const copyAll = () => {
@@ -95,7 +95,7 @@ export function TerminalLogView({ sessionId }: { sessionId: string }) {
   }
 
   return (
-    <div className="flex flex-1 min-h-0 flex-col bg-[#11131a]">
+    <div className="flex flex-1 min-w-0 min-h-0 flex-col bg-[#11131a]">
       <div className="flex flex-shrink-0 flex-wrap items-center gap-2 border-b border-gray-800 px-3 py-1.5">
         <div className="relative flex-1 min-w-[160px] max-w-sm">
           <Search className="pointer-events-none absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-gray-500" />
@@ -112,11 +112,22 @@ export function TerminalLogView({ sessionId }: { sessionId: string }) {
         {truncated && (
           <span className="text-[10px] text-gray-500">Showing latest 200 KB</span>
         )}
-        <div className="ml-auto flex items-center gap-1">
+        <div className="ml-auto flex flex-wrap items-center gap-1">
           <button
             type="button"
+            aria-pressed={wrap}
+            onClick={() => setWrap(!wrap)}
+            className="inline-flex min-h-9 items-center gap-1 rounded bg-gray-800 px-2 py-1 text-xs text-gray-300 aria-pressed:bg-blue-600 aria-pressed:text-white"
+            title="Wrap long lines"
+          >
+            <WrapText className="size-3" />
+            Wrap
+          </button>
+          <button
+            type="button"
+            disabled={loading}
             onClick={() => void load(false)}
-            className="inline-flex items-center gap-1 rounded bg-gray-800 px-2 py-1 text-[11px] text-gray-300 hover:bg-gray-700"
+            className="inline-flex min-h-9 items-center gap-1 rounded bg-gray-800 px-2 py-1 text-xs text-gray-300 hover:bg-gray-700"
             title="Refresh log output"
           >
             <RefreshCw className={`size-3 ${loading ? "animate-spin" : ""}`} />
@@ -125,7 +136,7 @@ export function TerminalLogView({ sessionId }: { sessionId: string }) {
           <button
             type="button"
             onClick={jumpBottom}
-            className="inline-flex items-center gap-1 rounded bg-gray-800 px-2 py-1 text-[11px] text-gray-300 hover:bg-gray-700"
+            className="inline-flex min-h-9 items-center gap-1 rounded bg-gray-800 px-2 py-1 text-xs text-gray-300 hover:bg-gray-700"
             title="Jump to bottom"
           >
             <ArrowDown className="size-3" />
@@ -135,7 +146,7 @@ export function TerminalLogView({ sessionId }: { sessionId: string }) {
             type="button"
             onClick={copyAll}
             disabled={!visibleText}
-            className="inline-flex items-center gap-1 rounded bg-gray-800 px-2 py-1 text-[11px] text-gray-300 hover:bg-gray-700 disabled:opacity-40"
+            className="inline-flex min-h-9 items-center gap-1 rounded bg-gray-800 px-2 py-1 text-xs text-gray-300 hover:bg-gray-700 disabled:opacity-40"
             title="Copy visible log"
           >
             <Copy className="size-3" />
@@ -146,7 +157,11 @@ export function TerminalLogView({ sessionId }: { sessionId: string }) {
 
       <pre
         ref={scrollRef}
-        className="terminal-log flex-1 min-h-0 overflow-y-auto p-3 text-xs font-mono text-gray-200 whitespace-pre-wrap break-words leading-relaxed select-text"
+        aria-label="Terminal output"
+        tabIndex={0}
+        className={`terminal-log flex-1 min-h-0 min-w-0 overflow-auto p-3 text-gray-200 select-text ${
+          wrap ? "whitespace-pre-wrap [overflow-wrap:anywhere]" : "whitespace-pre"
+        }`}
       >
         {loading && !output
           ? "Loading terminal output…"

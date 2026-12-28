@@ -75,7 +75,7 @@ class TerminalSession:
     _total_bytes: int = 0
     _last_output_at: float = 0.0
     _last_input_at: float = 0.0
-    _log_cache: Optional[tuple[int, int, int, bool, str]] = field(default=None, repr=False)
+    _log_cache: Optional[tuple[int, int, int, bool, str, int]] = field(default=None, repr=False)
 
 
 # ---------------------------------------------------------------------------

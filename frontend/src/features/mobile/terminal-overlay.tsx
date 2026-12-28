@@ -1,21 +1,12 @@
 import { useState, useRef, useCallback } from "react"
-import { useMountEffect } from "@/hooks/use-mount-effect"
+import { ContextsCard } from "./contexts-card"
 import { TerminalView } from "@/features/terminal/terminal-view"
 import { TerminalLogView, TerminalViewToggle } from "@/features/terminal/terminal-log-view"
 import { useTerminalStore } from "@/stores/terminal-store"
 import { useStateStore } from "@/stores/state-store"
 import { useUIStore } from "@/stores/ui-store"
-import { GET } from "@/lib/api"
+import { isImage, type ContextSnapshot } from "@/lib/attachments"
 import { Sheet } from "./sheet"
-
-interface ContextSnapshot {
-  id: string
-  title?: string
-  url?: string
-  timestamp: string
-  screenshot_path?: string
-  description?: string
-}
 
 export function TerminalOverlay({
   sessionId,
@@ -66,9 +57,12 @@ export function TerminalOverlay({
       const basePath = screenshotPath.replace(/\.[^.]+$/, "")
       instruction = `Look at the screenshot at ${screenshotPath} — it shows ${ctx.url}${ctx.title ? ` ("${ctx.title}")` : ""}. The accessibility tree is at ${basePath}.a11y.json and page metadata at ${basePath}.meta.json`
     } else {
-      instruction = `Look at the image at ${screenshotPath}`
+      instruction = isImage(ctx) ? `Look at the image at ${screenshotPath}` : `Read the file at ${screenshotPath}`
     }
-    sendToTerminal(instruction + "\r")
+    if (!sendToTerminal(instruction + "\r")) {
+      toast("Terminal disconnected. Try again after reconnecting.", "error")
+      return
+    }
     toast("Context injected", "success")
     setContextPickerOpen(false)
   }
@@ -219,73 +213,10 @@ export function TerminalOverlay({
 
       {/* Context picker sheet */}
       {contextPickerOpen && (
-        <ContextPickerSheet
-          key={sessionId}
-          project={terminals.find((t) => t.id === sessionId)?.project || ""}
-          onClose={() => setContextPickerOpen(false)}
-          onPick={handleContextPick}
-        />
+        <Sheet title="Attachments" onClose={() => setContextPickerOpen(false)}>
+          <ContextsCard defaultExpanded project={terminals.find(t => t.id === sessionId)?.project} onPick={handleContextPick} />
+        </Sheet>
       )}
     </div>
   )
 }
-
-// ─── Context Picker Sheet ─────────────────────────────────────────────
-
-function ContextPickerSheet({
-  project,
-  onClose,
-  onPick,
-}: {
-  project: string
-  onClose: () => void
-  onPick: (ctx: ContextSnapshot) => void
-}) {
-  const [contexts, setContexts] = useState<ContextSnapshot[]>([])
-  const [loading, setLoading] = useState(true)
-
-  useMountEffect(() => {
-    const params = new URLSearchParams({ limit: "20" })
-    if (project) params.set("project", project)
-    GET<ContextSnapshot[]>(`/context?${params}`)
-      .then(setContexts)
-      .catch(() => {})
-      .finally(() => setLoading(false))
-  })
-
-  return (
-    <Sheet title="Insert Context" onClose={onClose}>
-      {loading ? (
-        <p className="text-xs text-gray-500 animate-pulse py-4 text-center">Loading...</p>
-      ) : contexts.length === 0 ? (
-        <p className="text-xs text-gray-500 py-4 text-center">No contexts available</p>
-      ) : (
-        <div className="space-y-2 max-h-[50vh] overflow-auto">
-          {contexts.map((ctx) => (
-            <button
-              key={ctx.id}
-              className="w-full flex items-center gap-3 p-2 rounded-lg bg-gray-700 hover:bg-gray-600 text-left"
-              onClick={() => onPick(ctx)}
-            >
-              <img
-                src={`/context/${ctx.id}/screenshot`}
-                alt=""
-                className="w-16 h-10 object-cover rounded flex-shrink-0"
-                onError={(e) => (e.currentTarget.style.display = "none")}
-              />
-              <div className="min-w-0 flex-1">
-                <div className="text-xs text-gray-200 truncate">
-                  {ctx.title || ctx.url || ctx.description || ctx.id}
-                </div>
-                <div className="text-[10px] text-gray-500">
-                  {new Date(ctx.timestamp).toLocaleTimeString()}
-                </div>
-              </div>
-            </button>
-          ))}
-        </div>
-      )}
-    </Sheet>
-  )
-}
-

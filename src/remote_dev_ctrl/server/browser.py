@@ -1481,16 +1481,16 @@ class BrowserManager:
 
     def _save_context(self, ctx: ContextSnapshot):
         db = get_db("rdc")
-        db.execute("""
-            INSERT INTO contexts
-            (id, project_id, session_id, url, title, timestamp, screenshot_path, a11y_path, meta_path, description, source)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """, (
-            ctx.id, ctx.project_id, ctx.session_id, ctx.url, ctx.title,
-            ctx.timestamp.isoformat(), ctx.screenshot_path, ctx.a11y_path,
-            ctx.meta_path, ctx.description, ctx.source,
-        ))
-        db.commit()
+        with db:
+            db.execute("""
+                INSERT INTO contexts
+                (id, project_id, session_id, url, title, timestamp, screenshot_path, a11y_path, meta_path, description, source)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """, (
+                ctx.id, ctx.project_id, ctx.session_id, ctx.url, ctx.title,
+                ctx.timestamp.isoformat(), ctx.screenshot_path, ctx.a11y_path,
+                ctx.meta_path, ctx.description, ctx.source,
+            ))
 
     def _row_to_context(self, row) -> ContextSnapshot:
         row_dict = dict(row)

@@ -568,11 +568,17 @@
 [data-theme] .xterm { background: var(--t-terminal-bg) !important; }
 
 /* Keep embedded browsers from autosizing text after xterm measures its grid. */
-[data-layout="kiosk"] .terminal-log {
+pre.terminal-log {
   font-family: "JetBrains Mono", monospace;
+  font-size: 14px;
+  line-height: 1.6;
+  font-variant-ligatures: none;
+  tab-size: 8;
+  letter-spacing: normal;
+  word-spacing: normal;
 }
 
-[data-layout="kiosk"] .terminal-log,
+[data-layout="kiosk"] pre.terminal-log,
 [data-layout="kiosk"] .xterm {
   -webkit-text-size-adjust: none;
   text-size-adjust: none;

@@ -1,15 +1,10 @@
-import { useState, useEffect } from "react"
-import { GET, DELETE as DEL } from "@/lib/api"
+import { useRef, useState } from "react"
+import { createPortal } from "react-dom"
+import { File, X } from "lucide-react"
+import { BLOB, GET } from "@/lib/api"
+import { useMountEffect } from "@/hooks/use-mount-effect"
 import { useUIStore } from "@/stores/ui-store"
-
-interface ContextDetail {
-  id: string
-  title?: string
-  url?: string
-  timestamp?: string
-  screenshot_path?: string
-  a11y_tree?: A11yNode[]
-}
+import { contextName, copyContextPath, deleteContext, isImage, type ContextSnapshot } from "@/lib/attachments"
 
 interface A11yNode {
   role: string
@@ -17,134 +12,119 @@ interface A11yNode {
   children?: A11yNode[]
 }
 
-export function ContextViewerModal({
-  contextId,
-  onClose,
-  onDeleted,
-}: {
+// Image tags cannot send RDC's authorization header. Load only visible previews.
+export function ContextImage({ ctx, full = false }: { ctx: ContextSnapshot; full?: boolean }) {
+  const host = useRef<HTMLDivElement>(null)
+  const [src, setSrc] = useState("")
+  const [failed, setFailed] = useState(false)
+  const [zoom, setZoom] = useState(false)
+  useMountEffect(() => {
+    if (!host.current || !isImage(ctx)) return
+    let active = true
+    let url = ""
+    const observer = new IntersectionObserver(([entry]) => {
+      if (!entry.isIntersecting) return
+      observer.disconnect()
+      void BLOB(`/context/${encodeURIComponent(ctx.id)}/screenshot`).then(blob => {
+        if (!active) return
+        url = URL.createObjectURL(blob)
+        setSrc(url)
+      }).catch(() => { if (active) setFailed(true) })
+    })
+    observer.observe(host.current)
+    return () => {
+      active = false
+      observer.disconnect()
+      if (url) URL.revokeObjectURL(url)
+    }
+  })
+  return (
+    <div ref={host} className="h-full w-full overflow-auto bg-black/40 text-gray-400">
+      {failed || !isImage(ctx) ? (
+        <div className="flex h-full flex-col items-center justify-center gap-2 text-sm">
+          <File aria-hidden="true" />
+          {full && (failed ? "Preview unavailable" : "No image preview for this file")}
+        </div>
+      ) : !src ? (
+        <div className="h-full animate-pulse bg-gray-700" aria-label="Loading preview" />
+      ) : full ? (
+        <button type="button" aria-label={zoom ? "Fit image" : "Zoom in"} onClick={() => setZoom(!zoom)}
+          className={zoom ? "block w-max cursor-zoom-out" : "block h-full w-full cursor-zoom-in"}>
+          <img src={src} alt={contextName(ctx)} onError={() => setFailed(true)}
+            className={zoom ? "max-w-none min-w-[160vw]" : "h-full w-full object-contain"} />
+        </button>
+      ) : <img src={src} alt="" onError={() => setFailed(true)} className="h-full w-full object-contain" />}
+    </div>
+  )
+}
+
+interface ViewerProps {
   contextId: string
   onClose: () => void
   onDeleted?: () => void
-}) {
+  onPick?: (ctx: ContextSnapshot) => void
+}
+
+export function ContextViewerModal(props: ViewerProps) {
+  return createPortal(<Viewer key={props.contextId} {...props} />, document.body)
+}
+
+function Viewer({ contextId, onClose, onDeleted, onPick }: ViewerProps) {
+  const dialog = useRef<HTMLDialogElement>(null)
   const toast = useUIStore((s) => s.toast)
-  const [detail, setDetail] = useState<ContextDetail | null>(null)
-  const [loading, setLoading] = useState(true)
+  const [detail, setDetail] = useState<ContextSnapshot & { a11y?: A11yNode[] } | null>(null)
+  const [failed, setFailed] = useState(false)
+  useMountEffect(() => {
+    const node = dialog.current!
+    node.showModal()
+    void GET<ContextSnapshot>(`/context/${encodeURIComponent(contextId)}`).then(setDetail).catch(() => setFailed(true))
+    return () => node.close()
+  })
 
-  useEffect(() => {
-    GET<ContextDetail>(`/context/${contextId}`)
-      .then(setDetail)
-      .catch(() => toast("Failed to load context", "error"))
-      .finally(() => setLoading(false))
-  }, [contextId, toast])
-
-  const handleDelete = async () => {
+  const remove = async () => {
     try {
-      await DEL(`/context/${contextId}`)
-      toast("Context deleted", "success")
+      if (!detail || !await deleteContext(detail)) return
       onDeleted?.()
       onClose()
+      toast("Attachment deleted", "success")
     } catch {
-      toast("Failed to delete", "error")
+      toast("Could not delete attachment", "error")
     }
   }
 
-  const screenshotUrl = `/context/${contextId}/screenshot`
-
   return (
-    <div className="fixed inset-0 bg-black/80 z-[120] flex" onClick={onClose}>
-      <div
-        className="flex-1 flex bg-gray-900 m-4 rounded-lg overflow-hidden"
-        onClick={(e) => e.stopPropagation()}
-      >
-        {loading ? (
-          <div className="flex-1 flex items-center justify-center">
-            <p className="text-sm text-gray-500 animate-pulse">Loading...</p>
+    <dialog ref={dialog} onCancel={onClose} aria-label="Attachment preview"
+      className="m-auto h-app w-full max-h-none max-w-none bg-gray-900 text-gray-200 backdrop:bg-black/80 sm:h-[92dvh] sm:w-[94vw] sm:rounded-xl">
+      <div className="flex h-full flex-col">
+        <div className="flex shrink-0 items-center gap-2 border-b border-gray-700 px-3 py-1">
+          <div className="min-w-0 flex-1">
+            <h2 className="truncate text-sm font-medium">{detail ? contextName(detail) : "Preview"}</h2>
+            {detail && <p className="truncate text-xs text-gray-400">{detail.project || "Unassigned"} · {new Date(detail.timestamp).toLocaleString()}</p>}
           </div>
-        ) : (
+          <button aria-label="Close preview" className="grid size-11 place-items-center" onClick={onClose}><X /></button>
+        </div>
+        <div className="min-h-0 flex-1">
+          {detail ? <ContextImage ctx={detail} full /> :
+            <p className="p-4 text-sm">{failed ? "Could not load attachment" : "Loading…"}</p>}
+        </div>
+        {detail && (
           <>
-            {/* Left: screenshot */}
-            <div className="flex-1 min-w-0 bg-black flex items-center justify-center overflow-auto p-4">
-              <img
-                src={screenshotUrl}
-                alt="Context screenshot"
-                className="max-w-full max-h-full object-contain"
-              />
-            </div>
-
-            {/* Right: metadata + a11y tree */}
-            <div className="w-80 bg-gray-800 border-l border-gray-700 flex flex-col">
-              {/* Header */}
-              <div className="flex items-center justify-between px-3 py-2 border-b border-gray-700">
-                <span className="text-sm font-medium text-gray-200">Context</span>
-                <button className="text-gray-400 hover:text-gray-200" onClick={onClose}>
-                  &times;
-                </button>
-              </div>
-
-              {/* Metadata */}
-              <div className="p-3 border-b border-gray-700 space-y-1">
-                {detail?.title && (
-                  <div>
-                    <span className="text-[10px] text-gray-500">Title</span>
-                    <p className="text-xs text-gray-200">{detail.title}</p>
-                  </div>
-                )}
-                {detail?.url && (
-                  <div>
-                    <span className="text-[10px] text-gray-500">URL</span>
-                    <p className="text-xs text-blue-400 truncate">{detail.url}</p>
-                  </div>
-                )}
-                {detail?.timestamp && (
-                  <div>
-                    <span className="text-[10px] text-gray-500">Captured</span>
-                    <p className="text-xs text-gray-300">
-                      {new Date(detail.timestamp).toLocaleString()}
-                    </p>
-                  </div>
-                )}
-              </div>
-
-              {/* A11y tree */}
-              <div className="flex-1 overflow-auto p-3">
-                <h4 className="text-[10px] text-gray-500 uppercase tracking-wider mb-2">
-                  Accessibility Tree
-                </h4>
-                {detail?.a11y_tree && detail.a11y_tree.length > 0 ? (
-                  <div className="space-y-0.5">
-                    {renderA11yTree(detail.a11y_tree, 0)}
-                  </div>
-                ) : (
-                  <p className="text-xs text-gray-500">No tree data</p>
-                )}
-              </div>
-
-              {/* Actions */}
-              <div className="p-3 border-t border-gray-700 flex gap-2">
-                <button
-                  className="flex-1 px-3 py-1.5 text-xs rounded bg-blue-600 hover:bg-blue-700 text-white"
-                  onClick={() => {
-                    const path = detail?.screenshot_path || `/context/${contextId}/screenshot`
-                    navigator.clipboard.writeText(path).then(
-                      () => toast(`Copied: ${path}`, "success"),
-                      () => toast("Copy failed", "error")
-                    )
-                  }}
-                >
-                  Copy Path
-                </button>
-                <button
-                  className="px-3 py-1.5 text-xs rounded bg-red-600 hover:bg-red-700 text-white"
-                  onClick={handleDelete}
-                >
-                  Delete
-                </button>
-              </div>
+            {(detail.url || Array.isArray(detail.a11y)) && (
+              <details className="max-h-[30vh] overflow-auto px-3 py-2 text-xs">
+                <summary className="cursor-pointer">Capture details</summary>
+                <p className="break-all">{detail.url}</p>
+                {Array.isArray(detail.a11y) && renderA11yTree(detail.a11y, 0)}
+              </details>
+            )}
+            <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-gray-700 p-2 pb-[max(8px,env(safe-area-inset-bottom))] text-sm">
+              <button className="min-h-11 px-2 text-red-400" onClick={remove}>Delete</button>
+              <button className="ml-auto min-h-11 px-2 text-blue-300" onClick={() => copyContextPath(detail)}>Copy path</button>
+              {onPick && <button className="min-h-11 rounded-lg bg-blue-600 px-3 text-white" onClick={() => onPick(detail)}>Insert</button>}
             </div>
           </>
         )}
       </div>
-    </div>
+    </dialog>
   )
 }
 

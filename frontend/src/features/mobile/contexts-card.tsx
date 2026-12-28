@@ -1,184 +1,204 @@
-import { useState, useEffect, useRef } from "react"
+import { useRef, useState } from "react"
+import { RefreshCw, Upload } from "lucide-react"
+import { useMountEffect } from "@/hooks/use-mount-effect"
 import { useProjectStore } from "@/stores/project-store"
 import { useChannelStore } from "@/stores/channel-store"
 import { useUIStore } from "@/stores/ui-store"
-import { GET, DELETE as DEL, api } from "@/lib/api"
-import { ContextViewerModal } from "@/features/modals/context-viewer"
+import { GET, PATCH, api } from "@/lib/api"
+import { ContextImage, ContextViewerModal } from "@/features/modals/context-viewer"
+import { contextName, copyContextPath, deleteContext, type ContextSnapshot } from "@/lib/attachments"
 
-interface ContextSnapshot {
-  id: string
-  title?: string
-  url?: string
-  timestamp?: string
-  screenshot_path?: string
+interface Props {
+  defaultExpanded?: boolean
+  project?: string
+  onPick?: (ctx: ContextSnapshot) => void
 }
 
-export function ContextsCard({ defaultExpanded = false }: { defaultExpanded?: boolean } = {}) {
-  const currentProject = useProjectStore((s) => s.currentProject)
-  const activeChannel = useChannelStore((s) => {
-    const ch = s.channels.find((c) => c.id === s.activeChannelId)
-    return ch ?? null
-  })
-  const workstreamProjects = activeChannel?.project_names && activeChannel.project_names.length > 0
-    ? activeChannel.project_names
-    : (currentProject ? [currentProject] : [])
-  const toast = useUIStore((s) => s.toast)
-  const [contexts, setContexts] = useState<ContextSnapshot[]>([])
-  const [expanded, setExpanded] = useState(defaultExpanded)
-  const [viewId, setViewId] = useState<string | null>(null)
-  const fileInputRef = useRef<HTMLInputElement>(null)
+export function ContextsCard({ defaultExpanded, project, onPick }: Props) {
+  const current = useProjectStore(s => s.currentProject)
+  const names = useChannelStore(s => s.channels.find(c => c.id === s.activeChannelId)?.project_names)
+  const projects = project ? [project] : names?.length ? names : current ? [current] : []
+  const [expanded, setExpanded] = useState(defaultExpanded ?? false)
+  return (
+    <div className="min-w-0 space-y-2">
+      {!defaultExpanded && (
+        <button className="min-h-11 text-sm text-gray-200" onClick={() => setExpanded(!expanded)} aria-expanded={expanded}>
+          Attachments {expanded ? "▲" : "▼"}
+        </button>
+      )}
+      {(defaultExpanded || expanded) && <Library key={JSON.stringify(projects)} scope={projects} onPick={onPick} />}
+    </div>
+  )
+}
 
-  // Expand when defaultExpanded changes to true (e.g. Ctx button clicked)
-  const [prevDefaultExpanded, setPrevDefaultExpanded] = useState(defaultExpanded)
-  if (defaultExpanded !== prevDefaultExpanded) {
-    setPrevDefaultExpanded(defaultExpanded)
-    if (defaultExpanded) setExpanded(true)
-  }
+const field = "min-h-11 min-w-0 rounded-lg border border-gray-600 bg-gray-900 px-2 text-sm text-gray-100"
 
-  const load = () => {
-    if (workstreamProjects.length > 1) {
-      Promise.all(
-        workstreamProjects.map((p) => {
-          const params = new URLSearchParams({ limit: "20", project: p })
-          return GET<ContextSnapshot[]>(`/context?${params}`).catch(() => [] as ContextSnapshot[])
-        })
-      ).then((results) => {
-        const merged = results.flat().sort((a, b) => (b.timestamp || "").localeCompare(a.timestamp || ""))
-        setContexts(merged)
-      }).catch(() => {})
-      return
+function Library({ scope, onPick }: { scope: string[]; onPick?: Props["onPick"] }) {
+  const toast = useUIStore(s => s.toast)
+  const projects = useProjectStore(s => s.projects)
+  const [destination, setDestination] = useState(scope[0] || "")
+  const [items, setItems] = useState<ContextSnapshot[]>([])
+  const [viewId, setViewId] = useState("")
+  const [editId, setEditId] = useState("")
+  const [query, setQuery] = useState("")
+  const [sort, setSort] = useState("new")
+  const [limit, setLimit] = useState(30)
+  const [more, setMore] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState(false)
+  const input = useRef<HTMLInputElement>(null)
+
+  const load = async (count = limit) => {
+    setBusy(true)
+    setError(false)
+    try {
+      const groups = await Promise.all((scope.length ? scope : [""]).map(project => {
+        const params = new URLSearchParams({ limit: String(count), project })
+        return GET<ContextSnapshot[]>(`/context?${params}`)
+      }))
+      setItems([...new Map(groups.flat().map(ctx => [ctx.id, ctx])).values()])
+      setMore(groups.some(group => group.length === count))
+      setLimit(count)
+    } catch {
+      setError(true)
+    } finally {
+      setBusy(false)
     }
-    const params = new URLSearchParams({ limit: "20" })
-    if (workstreamProjects[0]) params.set("project", workstreamProjects[0])
-    GET<ContextSnapshot[]>(`/context?${params}`)
-      .then(setContexts)
-      .catch(() => {})
   }
+  useMountEffect(() => { void load() })
 
-  useEffect(() => { load() }, [currentProject, workstreamProjects.join(",")])
-
-  const handleUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0]
-    if (!file) return
-    e.target.value = ""
+  const upload = async (file: File) => {
     const form = new FormData()
     form.append("file", file)
-    const targetProject = workstreamProjects[0] || currentProject
-    if (targetProject) form.append("project", targetProject)
+    form.append("project", destination)
+    setBusy(true)
     try {
-      const res = await api<{ id: string; path: string }>("/context/upload", {
-        method: "POST",
-        body: form,
-      })
-      await navigator.clipboard.writeText(res.path).catch(() => {})
-      toast(`Copied path: ${res.path}`, "success")
-      load()
+      const uploaded = await api<{ path: string }>("/context/upload", { method: "POST", body: form })
+      const copied = !onPick && await navigator.clipboard?.writeText(uploaded.path).then(() => true, () => false)
+      setQuery("")
+      setSort("new")
+      await load()
+      toast(copied ? "Uploaded and copied path" : "Uploaded", "success")
     } catch {
       toast("Upload failed", "error")
+      setBusy(false)
     }
   }
 
-  const handleDelete = async (id: string) => {
+  const remove = async (ctx: ContextSnapshot) => {
     try {
-      await DEL(`/context/${id}`)
-      setContexts((prev) => prev.filter((c) => c.id !== id))
-      toast("Deleted", "success")
+      if (!await deleteContext(ctx)) return
+      setItems(list => list.filter(item => item.id !== ctx.id))
+      toast("Attachment deleted", "success")
     } catch {
-      toast("Failed", "error")
+      toast("Could not delete attachment", "error")
     }
   }
+
+  const filter = query.trim().toLowerCase()
+  const visible = items.filter(ctx =>
+    [ctx.title, ctx.description, ctx.url, ctx.project].some(value => value?.toLowerCase().includes(filter)) || !filter
+  ).sort((a, b) => sort === "name" ? contextName(a).localeCompare(contextName(b))
+    : sort === "old" ? a.timestamp.localeCompare(b.timestamp) : b.timestamp.localeCompare(a.timestamp))
 
   return (
-    <div className="bg-gray-800 rounded-lg p-3">
-      <button
-        className="flex items-center justify-between w-full mb-2"
-        onClick={() => setExpanded(!expanded)}
-      >
-        <div className="flex items-center gap-2">
-          <h3 className="text-xs font-semibold text-gray-400 uppercase tracking-wider">
-            Attachments
-          </h3>
-          <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-gray-700 text-gray-400">
-            {contexts.length}
-          </span>
-        </div>
-        <div className="flex items-center gap-2">
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept="*/*"
-            className="hidden"
-            onChange={handleUpload}
-          />
-          <button
-            className="text-[10px] text-blue-400"
-            onClick={(e) => { e.stopPropagation(); fileInputRef.current?.click() }}
-          >
-            Upload
-          </button>
-          <button
-            className="text-[10px] text-blue-400"
-            onClick={(e) => { e.stopPropagation(); load() }}
-          >
-            Refresh
-          </button>
-          <span className="text-gray-500 text-xs">{expanded ? "▲" : "▼"}</span>
-        </div>
-      </button>
-
-      {expanded && (
-        <div className="space-y-2">
-          {contexts.length === 0 && (
-            <p className="text-[10px] text-gray-500 text-center py-2">No attachments</p>
-          )}
-          {contexts.map((ctx) => (
-            <div key={ctx.id} className="flex items-center gap-2">
-              <div
-                className="w-12 h-8 bg-gray-700 rounded flex-shrink-0 overflow-hidden cursor-pointer"
-                onClick={() => setViewId(ctx.id)}
-              >
-                <img
-                  src={`/context/${ctx.id}/screenshot`}
-                  alt=""
-                  className="w-full h-full object-cover"
-                  loading="lazy"
-                />
-              </div>
-              <div className="flex-1 min-w-0" onClick={() => setViewId(ctx.id)}>
-                <p className="text-xs text-gray-200 truncate">{ctx.title || ctx.id}</p>
-                {ctx.url && <p className="text-[10px] text-gray-500 truncate">{ctx.url}</p>}
-              </div>
-              <button
-                className="text-[10px] text-blue-400 hover:text-blue-300 flex-shrink-0"
-                onClick={() => {
-                  const path = ctx.screenshot_path || `/context/${ctx.id}/screenshot`
-                  navigator.clipboard.writeText(path).then(
-                    () => toast(`Copied: ${path}`, "success"),
-                    () => toast("Copy failed", "error")
-                  )
-                }}
-                title="Copy file path"
-              >
-                Copy
-              </button>
-              <button
-                className="text-gray-500 hover:text-red-400 text-sm flex-shrink-0"
-                onClick={() => handleDelete(ctx.id)}
-              >
-                ×
-              </button>
+    <div className="space-y-2">
+      <div className="flex items-center gap-2">
+        <input ref={input} type="file" className="hidden" onChange={e => {
+          const file = e.target.files?.[0]
+          if (file) void upload(file)
+          e.target.value = ""
+        }} />
+        <button disabled={busy || !destination} onClick={() => input.current?.click()}
+          className="flex min-h-11 items-center gap-2 rounded-lg bg-blue-600 px-3 text-sm text-white disabled:opacity-50">
+          <Upload size={16} /> Upload
+        </button>
+        {scope.length === 1 ? (
+          <span className="min-w-0 flex-1 truncate text-xs text-gray-400">to {destination}</span>
+        ) : (
+          <select aria-label="Upload to project" className={`${field} flex-1`} value={destination} onChange={e => setDestination(e.target.value)}>
+            <option value="" disabled>Choose project</option>
+            {(scope.length ? scope : projects.map(p => p.name)).map(name => <option key={name}>{name}</option>)}
+          </select>
+        )}
+        <button aria-label="Refresh attachments" disabled={busy} className="grid size-11 place-items-center text-gray-300" onClick={() => load()}>
+          <RefreshCw className={busy ? "animate-spin" : ""} size={18} />
+        </button>
+      </div>
+      <div className="flex gap-2">
+        <input data-no-global-intercept className={`${field} flex-1`} type="search" placeholder="Search attachments" aria-label="Search attachments"
+          value={query} onChange={e => setQuery(e.target.value)} />
+        <select className={field} aria-label="Sort attachments" value={sort} onChange={e => setSort(e.target.value)}>
+          <option value="new">Newest</option><option value="old">Oldest</option><option value="name">Name</option>
+        </select>
+      </div>
+      {error && <p role="alert" className="text-sm text-red-300">Could not load attachments. Try refreshing.</p>}
+      {!busy && !error && !visible.length && <p className="py-4 text-center text-sm text-gray-400">{filter ? "No matches" : "No attachments yet"}</p>}
+      {visible.map(ctx => (
+        <div key={ctx.id} className="rounded-xl border border-gray-700 bg-gray-900 p-2">
+          <button className="flex w-full items-center gap-3 text-left" onClick={() => setViewId(ctx.id)} aria-label={`Preview ${contextName(ctx)}`}>
+            <div className="h-20 w-24 shrink-0 overflow-hidden rounded-lg sm:w-36"><ContextImage ctx={ctx} /></div>
+            <div className="min-w-0 flex-1">
+              <p className="line-clamp-2 break-all text-sm text-gray-100">{contextName(ctx)}</p>
+              <p className="truncate text-xs text-gray-400">{ctx.project || "Unassigned"} · {new Date(ctx.timestamp).toLocaleDateString()}</p>
+              <span className="text-xs text-blue-300">Preview</span>
             </div>
-          ))}
+          </button>
+          {editId === ctx.id ? (
+            <EditAttachment ctx={ctx} close={() => setEditId("")} saved={() => { setEditId(""); void load() }} />
+          ) : (
+            <div className="mt-1 flex flex-wrap items-center gap-2 text-sm">
+              <button className="min-h-11 px-1 text-gray-200" onClick={() => setEditId(ctx.id)}>Edit</button>
+              <button className="min-h-11 px-1 text-red-400" onClick={() => remove(ctx)}>Delete</button>
+              {onPick ? (
+                <button className="ml-auto min-h-11 rounded-lg bg-blue-600 px-3 text-white" onClick={() => onPick(ctx)}>Insert</button>
+              ) : (
+                <button className="ml-auto min-h-11 px-1 text-blue-300" onClick={() => copyContextPath(ctx)}>Copy path</button>
+              )}
+            </div>
+          )}
         </div>
-      )}
-
-      {viewId && (
-        <ContextViewerModal
-          contextId={viewId}
-          onClose={() => setViewId(null)}
-          onDeleted={load}
-        />
-      )}
+      ))}
+      {more && <button className="min-h-11 w-full text-sm text-blue-300" disabled={busy} onClick={() => load(limit + 30)}>Load older attachments</button>}
+      {viewId && <ContextViewerModal contextId={viewId} onPick={onPick} onClose={() => setViewId("")} onDeleted={() => load()} />}
     </div>
+  )
+}
+
+function EditAttachment({ ctx, close, saved }: { ctx: ContextSnapshot; close: () => void; saved: () => void }) {
+  const projects = useProjectStore(s => s.projects)
+  const toast = useUIStore(s => s.toast)
+  const [title, setTitle] = useState(contextName(ctx))
+  const [project, setProject] = useState(ctx.project || "")
+  const [saving, setSaving] = useState(false)
+  const names = new Set(projects.map(p => p.name))
+  if (ctx.project) names.add(ctx.project)
+  const save = async () => {
+    setSaving(true)
+    try {
+      await PATCH(`/context/${encodeURIComponent(ctx.id)}`, { title: title.trim(), project: project || undefined })
+      toast("Attachment updated", "success")
+      saved()
+    } catch {
+      toast("Could not update attachment", "error")
+      setSaving(false)
+    }
+  }
+  return (
+    <form className="mt-2 grid gap-2 text-sm text-gray-300" onSubmit={e => { e.preventDefault(); void save() }}>
+      <label className="grid gap-1">Name
+        <input className={field} data-no-global-intercept required maxLength={200} value={title} onChange={e => setTitle(e.target.value)} />
+      </label>
+      <label className="grid gap-1">Project
+        <select aria-label="Project" className={field} value={project} onChange={e => setProject(e.target.value)}>
+          {!ctx.project && <option value="">Unassigned</option>}
+          {[...names].sort().map(name => <option key={name}>{name}</option>)}
+        </select>
+      </label>
+      <div className="flex justify-end gap-3">
+        <button disabled={saving} type="button" onClick={close}>Cancel</button>
+        <button disabled={saving || !title.trim()} className="min-h-11 rounded-lg bg-blue-600 px-4 text-white">Save</button>
+      </div>
+    </form>
   )
 }
