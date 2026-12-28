@@ -4,10 +4,11 @@ export function scrollTarget(
   buffer: { type: "normal" | "alternate"; baseY: number },
   mouseTrackingMode: string,
   source: "button" | "swipe",
+  appHandlesPaging = false,
 ) {
   if (buffer.type === "normal" && buffer.baseY > 0) return "history"
   if (mouseTrackingMode !== "none" && mouseTrackingMode !== "x10") {
     return source === "button" ? "page" : "wheel"
   }
-  return buffer.type === "alternate" ? "page" : "history"
+  return buffer.type === "alternate" || appHandlesPaging ? "page" : "history"
 }

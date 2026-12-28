@@ -20,3 +20,10 @@ test("large arrows page full-screen apps even when wheel input is ignored", () =
 test("an empty shell never receives page keys from the scroll buttons", () => {
   assert.equal(scrollTarget({ type: "normal", baseY: 0 }, "none", "button"), "history")
 })
+
+test("inline agents can page without a mouse protocol or alternate buffer", () => {
+  for (const source of ["button", "swipe"]) {
+    assert.equal(scrollTarget({ type: "normal", baseY: 0 }, "none", source, true), "page")
+    assert.equal(scrollTarget({ type: "normal", baseY: 5 }, "none", source, true), "history")
+  }
+})

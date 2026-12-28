@@ -20,18 +20,22 @@ const VIRTUAL_KEYS = [
 
 interface Props {
   scrollControls: React.ReactNode
+  sendArrow: (key: string) => boolean
   sendToTerminal: (data: string) => boolean
   activateTextInput: () => void
 }
 
-export function TerminalKeyBar({ sendToTerminal, activateTextInput, scrollControls }: Props) {
+export function TerminalKeyBar({ sendArrow, sendToTerminal, activateTextInput, scrollControls }: Props) {
   const [more, setMore] = useState(false)
   const toast = useUIStore((s) => s.toast)
   const [draft, setDraft] = useState<string | null>(null)
 
   const key = ({ label, data }: typeof VIRTUAL_KEYS[number]) => (
     <button key={label} type="button" className="flex-1 min-w-0 h-11 rounded-lg bg-gray-700 text-sm text-gray-200 active:bg-blue-600"
-      onClick={() => sendToTerminal(data)}>
+      onClick={() => {
+        const sent = "↑↓←→".includes(label) ? sendArrow(data) : sendToTerminal(data)
+        if (!sent) toast("Waiting for terminal connection", "warning")
+      }}>
       {label}
     </button>
   )

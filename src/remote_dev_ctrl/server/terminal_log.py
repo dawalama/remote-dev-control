@@ -75,9 +75,28 @@ def _distance(value: str) -> int:
     return max(1, min(int(value[:5]), 1024)) if value.isdecimal() else 1
 
 
+def _concealed(args: list[str], hidden: bool) -> bool:
+    """Track SGR conceal without mistaking color components for attributes."""
+    codes = iter(args)
+    for code in codes:
+        if ":" in code:
+            continue  # Colon-delimited color and underline subparameters.
+        code = code.lstrip("0")
+        if code in ("38", "48", "58"):
+            mode = next(codes, None)
+            for _ in range(3 if mode == "2" else 1 if mode == "5" else 0):
+                next(codes, None)
+        elif code == "8":
+            hidden = True
+        elif code in ("", "28"):
+            hidden = False
+    return hidden
+
+
 def _render_rows(text: str, height: int) -> Iterator[list[list[str]]]:
     rows: list[list[str]] = [[]]
     y = x = top = 0
+    hidden = False
     padding = len(text) * 2 + 1024
     height = max(1, min(height, 512))
     for match in _TOKEN.finditer(text.replace("\r\n", "\n")):
@@ -95,6 +114,9 @@ def _render_rows(text: str, height: int) -> Iterator[list[list[str]]]:
         elif token.startswith("\x1b["):
             op = token[-1]
             args = token[2:-1].split(";")
+            if op == "m":
+                hidden = _concealed(args, hidden)
+                continue
             n = _distance(args[0])
             if op in "CG":
                 x = x + n if op == "C" else n - 1
@@ -131,19 +153,23 @@ def _render_rows(text: str, height: int) -> Iterator[list[list[str]]]:
                 padding -= gap
                 x = len(row)
             if token.isascii() and x == len(row):
-                row.extend(token)
+                row.extend(" " * len(token) if hidden else token)
                 x += len(token)
                 continue
             for char in token:
                 if x and unicodedata.combining(char):
-                    row[x - 1] += char
+                    if not hidden:
+                        row[x - 1] += char
                     continue
                 width = 2 if unicodedata.east_asian_width(char) in "WF" else 1
                 if x < len(row) and row[x] == "":
                     row[x - 1] = " "
                 if x + width < len(row) and row[x + width] == "":
                     row[x + width] = " "
-                row[x:x + width] = [char] if width == 1 else [char, ""]
+                if hidden:
+                    row[x:x + width] = [" "] * width
+                else:
+                    row[x:x + width] = [char] if width == 1 else [char, ""]
                 x += width
     yield rows
 

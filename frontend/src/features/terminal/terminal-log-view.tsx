@@ -39,7 +39,11 @@ interface TerminalOutputResponse {
  * Useful when full-screen TUI agents (agy, claude, codex) use alternate-screen
  * buffers where xterm scrollback cannot reliably scroll older output.
  */
-export function TerminalLogView({ sessionId }: { sessionId: string }) {
+export function TerminalLogView({ sessionId, readLogRef }: {
+  sessionId: string
+  readLogRef: React.RefObject<(() => string) | null>
+}) {
+  const [history, setHistory] = useState(false)
   const toast = useUIStore((s) => s.toast)
   const [output, setOutput] = useState("")
   const [loading, setLoading] = useState(true)
@@ -48,19 +52,27 @@ export function TerminalLogView({ sessionId }: { sessionId: string }) {
   const [search, setSearch] = useState("")
   const scrollRef = useRef<HTMLPreElement | null>(null)
 
-  const load = async (scrollToBottom = false) => {
+  const atBottom = () => {
+    const el = scrollRef.current
+    return !el || el.scrollHeight - el.clientHeight - el.scrollTop <= 2
+  }
+
+  const load = async (scrollToBottom = false, useHistory = history) => {
     setLoading(true)
     try {
-      const data = await GET<TerminalOutputResponse>(`/terminals/${encodeURIComponent(sessionId)}/output`)
-      setOutput(data.output || "")
-      setTruncated(Boolean(data.truncated))
-      if (scrollToBottom) {
-        requestAnimationFrame(() => {
-          if (scrollRef.current) {
-            scrollRef.current.scrollTop = scrollRef.current.scrollHeight
-          }
-        })
+      const rendered = !useHistory && readLogRef.current?.()
+      if (rendered) {
+        setOutput(rendered)
+        setHistory(false)
+        setTruncated(false)
+      } else {
+        const data = await GET<TerminalOutputResponse>(`/terminals/${encodeURIComponent(sessionId)}/output`)
+        setOutput(data.output || "")
+        setHistory(true)
+        setTruncated(Boolean(data.truncated))
+        if (!useHistory && !scrollToBottom) toast("No terminal text available yet", "info")
       }
+      if (scrollToBottom || atBottom()) requestAnimationFrame(jumpBottom)
     } catch {
       toast("Failed to load terminal log", "error")
     } finally {
@@ -97,7 +109,7 @@ export function TerminalLogView({ sessionId }: { sessionId: string }) {
   return (
     <div className="flex flex-1 min-w-0 min-h-0 flex-col bg-[#11131a]">
       <div className="flex flex-shrink-0 flex-wrap items-center gap-2 border-b border-gray-800 px-3 py-1.5">
-        <div className="relative flex-1 min-w-[160px] max-w-sm">
+        <div className="relative flex-1 min-w-[120px] max-w-sm">
           <Search className="pointer-events-none absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-gray-500" />
           <input
             type="text"
@@ -109,14 +121,24 @@ export function TerminalLogView({ sessionId }: { sessionId: string }) {
             className="w-full rounded border border-gray-700 bg-gray-900 py-1 pl-7 pr-2 text-xs text-gray-200 outline-none placeholder-gray-500 focus:border-blue-500"
           />
         </div>
-        {truncated && (
-          <span className="text-[10px] text-gray-500">Showing latest 200 KB</span>
-        )}
+        <select
+          aria-label="Log source"
+          disabled={loading}
+          value={history ? "history" : "terminal"}
+          onChange={event => void load(true, event.target.value === "history")}
+          className="min-h-9 max-w-full rounded border border-gray-700 bg-gray-900 px-2 text-xs text-gray-200"
+        >
+          <option value="terminal">Terminal text</option>
+          <option value="history">{truncated ? "History (200 KB)" : "Server history"}</option>
+        </select>
         <div className="ml-auto flex flex-wrap items-center gap-1">
           <button
             type="button"
             aria-pressed={wrap}
-            onClick={() => setWrap(!wrap)}
+            onClick={() => {
+              if (atBottom()) requestAnimationFrame(jumpBottom)
+              setWrap(!wrap)
+            }}
             className="inline-flex min-h-9 items-center gap-1 rounded bg-gray-800 px-2 py-1 text-xs text-gray-300 aria-pressed:bg-blue-600 aria-pressed:text-white"
             title="Wrap long lines"
           >

@@ -209,3 +209,9 @@ def test_log_preserves_literal_examples_tables_and_braille():
 ⠓⠑⠇⠇⠕
 Error: press Enter to retry"""
     assert _clean_terminal_log(raw) == raw
+
+
+def test_log_concealment_respects_sgr_resets_and_color_arguments():
+    raw = "a\x1b[8mtest\x1b[38;2;0;28;0m界\x1b[28mb\x1b[38;5;8mc"
+    assert _clean_terminal_log(raw) == "a      bc"
+    assert _clean_terminal_log("\x1b[1;8mhidden\x1b[mvisible") == "      visible"

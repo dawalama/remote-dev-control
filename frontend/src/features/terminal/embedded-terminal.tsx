@@ -24,6 +24,7 @@ export function EmbeddedTerminal({ onOpenContext }: { onOpenContext: () => void 
   const mode = useTerminalStore((s) => s.mode)
   const setMode = useTerminalStore((s) => s.setMode)
   const toast = useUIStore((s) => s.toast)
+  const readLogRef = useRef<(() => string) | null>(null)
   const [showLog, setShowLog] = useState(false)
   const [connected, setConnected] = useState(false)
   const openTextInput = useUIStore((s) => s.openTextInput)
@@ -225,6 +226,7 @@ export function EmbeddedTerminal({ onOpenContext }: { onOpenContext: () => void 
       >
         {/* Always render TerminalView to show buffered output */}
         <TerminalView
+          readLogRef={readLogRef}
           key={showingTerminalId}
           sessionId={showingTerminalId}
           project={showingTerminal?.project || currentProject || ""}
@@ -252,7 +254,7 @@ export function EmbeddedTerminal({ onOpenContext }: { onOpenContext: () => void 
           </div>
         )}
       </div>
-      {showLog && <TerminalLogView key={showingTerminalId} sessionId={showingTerminalId} />}
+      {showLog && <TerminalLogView readLogRef={readLogRef} key={showingTerminalId} sessionId={showingTerminalId} />}
     </>
   ) : null
 

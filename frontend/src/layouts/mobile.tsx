@@ -33,9 +33,9 @@ import { SessionsCard } from "@/features/sessions/sessions-card"
 import { SessionViewer } from "@/features/sessions/session-viewer"
 import {
   buildTerminalTabLabels,
-  describeTerminalTab,
   filterWorkstreamTerminals,
 } from "@/features/workbench/workstream-workbench"
+import { describeTerminalTab } from "@/features/terminal/terminal-label"
 import { Sheet } from "@/features/mobile/sheet"
 import { POST } from "@/lib/api"
 import { useTerminalPresetsStore } from "@/stores/terminal-presets-store"

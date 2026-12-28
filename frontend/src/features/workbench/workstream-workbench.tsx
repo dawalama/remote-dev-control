@@ -27,27 +27,7 @@ import { SessionViewer } from "@/features/sessions/session-viewer"
 import { TerminalView } from "@/features/terminal/terminal-view"
 import { TerminalLogView } from "@/features/terminal/terminal-log-view"
 
-const CLI_AGENT_PATTERNS: Array<{ match: RegExp; label: string; isAgent: boolean }> = [
-  { match: /\bclaude\b/i, label: "claude", isAgent: true },
-  { match: /\bcodex\b/i, label: "codex", isAgent: true },
-  { match: /\bagy\b/i, label: "agy", isAgent: true },
-  { match: /\bcursor[- ]?agent\b|\bagent\b/i, label: "cursor", isAgent: true },
-  { match: /\bgemini\b/i, label: "gemini", isAgent: true },
-  { match: /\baider\b/i, label: "aider", isAgent: true },
-  { match: /(?:^|\/)(?:zsh|bash|sh|fish)\b/i, label: "shell", isAgent: false },
-]
-
-export function describeTerminalTab(terminal: Terminal): { label: string; isAgent: boolean } {
-  const cmd = (terminal.command || "").trim()
-  for (const pat of CLI_AGENT_PATTERNS) {
-    if (pat.match.test(cmd)) {
-      return { label: pat.label, isAgent: pat.isAgent }
-    }
-  }
-  if (!cmd) return { label: "shell", isAgent: false }
-  const firstToken = cmd.split(/\s+/)[0].split("/").pop() || "shell"
-  return { label: firstToken.slice(0, 14), isAgent: false }
-}
+import { describeTerminalTab } from "@/features/terminal/terminal-label"
 
 export function filterWorkstreamTerminals(
   terminals: Terminal[],
@@ -288,6 +268,7 @@ export function WorkstreamWorkbench({
 
   const waitingTerminals = workstreamTerminals.filter((t) => t.waiting_for_input)
 
+  const readLogRef = useRef<(() => string) | null>(null)
   const [showTerminalLog, setShowTerminalLog] = useState(false)
   const [prevTerminalId, setPrevTerminalId] = useState<string | null>(null)
   const currentTerminalId = activeTerminal?.id ?? null
@@ -734,6 +715,7 @@ export function WorkstreamWorkbench({
               </span>
             </div>
             <TerminalView
+              readLogRef={readLogRef}
               key={activeTerminal.id}
               sessionId={activeTerminal.id}
               project={activeTerminal.project}
@@ -742,7 +724,7 @@ export function WorkstreamWorkbench({
               className={showTerminalLog ? "hidden" : "flex-1 min-h-0"}
             />
             {showTerminalLog && (
-              <TerminalLogView key={`log:${activeTerminal.id}`} sessionId={activeTerminal.id} />
+              <TerminalLogView readLogRef={readLogRef} key={`log:${activeTerminal.id}`} sessionId={activeTerminal.id} />
             )}
           </div>
         )}

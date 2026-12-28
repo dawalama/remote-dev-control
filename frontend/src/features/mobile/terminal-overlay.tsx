@@ -28,6 +28,7 @@ export function TerminalOverlay({
   const redrawRef = useRef<(() => void) | null>(null)
   const [contextPickerOpen, setContextPickerOpen] = useState(false)
   const [switcherOpen, setSwitcherOpen] = useState(false)
+  const readLogRef = useRef<(() => string) | null>(null)
   const [showLog, setShowLog] = useState(false)
   const longPressTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
 
@@ -200,6 +201,7 @@ export function TerminalOverlay({
       <div className="flex-1 min-h-0 flex flex-col">
         <div className={showLog ? "hidden" : "flex-1 min-h-0"}>
           <TerminalView
+            readLogRef={readLogRef}
             sessionId={sessionId}
             project=""
             fontSize={11}
@@ -208,7 +210,7 @@ export function TerminalOverlay({
             onRedrawReady={handleRedrawReady}
           />
         </div>
-        {showLog && <TerminalLogView key={sessionId} sessionId={sessionId} />}
+        {showLog && <TerminalLogView readLogRef={readLogRef} key={sessionId} sessionId={sessionId} />}
       </div>
 
       {/* Context picker sheet */}

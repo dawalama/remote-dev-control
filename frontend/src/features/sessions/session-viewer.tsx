@@ -148,6 +148,7 @@ export function SessionViewer({
   const [confirmDiscard, setConfirmDiscard] = useState(false)
   const [editingGoal, setEditingGoal] = useState(false)
   const [goalDraft, setGoalDraft] = useState("")
+  const readLogRef = useRef<(() => string) | null>(null)
   const [showTermLog, setShowTermLog] = useState(false)
   const [evidence, setEvidence] = useState<SessionEvidence[]>([])
   const [criteria, setCriteria] = useState<SessionCriterion[]>([])
@@ -1407,6 +1408,7 @@ export function SessionViewer({
             </div>
             <div className="flex-1 min-h-0 flex flex-col">
               <TerminalView
+                readLogRef={readLogRef}
                 key={`${terminalId}:${terminalGeneration}`}
                 sessionId={terminalId}
                 project={session.project}
@@ -1416,7 +1418,7 @@ export function SessionViewer({
                 className={showTermLog ? "hidden" : "flex-1 min-h-0"}
               />
               {showTermLog && (
-                <TerminalLogView key={`goal-log:${terminalId}`} sessionId={terminalId} />
+                <TerminalLogView readLogRef={readLogRef} key={`goal-log:${terminalId}`} sessionId={terminalId} />
               )}
             </div>
           </div>

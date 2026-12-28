@@ -1,3 +1,6 @@
+import { readTerminalLog } from "./read-terminal-log"
+import { describeTerminalTab } from "./terminal-label"
+import { useStateStore } from "@/stores/state-store"
 import { scrollTarget } from "./scroll-target"
 import { TerminalKeyBar } from "./terminal-key-bar"
 import { useRef, useCallback, useState, type PointerEvent as ReactPointerEvent } from "react"
@@ -48,6 +51,7 @@ const XTERM_THEME = {
 }
 
 interface TerminalViewProps {
+  readLogRef?: React.RefObject<(() => string) | null>
   sessionId: string
   project: string
   onTextInput?: () => void
@@ -92,6 +96,7 @@ function KioskTerminal(props: TerminalViewProps) {
 }
 
 function TerminalSession({
+  readLogRef,
   onTextInput,
   onDisconnect,
   sessionId,
@@ -140,10 +145,29 @@ function TerminalSession({
     return true
   }, [])
 
+  const resolveScroll = useCallback((term: Terminal, source: "button" | "swipe") => {
+    const { active } = term.buffer
+    const { mouseTrackingMode, applicationCursorKeysMode } = term.modes
+    // Inline agents may repaint the normal buffer without ever creating scrollback.
+    const tab = active.type === "normal" && !active.baseY
+      ? useStateStore.getState().terminals.find(t => t.id === sessionId)
+      : undefined
+    return scrollTarget(active, mouseTrackingMode, source,
+      applicationCursorKeysMode || Boolean(tab && describeTerminalTab(tab).isAgent))
+  }, [sessionId])
+
+  const sendArrow = (key: string) => {
+    const term = termRef.current
+    if (!term) return false
+    const sent = sendToTerminal(term.modes.applicationCursorKeysMode ? key.replace("[", "O") : key)
+    if (sent && term.buffer.active.viewportY !== term.buffer.active.baseY) scrollToBottom()
+    return sent
+  }
+
   const scrollLines = useCallback((lines: number, source: "button" | "swipe" = "button") => {
     const term = termRef.current
     if (!term || !lines) return
-    const target = scrollTarget(term.buffer.active, term.modes.mouseTrackingMode, source)
+    const target = resolveScroll(term, source)
     if (target === "wheel" && term.element) {
       // Let xterm encode the wheel event using the application's mouse protocol.
       const rect = term.element.getBoundingClientRect()
@@ -156,7 +180,7 @@ function TerminalSession({
     } else {
       term.scrollLines(lines)
     }
-  }, [sendToTerminal])
+  }, [resolveScroll, sendToTerminal])
 
   const syncGrid = useCallback((force = false) => {
     const container = containerRef.current
@@ -340,6 +364,7 @@ function TerminalSession({
     term.open(containerRef.current)
 
     termRef.current = term
+    if (readLogRef) readLogRef.current = () => readTerminalLog(term.buffer.active)
     fitRef.current = fitAddon
     serializeRef.current = serializeAddon
 
@@ -433,7 +458,7 @@ function TerminalSession({
       if (event.cancelable) event.preventDefault()
       event.stopPropagation()
       const rowHeight = grid?.clientHeight ? grid.clientHeight / term.rows : fontSize * 1.2
-      const target = scrollTarget(term.buffer.active, term.modes.mouseTrackingMode, "swipe")
+      const target = resolveScroll(term, "swipe")
       const step = target === "wheel" ? rowHeight * 2
         : target === "page" ? Math.max(72, rowHeight * 6) : rowHeight
       const lines = Math.trunc(distance / step)
@@ -461,6 +486,7 @@ function TerminalSession({
       window.removeEventListener("focus", resume)
       screenEl.removeEventListener("touchstart", onTouchStart, true)
       screenEl.removeEventListener("touchmove", onTouchMove, true)
+      if (readLogRef) readLogRef.current = null
       term.dispose()
       termRef.current = null
       fitRef.current = null
@@ -511,7 +537,7 @@ function TerminalSession({
         }}
       />
       {onTextInput ? (
-        <TerminalKeyBar sendToTerminal={sendToTerminal} activateTextInput={onTextInput} scrollControls={controls} />
+        <TerminalKeyBar sendArrow={sendArrow} sendToTerminal={sendToTerminal} activateTextInput={onTextInput} scrollControls={controls} />
       ) : (
         <div className="absolute right-2 bottom-2 flex flex-col gap-1 z-10" onClick={(e) => e.stopPropagation()}>
           {controls}
