@@ -2,6 +2,7 @@ import { readTerminalLog } from "./read-terminal-log"
 import { describeTerminalTab } from "./terminal-label"
 import { useStateStore } from "@/stores/state-store"
 import { scrollTarget } from "./scroll-target"
+import { submitDictation } from "./submit-dictation"
 import { TerminalKeyBar } from "./terminal-key-bar"
 import { useRef, useCallback, useState, type PointerEvent as ReactPointerEvent } from "react"
 import { Terminal } from "@xterm/xterm"
@@ -537,7 +538,13 @@ function TerminalSession({
         }}
       />
       {onTextInput ? (
-        <TerminalKeyBar sendArrow={sendArrow} sendToTerminal={sendToTerminal} activateTextInput={onTextInput} scrollControls={controls} />
+        <TerminalKeyBar
+          sendArrow={sendArrow}
+          sendToTerminal={sendToTerminal}
+          onSubmitDraft={text => submitDictation(wsRef.current, text, !!termRef.current?.modes.bracketedPasteMode)}
+          activateTextInput={onTextInput}
+          scrollControls={controls}
+        />
       ) : (
         <div className="absolute right-2 bottom-2 flex flex-col gap-1 z-10" onClick={(e) => e.stopPropagation()}>
           {controls}

@@ -1,3 +1,4 @@
+import type { submitDictation } from "./submit-dictation"
 import { TypeHelperToggle } from "@/components/type-helper-toggle"
 import { useState } from "react"
 import { HoldToTalk } from "@/components/hold-to-talk"
@@ -20,15 +21,33 @@ const VIRTUAL_KEYS = [
 
 interface Props {
   scrollControls: React.ReactNode
+  onSubmitDraft: (text: string) => ReturnType<typeof submitDictation>
   sendArrow: (key: string) => boolean
   sendToTerminal: (data: string) => boolean
   activateTextInput: () => void
 }
 
-export function TerminalKeyBar({ sendArrow, sendToTerminal, activateTextInput, scrollControls }: Props) {
+export function TerminalKeyBar({ onSubmitDraft, sendArrow, sendToTerminal, activateTextInput, scrollControls }: Props) {
   const [more, setMore] = useState(false)
   const toast = useUIStore((s) => s.toast)
   const [draft, setDraft] = useState<string | null>(null)
+
+  const [submitting, setSubmitting] = useState(false)
+
+  const submitDraft = async () => {
+    if (!draft?.trim() || submitting) return
+    setSubmitting(true)
+    try {
+      const result = await onSubmitDraft(draft)
+      if (result === "sent") setDraft(null)
+      else if (result === "offline") toast("Waiting for terminal connection", "warning")
+      else toast("Connection lost before Enter. Check the terminal before retrying.", "warning")
+    } catch {
+      toast("Could not submit. Check the terminal before retrying.", "error")
+    } finally {
+      setSubmitting(false)
+    }
+  }
 
   const key = ({ label, data }: typeof VIRTUAL_KEYS[number]) => (
     <button key={label} type="button" className="flex-1 min-w-0 h-11 rounded-lg bg-gray-700 text-sm text-gray-200 active:bg-blue-600"
@@ -48,26 +67,21 @@ export function TerminalKeyBar({ sendArrow, sendToTerminal, activateTextInput, s
             aria-label="Review terminal dictation"
             className="w-full resize-none rounded-md bg-gray-950 p-2 text-base text-gray-100"
             rows={3}
+            readOnly={submitting}
             value={draft}
             onChange={(event) => setDraft(event.target.value)}
           />
           <div className="flex justify-end gap-2 text-sm">
-            <button type="button" className="px-3 py-2 text-gray-300" onClick={() => setDraft(null)}>
+            <button type="button" className="px-3 py-2 text-gray-300" disabled={submitting} onClick={() => setDraft(null)}>
               Cancel
             </button>
             <button
               type="button"
-              disabled={!draft.trim()}
+              disabled={submitting || !draft.trim()}
               className="rounded-md bg-blue-600 px-4 py-2 text-white disabled:opacity-50"
-              onClick={() => {
-                if (!sendToTerminal(draft + "\r")) {
-                  toast("Waiting for terminal connection", "warning")
-                  return
-                }
-                setDraft(null)
-              }}
+              onClick={submitDraft}
             >
-              Send to terminal
+              {submitting ? "Submitting…" : "Submit to terminal"}
             </button>
           </div>
         </div>
