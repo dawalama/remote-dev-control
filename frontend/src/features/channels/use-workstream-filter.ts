@@ -8,7 +8,9 @@ export function isChannelActive(channel: Channel, projects: Set<string>) {
   return channel.type !== "system" && channel.project_names.some((name) => projects.has(name))
 }
 
-export function useWorkstreamFilter(mode: "all" | "active") {
+export function useWorkstreamFilter() {
+  const mode = useChannelStore((s) => s.workstreamFilter)
+  const setFilterMode = useChannelStore((s) => s.setWorkstreamFilter)
   const channels = useChannelStore((s) => s.channels)
   const collections = useProjectStore((s) => s.collections)
   const collection = useProjectStore((s) => s.currentCollection)
@@ -35,5 +37,5 @@ export function useWorkstreamFilter(mode: "all" | "active") {
     if (mode === "active") return isChannelActive(ch, activeProjectNames)
     return !visibleCollection || ch.collection_id === visibleCollection
   }), [channels, collections, mode, activeProjectNames, visibleCollection])
-  return { workstreams, visibleCollection, activeProjectNames }
+  return { filterMode: mode, setFilterMode, workstreams, visibleCollection, activeProjectNames }
 }

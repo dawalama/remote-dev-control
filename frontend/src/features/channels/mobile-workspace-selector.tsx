@@ -5,8 +5,6 @@ import { useUIStore } from "@/stores/ui-store"
 import { Sheet } from "@/features/mobile/sheet"
 import { useWorkstreamFilter } from "./use-workstream-filter"
 
-type FilterMode = "all" | "active"
-
 /**
  * Mobile workstream selector — a sheet with search, collection filter,
  * and active filter for quickly finding workstreams.
@@ -27,9 +25,8 @@ export function WorkspaceSelectorSheet({
   const layout = useUIStore((s) => s.layout)
 
   const [search, setSearch] = useState("")
-  const [filterMode, setFilterMode] = useState<FilterMode>("all")
 
-  const { workstreams, visibleCollection, activeProjectNames } = useWorkstreamFilter(filterMode)
+  const { filterMode, setFilterMode, workstreams, visibleCollection, activeProjectNames } = useWorkstreamFilter()
   const chooseCollection = (id: string | null) => {
     setFilterMode("all")
     selectCollection(id)
@@ -143,6 +140,7 @@ export function WorkspaceSelectorSheet({
 
           {/* Active toggle */}
           <button
+            aria-pressed={filterMode === "active"}
             onClick={() => setFilterMode(filterMode === "all" ? "active" : "all")}
             className={`px-3 py-1.5 text-xs rounded-lg whitespace-nowrap flex-shrink-0 min-h-[34px] border transition-colors ${
               filterMode === "active"

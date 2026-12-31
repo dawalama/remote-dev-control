@@ -8,7 +8,6 @@ import { CollectionsManagerModal } from "@/features/modals/collections-manager"
 import { useWorkstreamFilter, isChannelActive } from "./use-workstream-filter"
 
 type GroupMode = "flat" | "project"
-type FilterMode = "all" | "active"
 
 export function ChannelSidebar({ onAddProject }: { onAddProject?: () => void } = {}) {
   const activeChannelId = useChannelStore((s) => s.activeChannelId)
@@ -19,10 +18,7 @@ export function ChannelSidebar({ onAddProject }: { onAddProject?: () => void } =
   const collections = useProjectStore((s) => s.collections)
   const selectCollection = useProjectStore((s) => s.selectCollection)
 
-  // Activity state from server
-
   const [groupMode, setGroupMode] = useState<GroupMode>("flat")
-  const [filterMode, setFilterMode] = useState<FilterMode>("all")
   const [creating, setCreating] = useState(false)
   const [newName, setNewName] = useState("")
   const [newProjectId, setNewProjectId] = useState<string>("")
@@ -40,7 +36,7 @@ export function ChannelSidebar({ onAddProject }: { onAddProject?: () => void } =
     useUIStore.getState().setSessionsHubScope("workstream")
   }, [selectChannelRaw])
 
-  const { workstreams: filteredChannels, visibleCollection, activeProjectNames } = useWorkstreamFilter(filterMode)
+  const { filterMode, setFilterMode, workstreams: filteredChannels, visibleCollection, activeProjectNames } = useWorkstreamFilter()
   const [saving, setSaving] = useState(false)
   const effectiveCollectionId = collections.some((c) => c.id === newClientCollId)
     ? newClientCollId : visibleCollection || "general"

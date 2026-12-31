@@ -35,7 +35,11 @@ export interface OrchestratorRunStatus {
   error?: string
 }
 
+type WorkstreamFilter = "all" | "active"
+
 interface ChannelState {
+  workstreamFilter: WorkstreamFilter
+  setWorkstreamFilter: (mode: WorkstreamFilter) => void
   channels: Channel[]
   activeChannelId: string | null
   messages: ChannelMessage[] // messages for active channel
@@ -55,6 +59,7 @@ interface ChannelState {
   clearOrchestratorStatus: (channelId: string) => void
 }
 
+const WORKSTREAM_FILTER_KEY = "rdc_workstream_filter"
 const ACTIVE_CHANNEL_KEY = "rdc_active_channel_id"
 
 let messageRequest = 0
@@ -62,6 +67,11 @@ let messageRequest = 0
 export const useChannelStore = create<ChannelState>((set, get) => ({
   channels: [],
   activeChannelId: localStorage.getItem(ACTIVE_CHANNEL_KEY),
+  workstreamFilter: localStorage.getItem(WORKSTREAM_FILTER_KEY) === "active" ? "active" : "all",
+  setWorkstreamFilter: (mode) => {
+    localStorage.setItem(WORKSTREAM_FILTER_KEY, mode)
+    set({ workstreamFilter: mode })
+  },
   messages: [],
   orchestratorStatus: {},
   loading: false,
