@@ -1,4 +1,4 @@
-"""Reconstruct plain log lines from a bounded PTY tail, without executing escapes."""
+"""Reconstruct plain log lines from a PTY history page, without executing escapes."""
 
 import re
 import unicodedata
@@ -127,7 +127,7 @@ def _render_rows(text: str, height: int) -> Iterator[list[list[str]]]:
             elif op in "Hf":
                 y = top + min(n, height) - 1
                 x = _distance(args[1]) - 1 if len(args) > 1 else 0
-            elif op == "J" and args[0] == "2":
+            elif op == "J" and (args[0] == "2" or (args[0] in ("", "0") and y == top and x == 0)):
                 # A clear starts a new frame, not a new transcript.
                 yield rows
                 rows = []

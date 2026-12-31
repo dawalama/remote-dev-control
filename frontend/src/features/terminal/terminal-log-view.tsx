@@ -1,6 +1,6 @@
 import { useRef, useState } from "react"
 import { ArrowDown, Copy, RefreshCw, Search, WrapText } from "lucide-react"
-import { GET } from "@/lib/api"
+import { api } from "@/lib/api"
 import { useMountEffect } from "@/hooks/use-mount-effect"
 import { useUIStore } from "@/stores/ui-store"
 
@@ -30,6 +30,8 @@ interface TerminalOutputResponse {
   id: string
   status: string
   total_bytes: number
+  start_byte?: number
+  partial?: boolean
   truncated: boolean
   output: string
 }
@@ -43,11 +45,15 @@ export function TerminalLogView({ sessionId, readLogRef }: {
   sessionId: string
   readLogRef: React.RefObject<(() => string) | null>
 }) {
-  const [history, setHistory] = useState(false)
+  const [history, setHistory] = useState(true)
   const toast = useUIStore((s) => s.toast)
   const [output, setOutput] = useState("")
   const [loading, setLoading] = useState(true)
-  const [truncated, setTruncated] = useState(false)
+  const [before, setBefore] = useState(0)
+  const [expanded, setExpanded] = useState(false)
+  const [partial, setPartial] = useState(false)
+  const [loadingAll, setLoadingAll] = useState(false)
+  const request = useRef<AbortController | null>(null)
   const [wrap, setWrap] = useState(true)
   const [search, setSearch] = useState("")
   const scrollRef = useRef<HTMLPreElement | null>(null)
@@ -57,31 +63,79 @@ export function TerminalLogView({ sessionId, readLogRef }: {
     return !el || el.scrollHeight - el.clientHeight - el.scrollTop <= 2
   }
 
-  const load = async (scrollToBottom = false, useHistory = history) => {
+  const load = async (mode: "latest" | "earlier" | "all" | "screen") => {
+    request.current?.abort()
+    const controller = new AbortController()
+    request.current = controller
+    const { signal } = controller
+    const prepend = mode === "earlier" || mode === "all"
+    const refreshExpanded = mode === "latest" && expanded
+    const stick = !prepend && (atBottom() || (mode === "latest" && !history))
     setLoading(true)
+    setLoadingAll(mode === "all" || refreshExpanded)
     try {
-      const rendered = !useHistory && readLogRef.current?.()
-      if (rendered) {
+      if (mode === "screen") {
+        const rendered = readLogRef.current?.()
+        if (!rendered) {
+          toast("No terminal text available yet", "info")
+          return
+        }
         setOutput(rendered)
         setHistory(false)
-        setTruncated(false)
+        setExpanded(false)
+        setBefore(0)
+        setPartial(false)
       } else {
-        const data = await GET<TerminalOutputResponse>(`/terminals/${encodeURIComponent(sessionId)}/output`)
-        setOutput(data.output || "")
+        let cursor = prepend ? before : 0
+        const chunks: string[] = []
+        let incomplete = false
+        do {
+          const suffix = cursor ? `?before=${cursor}` : ""
+          const data = await api<TerminalOutputResponse>(
+            `/terminals/${encodeURIComponent(sessionId)}/output${suffix}`, { signal },
+          )
+          if (signal.aborted) return
+          if (data.output) chunks.push(data.output)
+          const next = data.start_byte ?? 0
+          incomplete ||= !!data.partial || (data.truncated && !next)
+          if (cursor && next >= cursor) throw new Error("Invalid history offset")
+          cursor = next
+        } while (cursor && (mode === "all" || (refreshExpanded && cursor > before)))
+
+        const el = scrollRef.current
+        const height = el?.scrollHeight ?? 0
+        const top = el?.scrollTop ?? 0
+        if (prepend && output) chunks.unshift(output)
+        setOutput(chunks.reverse().join("\n"))
         setHistory(true)
-        setTruncated(Boolean(data.truncated))
-        if (!useHistory && !scrollToBottom) toast("No terminal text available yet", "info")
+        setExpanded(prepend || refreshExpanded)
+        setBefore(cursor)
+        setPartial(incomplete || (prepend && partial))
+        if (prepend && el) requestAnimationFrame(() => {
+          if (!signal.aborted) el.scrollTop = mode === "all" ? 0 : top + el.scrollHeight - height
+        })
       }
-      if (scrollToBottom || atBottom()) requestAnimationFrame(jumpBottom)
+      if (stick) requestAnimationFrame(() => { if (!signal.aborted) jumpBottom() })
     } catch {
-      toast("Failed to load terminal log", "error")
+      if (signal.aborted) return
+      const screen = !output && readLogRef.current?.()
+      if (screen) {
+        setHistory(false)
+        setOutput(screen)
+        toast("History unavailable. Showing current screen.", "warning")
+      } else toast("Failed to load terminal log", "error")
     } finally {
-      setLoading(false)
+      if (request.current === controller) {
+        request.current = null
+        setLoading(false)
+        setLoadingAll(false)
+      }
     }
   }
 
   useMountEffect(() => {
-    void load(true)
+    void load("latest")
+    return () => request.current?.abort()
   })
 
   const query = search.trim().toLowerCase()
@@ -125,11 +179,11 @@ export function TerminalLogView({ sessionId, readLogRef }: {
           aria-label="Log source"
           disabled={loading}
           value={history ? "history" : "terminal"}
-          onChange={event => void load(true, event.target.value === "history")}
+          onChange={event => void load(event.target.value === "history" ? "latest" : "screen")}
           className="min-h-9 max-w-full rounded border border-gray-700 bg-gray-900 px-2 text-xs text-gray-200"
         >
+          <option value="history">Session history</option>
           <option value="terminal">Terminal text</option>
-          <option value="history">{truncated ? "History (200 KB)" : "Server history"}</option>
         </select>
         <div className="ml-auto flex flex-wrap items-center gap-1">
           <button
@@ -148,7 +202,7 @@ export function TerminalLogView({ sessionId, readLogRef }: {
           <button
             type="button"
             disabled={loading}
-            onClick={() => void load(false)}
+            onClick={() => void load(history ? "latest" : "screen")}
             className="inline-flex min-h-9 items-center gap-1 rounded bg-gray-800 px-2 py-1 text-xs text-gray-300 hover:bg-gray-700"
             title="Refresh log output"
           >
@@ -177,11 +231,34 @@ export function TerminalLogView({ sessionId, readLogRef }: {
         </div>
       </div>
 
+      {(before > 0 || loadingAll) && (
+        <div className="flex flex-wrap items-center gap-x-3 bg-gray-900 px-3 text-xs text-gray-300">
+          {loadingAll ? (
+            <button type="button" className="min-h-10" onClick={() => request.current?.abort()}>
+              Loading history… Cancel
+            </button>
+          ) : (
+            <>
+              <button type="button" disabled={loading} className="min-h-10 text-blue-300" onClick={() => void load("earlier")}>
+                Load earlier
+              </button>
+              <button type="button" disabled={loading} className="min-h-10 text-blue-300" onClick={() => void load("all")}>
+                {query ? "Search all history" : "Load all history"}
+              </button>
+              <span>{query ? "Filtering loaded lines" : "Older output available"}</span>
+            </>
+          )}
+        </div>
+      )}
+      {partial && <p className="px-3 py-1 text-xs text-amber-300">Only part of this session’s history is available.</p>}
       <pre
+        onScroll={event => {
+          if (before && !query && !request.current && event.currentTarget.scrollTop <= 0) void load("earlier")
+        }}
         ref={scrollRef}
         aria-label="Terminal output"
         tabIndex={0}
-        className={`terminal-log flex-1 min-h-0 min-w-0 overflow-auto p-3 text-gray-200 select-text ${
+        className={`terminal-log [overflow-anchor:none] flex-1 min-h-0 min-w-0 overflow-auto p-3 text-gray-200 select-text ${
           wrap ? "whitespace-pre-wrap [overflow-wrap:anywhere]" : "whitespace-pre"
         }`}
       >

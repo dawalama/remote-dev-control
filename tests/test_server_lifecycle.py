@@ -204,3 +204,75 @@ def test_pty_relay_delivers_sigwinch_to_child_on_resize(tmp_path):
                 os.close(relay.master_fd)
             except OSError:
                 pass
+
+
+def test_service_survives_server_restart_and_can_still_be_stopped(tmp_path):
+    """Exercise real shutdown, database recovery, and explicit Stop on a disposable service."""
+    import shlex
+    import sys
+    from remote_dev_ctrl.server.db.models import ActionKind, ProcessStatus, Project
+    from remote_dev_ctrl.server.db.repositories import get_project_repo
+    from remote_dev_ctrl.server.processes import get_process_manager
+
+    child = command_child = None
+    try:
+        with TestClient(app):
+            project = get_project_repo().create(Project(name="restart-test", path=str(tmp_path)))
+            manager = get_process_manager()
+            service = manager.register(
+                project.name, "app",
+                f"exec {shlex.quote(sys.executable)} -c 'import time; time.sleep(60)'",
+                str(tmp_path),
+            )
+            manager.start(service.id)
+            child = manager._subprocesses[service.id]
+            command = manager.register(
+                project.name, "build", service.command, str(tmp_path), kind=ActionKind.COMMAND,
+            )
+            manager.start(command.id)
+            command_child = manager._subprocesses[command.id]
+
+        command_child.wait(timeout=5)
+        assert command.status == ProcessStatus.STOPPED
+        assert child.poll() is None
+        assert not manager._log_files
+        assert service.status == ProcessStatus.RUNNING
+        with TestClient(app):
+            recovered = get_process_manager()
+            assert recovered is not manager
+            state = recovered.get(service.id)
+            assert state.status == ProcessStatus.RUNNING
+            assert state.pid == child.pid
+            recovered.stop(service.id)
+            child.wait(timeout=5)
+            assert state.status == ProcessStatus.STOPPED
+            assert state.pid is None
+    finally:
+        for proc in (child, command_child):
+            if proc and proc.poll() is None:
+                proc.kill()
+                proc.wait(timeout=5)
+
+
+def test_recovered_service_exit_is_detected_without_a_child_waiter(tmp_path):
+    import subprocess
+    import sys
+    from remote_dev_ctrl.server.db.models import ProcessStatus, Project
+    from remote_dev_ctrl.server.db.repositories import get_project_repo
+    from remote_dev_ctrl.server.processes import ProcessManager
+
+    project = get_project_repo().create(Project(name="detached-exit", path=str(tmp_path)))
+    manager = ProcessManager()
+    service = manager.register(project.name, "app", "unused", str(tmp_path))
+    with subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"]) as child:
+        try:
+            service.status = ProcessStatus.RUNNING
+            service.pid = child.pid
+            manager._repo.upsert(service)
+            recovered = ProcessManager()
+            assert recovered.get(service.id).pid == child.pid
+        finally:
+            child.terminate()
+    assert service.id not in {p.id for p in recovered.list_running()}
+    assert recovered.get(service.id).status == ProcessStatus.STOPPED
+    assert recovered._repo.get(service.id).pid is None

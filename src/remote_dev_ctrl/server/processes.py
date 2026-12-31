@@ -12,6 +12,8 @@ from pathlib import Path
 from datetime import datetime
 from typing import Optional, Callable
 
+import psutil
+
 from ..project_detection import direct_node_dev_command
 from .db.models import ActionKind, ProcessConfig, ProcessStatus, ProcessType
 
@@ -120,6 +122,7 @@ class ProcessManager:
         self._repo = get_process_config_repo()
 
         self._processes: dict[str, ProcessConfig] = {}
+        self._monitor_lock = threading.RLock()
         self._subprocesses: dict[str, subprocess.Popen] = {}
         self._log_files: dict[str, object] = {}
         self._docker_containers: dict[str, dict] = {}
@@ -234,31 +237,32 @@ class ProcessManager:
         logging.info(f"Loaded {len(states)} process configs from DB")
 
         for state in states:
-            # Check if process marked as running is actually still alive
-            if state.status == ProcessStatus.RUNNING and state.pid:
-                if self._is_pid_alive(state.pid):
-                    # Process still running - keep track of it
-                    pass
-                else:
-                    # PID no longer exists - mark as stopped
-                    state.status = ProcessStatus.STOPPED
-                    state.pid = None
-                    self._repo.update_status(
-                        state.id, state.status.value,
-                        pid=state.pid,
-                    )
-            elif state.status == ProcessStatus.RUNNING:
-                # Attached Docker/external service (pid=None): verify port is still live
-                still_live = bool(state.port and self._is_port_accepting_connections(state.port))
-                if not still_live:
-                    state.status = ProcessStatus.STOPPED
-                    state.pid = None
-                    self._repo.update_status(
-                        state.id, state.status.value,
-                        pid=None,
-                    )
-
             self._processes[state.id] = state
+            self._refresh_detached(state)
+            if state.status == ProcessStatus.RUNNING and not state.pid:
+                # Docker/external listeners have no local process handle.
+                if not state.port or not self._is_port_accepting_connections(state.port):
+                    state.status = ProcessStatus.STOPPED
+                    self._repo.update_status(state.id, state.status.value)
+
+    def _refresh_detached(self, state: ProcessConfig):
+        """Recovered services have no Popen waiter. Recheck on reads and before Stop."""
+        if state.status != ProcessStatus.RUNNING or not state.pid or state.id in self._subprocesses:
+            return
+        try:
+            proc = psutil.Process(state.pid)
+            # Attached processes may predate registration, but never start after it.
+            reused = state.started_at and proc.create_time() > state.started_at.timestamp() + 1
+            if not reused and proc.status() != psutil.STATUS_ZOMBIE:
+                return
+        except psutil.NoSuchProcess:
+            pass
+        except (psutil.AccessDenied, PermissionError):
+            if self._is_pid_alive(state.pid):
+                return
+        state.status = ProcessStatus.STOPPED
+        state.pid = None
+        self._repo.update_status(state.id, state.status.value)
 
     def _is_pid_alive(self, pid: int) -> bool:
         """Check if a process with given PID is still running."""
@@ -358,6 +362,7 @@ class ProcessManager:
             raise ValueError(f"Process not found: {process_id}")
         process_id = resolved_id
 
+        self._refresh_detached(state)
         # Force kill any process using our port
         if force and state.port:
             self.kill_port(state.port)
@@ -428,7 +433,7 @@ class ProcessManager:
                 stdout=log_file,
                 stderr=subprocess.STDOUT,
                 env=env,
-                preexec_fn=os.setsid,  # Create new process group
+                start_new_session=True,  # Independent of the RDC server process group
             )
 
             self._subprocesses[process_id] = process
@@ -480,11 +485,12 @@ class ProcessManager:
             raise ValueError(f"Process not found: {process_id}")
         process_id = resolved_id
 
+        self._refresh_detached(state)
         if state.status != ProcessStatus.RUNNING:
             return state
 
-        # Mark as intentionally stopping so monitor doesn't mark as failed
-        self._stopping.add(process_id)
+        if process_id in self._subprocesses:
+            self._stopping.add(process_id)
 
         sig = signal.SIGKILL if force else signal.SIGTERM
         killed = False
@@ -966,7 +972,13 @@ class ProcessManager:
     def _monitor_process(self, process_id: str, process: subprocess.Popen):
         """Monitor a process and update state when it exits."""
         exit_code = process.wait()
+        with self._monitor_lock:
+            # A previous server or a replaced process must not update the new run.
+            if self._subprocesses.get(process_id) is not process:
+                return
+            self._record_exit(process_id, exit_code)
 
+    def _record_exit(self, process_id: str, exit_code: int):
         # Check if this was an intentional stop
         was_intentional_stop = process_id in self._stopping
         self._stopping.discard(process_id)
@@ -1035,6 +1047,8 @@ class ProcessManager:
     def get(self, process_id: str) -> Optional[ProcessConfig]:
         """Get a process by ID (case-insensitive fallback)."""
         _, state = self._resolve_process(process_id)
+        if state:
+            self._refresh_detached(state)
         return state
 
     def remove(self, process_id: str) -> None:
@@ -1049,11 +1063,13 @@ class ProcessManager:
         processes = list(self._processes.values())
         if project:
             processes = [p for p in processes if p.project == project]
+        for state in processes:
+            self._refresh_detached(state)
         return processes
 
     def list_running(self) -> list[ProcessConfig]:
         """List only running processes."""
-        return [p for p in self._processes.values() if p.status == ProcessStatus.RUNNING]
+        return [p for p in self.list() if p.status == ProcessStatus.RUNNING]
 
     def get_logs(self, process_id: str, lines: int = 100) -> str:
         """Get recent log lines for a process (or attached Docker container)."""
@@ -1279,6 +1295,20 @@ class ProcessManager:
             return re.sub(r'\bPORT=\d+\b', f'PORT={new_port}', updated)
 
         return self._adjust_command_port(updated, new_port)
+
+    def shutdown(self):
+        """Detach services on server exit. Only one-shot commands belong to this run."""
+        # Serialize with exit callbacks before the lifespan closes SQLite. Children
+        # keep their own log descriptors and the next server recovers the saved PIDs.
+        with self._monitor_lock:
+            for process_id in list(self._subprocesses):
+                state = self._processes.get(process_id)
+                if state and state.kind == ActionKind.COMMAND:
+                    self.stop(process_id, force=True)
+            self._subprocesses.clear()
+            for log_file in self._log_files.values():
+                log_file.close()
+            self._log_files.clear()
 
     def stop_all(self):
         """Stop all running processes."""

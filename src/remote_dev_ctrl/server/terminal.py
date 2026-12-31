@@ -23,9 +23,11 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
 from pathlib import Path
-from typing import Optional, Callable
+from typing import BinaryIO, Optional, Callable
 import shutil
 import subprocess
+
+from .terminal_history import append_history, open_history
 
 logger = logging.getLogger(__name__)
 
@@ -75,7 +77,37 @@ class TerminalSession:
     _total_bytes: int = 0
     _last_output_at: float = 0.0
     _last_input_at: float = 0.0
-    _log_cache: Optional[tuple[int, int, int, bool, str, int]] = field(default=None, repr=False)
+    _log_cache: Optional[tuple[int, int, int, str]] = field(default=None, repr=False)
+    history: Optional[BinaryIO] = field(default=None, repr=False)
+    relay_history: bool = False
+    history_partial: bool = False
+    history_failed: bool = False
+
+    def attach_history(self, status: dict):
+        if status.get("history_fd") and self._ctrl_sock:
+            self._ctrl_sock.sendall(b'{"type":"history_fd"}\n')
+            _, fds, _, _ = socket.recv_fds(self._ctrl_sock, 1, 1)
+            if fds:
+                os.set_inheritable(fds[0], False)
+                self.history = os.fdopen(fds[0], "rb", buffering=0)
+                self.relay_history = True
+                return
+        # Older relay: start with whatever replay it still has.
+        self.history_partial = True
+
+    def record_output(self, data: bytes):
+        if not self.relay_history and not self.history_failed:
+            if self.history is None:
+                self.history = open_history()
+            if not self.history or not append_history(self.history, data):
+                self.history_partial = True
+                self.history_failed = True
+        self._output_buffer.extend(data)
+        self._total_bytes += len(data)
+        if len(self._output_buffer) > self._buffer_max:
+            del self._output_buffer[:-self._buffer_max]
+        self._last_output_at = time.monotonic()
+
 
 
 # ---------------------------------------------------------------------------
@@ -518,6 +550,7 @@ class TerminalManager:
             # Get the child PID from relay
             status_resp = _relay_status(ctrl_sock)
             session.pid = status_resp.get("pid")
+            session.attach_history(status_resp)
 
             self._sessions[session_id] = session
             _save_session_meta(self._sessions)
@@ -567,6 +600,7 @@ class TerminalManager:
         session.fd = data_fd
         session._ctrl_sock = ctrl_sock
         session.pid = status_resp.get("pid")
+        session.attach_history(status_resp)
         session.status = TerminalStatus.RUNNING
 
         self._sessions[session_id] = session
@@ -668,21 +702,10 @@ class TerminalManager:
                 try:
                     data = os.read(fd, 65536)
                     if data:
-                        session._output_buffer.extend(data)
-                        session._total_bytes += len(data)
-                        if len(session._output_buffer) > session._buffer_max:
-                            session._output_buffer = session._output_buffer[-session._buffer_max:]
-                        session._last_output_at = time.monotonic()
+                        session.record_output(data)
                         self._emit_output(session_id, data)
                     else:
-                        # EOF — child exited; log what it said
-                        buf_preview = bytes(session._output_buffer[-500:]).decode(
-                            "utf-8", errors="replace"
-                        )
-                        logger.warning(
-                            f"Background buffer: EOF on {session_id}. "
-                            f"Last output: {buf_preview!r}"
-                        )
+                        logger.warning("Background terminal EOF")
                         self._capture_agent_session(session_id)
                         session.status = TerminalStatus.STOPPED
                         self._notify_session_stopped(session_id)
@@ -692,13 +715,7 @@ class TerminalManager:
                 except OSError as e:
                     import errno as _errno
                     if e.errno == _errno.EIO:
-                        buf_preview = bytes(session._output_buffer[-500:]).decode(
-                            "utf-8", errors="replace"
-                        )
-                        logger.warning(
-                            f"Background buffer: {session_id} EIO. "
-                            f"Last output: {buf_preview!r}"
-                        )
+                        logger.warning("Background terminal EIO")
                         self._capture_agent_session(session_id)
                         session.status = TerminalStatus.STOPPED
                         self._notify_session_stopped(session_id)
@@ -754,16 +771,9 @@ class TerminalManager:
                 if data:
                     logger.debug(f"Read {len(data)} bytes from {session_id}")
                     # Buffer output for replay on reconnect
-                    session._output_buffer.extend(data)
-                    session._total_bytes += len(data)
-                    if len(session._output_buffer) > session._buffer_max:
-                        session._output_buffer = session._output_buffer[-session._buffer_max:]
-                    session._last_output_at = time.monotonic()
+                    session.record_output(data)
                     self._emit_output(session_id, data)
                 else:
-                    buf_preview = bytes(session._output_buffer[-500:]).decode(
-                        "utf-8", errors="replace"
-                    )
                     # Try to capture the exit code
                     exit_info = ""
                     if session.pid and not session.relay_name:
@@ -777,10 +787,7 @@ class TerminalManager:
                             exit_info = " (not a direct child)"
                         except Exception as ex:
                             exit_info = f" (waitpid err: {ex})"
-                    logger.warning(
-                        f"EOF on {session_id}, process exited.{exit_info} "
-                        f"Last output: {buf_preview!r}"
-                    )
+                    logger.warning("Terminal exited.%s", exit_info)
                     self._capture_agent_session(session_id)
                     self._stop_reader(session_id)
                     self._sessions[session_id].status = TerminalStatus.STOPPED
@@ -1223,6 +1230,8 @@ class TerminalManager:
 
         # Clean up callbacks
         self._callbacks.pop(session_id, None)
+        if session.history:
+            session.history.close()
         del self._sessions[session_id]
         return True
 
@@ -1267,6 +1276,8 @@ class TerminalManager:
         self._callbacks.pop(session_id, None)
         self._client_dims.pop(session_id, None)
         self._snapshots = {k: v for k, v in self._snapshots.items() if k[0] != session_id}
+        if session.history:
+            session.history.close()
         del self._sessions[session_id]
         _save_session_meta(self._sessions)
         return True

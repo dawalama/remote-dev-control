@@ -32,6 +32,11 @@ import sys
 import termios
 import time
 
+if __package__:
+    from .terminal_history import append_history, open_history
+else:  # Also launched directly by _relay_spawn.
+    from terminal_history import append_history, open_history
+
 logger = logging.getLogger("pty_relay")
 
 # ---------------------------------------------------------------------------
@@ -95,6 +100,7 @@ class PtyRelay:
         self.start_time = time.monotonic()
 
         self.ring = RingBuffer()
+        self.history = None
         self.sel = selectors.DefaultSelector()
 
         # PTY
@@ -131,6 +137,7 @@ class PtyRelay:
         self._write_pid_file()
         self._install_signals()
         self._spawn_child()
+        self.history = open_history()
         logger.info(f"Relay {self.name} started: pid={self.child_pid}, "
                     f"data={self.data_sock_path}, ctrl={self.ctrl_sock_path}")
         self._event_loop()
@@ -193,6 +200,7 @@ class PtyRelay:
         # Data socket
         self.data_srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         self.data_srv.bind(self.data_sock_path)
+        os.chmod(self.data_sock_path, 0o600)
         self.data_srv.listen(1)
         self.data_srv.setblocking(False)
         self.sel.register(self.data_srv, selectors.EVENT_READ, self._on_data_accept)
@@ -200,6 +208,7 @@ class PtyRelay:
         # Control socket
         self.ctrl_srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         self.ctrl_srv.bind(self.ctrl_sock_path)
+        os.chmod(self.ctrl_sock_path, 0o600)
         self.ctrl_srv.listen(1)
         self.ctrl_srv.setblocking(False)
         self.sel.register(self.ctrl_srv, selectors.EVENT_READ, self._on_ctrl_accept)
@@ -264,8 +273,7 @@ class PtyRelay:
                 data = os.read(self.master_fd, 65536)
                 if not data:
                     break
-                self.ring.write(data)
-                self._send_to_data_client(data)
+                self._publish(data)
             except (BlockingIOError, OSError):
                 break
 
@@ -279,8 +287,7 @@ class PtyRelay:
                 logger.info(f"PTY EOF for {self.name}")
                 self._child_alive = False
                 return
-            self.ring.write(data)
-            self._send_to_data_client(data)
+            self._publish(data)
         except BlockingIOError:
             pass
         except OSError as e:
@@ -291,6 +298,14 @@ class PtyRelay:
             else:
                 logger.error(f"PTY read error: {e}")
                 self._child_alive = False
+
+    def _publish(self, data: bytes):
+        self.ring.write(data)
+        self._send_to_data_client(data)
+        if self.history and not append_history(self.history, data):
+            logger.warning("Terminal history storage unavailable")
+            self.history.close()
+            self.history = None
 
     def _send_to_data_client(self, data: bytes):
         if self.data_client is None:
@@ -427,10 +442,15 @@ class PtyRelay:
             self._ctrl_respond(conn, {
                 "pid": self.child_pid,
                 "alive": self._child_alive,
+                "history_fd": self.history is not None,
                 "uptime": time.monotonic() - self.start_time,
                 "cols": self.cols,
                 "rows": self.rows,
             })
+
+        elif msg_type == "history_fd":
+            # Only exchanged at attach, before the normal resize/status traffic.
+            socket.send_fds(conn, [b"H"], [self.history.fileno()] if self.history else [])
 
         elif msg_type == "buffer":
             buf = self.ring.read_all()
@@ -502,6 +522,8 @@ class PtyRelay:
             pass
 
         self.sel.close()
+        if self.history:
+            self.history.close()
 
         # Remove socket files and pid file
         for p in (self.data_sock_path, self.ctrl_sock_path, self.pid_path):

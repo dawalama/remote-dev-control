@@ -560,7 +560,7 @@ async def lifespan(app: FastAPI):
         except Exception:
             pass
         if process_manager:
-            process_manager.stop_all()
+            process_manager.shutdown()
         # Destroy all terminal sessions so background PTY tasks don't block shutdown
         from .terminal import get_terminal_manager
         get_terminal_manager().destroy_all()
@@ -7416,39 +7416,43 @@ async def get_terminal(session_id: str):
 
 
 @app.get("/terminals/{session_id}/output")
-async def get_terminal_output(session_id: str, max_bytes: int = 200_000):
-    """Return ANSI-stripped, deduplicated terminal output for native scrollable log viewing."""
+async def get_terminal_output(session_id: str, max_bytes: int = 512_000, before: int | None = None):
+    """Read a page of the transcript. The previous page ends at start_byte."""
     from .terminal import get_terminal_manager
+    from .terminal_history import read_page
 
     tm = get_terminal_manager()
     session = tm.get(session_id)
     if not session:
         raise HTTPException(status_code=404, detail=f"Terminal not found: {session_id}")
 
-    cache = session._log_cache
-    if cache and cache[0] == session._total_bytes and cache[1] == max_bytes and cache[5] == session.rows:
-        return {
-            "id": session.id,
-            "status": session.status.value,
-            "total_bytes": cache[2],
-            "truncated": cache[3],
-            "output": cache[4],
-        }
+    limit = min(max_bytes, 1_048_576) if max_bytes > 0 else 1_048_576
+    if session.history:
+        total = os.fstat(session.history.fileno()).st_size
+        end = total if before is None else max(0, min(before, total))
+        start, raw = read_page(session.history, end, max(4, limit))
+    else:
+        replay = tm.get_buffer(session_id)
+        total = len(replay)
+        end = total if before is None else max(0, min(before, total))
+        start = max(0, end - limit)
+        raw = replay[start:end]
 
-    version = session._total_bytes
-    raw = tm.get_buffer(session_id)
-    capped = raw[-max_bytes:] if max_bytes > 0 and len(raw) > max_bytes else raw
-    # A byte-limited tail may start or end inside a multibyte character.
-    text = capped.decode("utf-8", errors="ignore")
     height = session.rows
-    clean = await asyncio.to_thread(_clean_terminal_log, text, height)
-    truncated = len(raw) > len(capped)
-    session._log_cache = (version, max_bytes, len(raw), truncated, clean, height)
+    cache = session._log_cache
+    if cache and cache[:3] == (start, end, height):
+        clean = cache[3]
+    else:
+        clean = await asyncio.to_thread(_clean_terminal_log, raw.decode("utf-8", errors="ignore"), height)
+        if before is None:
+            session._log_cache = (start, end, height, clean)
     return {
         "id": session.id,
         "status": session.status.value,
-        "total_bytes": len(raw),
-        "truncated": truncated,
+        "total_bytes": total,
+        "start_byte": start,
+        "truncated": start > 0,
+        "partial": session.history_partial,
         "output": clean,
     }
 

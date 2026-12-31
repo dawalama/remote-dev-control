@@ -6085,7 +6085,7 @@ wheels = [
 
 [[package]]
 name = "rdc"
-version = "0.7.15"
+version = "0.7.16"
 source = { editable = "." }
 dependencies = [
     { name = "aiofiles" },
