@@ -163,7 +163,7 @@ export function usePushToTalk(options: UsePushToTalkOptions) {
         }
 
         if (elapsed < 250 || chunks.length === 0) {
-          onNotice?.("Hold to talk, release to send", "info")
+          onNotice?.("Hold the microphone a little longer", "info")
           setStatus("idle")
           return
         }

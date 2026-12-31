@@ -4,7 +4,7 @@ import { useStateStore } from "@/stores/state-store"
 import { scrollTarget } from "./scroll-target"
 import { submitDictation } from "./submit-dictation"
 import { TerminalKeyBar } from "./terminal-key-bar"
-import { useRef, useCallback, useState, type PointerEvent as ReactPointerEvent } from "react"
+import { useImperativeHandle, useRef, useCallback, useState, type PointerEvent as ReactPointerEvent } from "react"
 import { Terminal } from "@xterm/xterm"
 import { FitAddon } from "@xterm/addon-fit"
 import { WebLinksAddon } from "@xterm/addon-web-links"
@@ -55,7 +55,8 @@ interface TerminalViewProps {
   readLogRef?: React.RefObject<(() => string) | null>
   sessionId: string
   project: string
-  onTextInput?: () => void
+  touchInput?: boolean
+  openInputRef?: React.RefObject<(() => void) | null>
   onDisconnect?: () => void
   onSendReady?: (send: (data: string) => boolean) => void
   onRedrawReady?: (redraw: () => void) => void
@@ -98,7 +99,8 @@ function KioskTerminal(props: TerminalViewProps) {
 
 function TerminalSession({
   readLogRef,
-  onTextInput,
+  touchInput,
+  openInputRef,
   onDisconnect,
   sessionId,
   className = "",
@@ -113,6 +115,22 @@ function TerminalSession({
   const fitRef = useRef<FitAddon | null>(null)
   const serializeRef = useRef<SerializeAddon | null>(null)
   const wsRef = useRef<WebSocket | null>(null)
+  // This session is keyed by terminal ID. A retry can use its reconnected
+  // socket, while submitDictation pins each paste + Enter to one connection.
+  const openInput = useCallback((draft = "") => {
+    useUIStore.getState().openTextInput({
+      label: "Terminal",
+      initialValue: draft,
+      action: "Submit to terminal",
+      submit: async (text) => {
+        const result = await submitDictation(wsRef.current, text, !!termRef.current?.modes.bracketedPasteMode)
+        if (result === "offline") return "Terminal offline. Reconnect before submitting."
+        if (result === "interrupted") return "Connection lost before Enter. Check the terminal before retrying."
+      },
+    })
+  }, [])
+  useImperativeHandle(openInputRef, () => openInput, [openInput])
+
   const reconnectRef = useRef<{ timer: ReturnType<typeof setTimeout> | null; attempts: number }>({
     timer: null,
     attempts: 0,
@@ -423,7 +441,7 @@ function TerminalSession({
         if (!syncGrid(restore)) return
         restore = false
         if (!connectStartedRef.current && !reconnectRef.current.timer) {
-          if (!onTextInput) term.focus()
+          if (!touchInput) term.focus()
           connectWs()
         }
       })
@@ -533,16 +551,15 @@ function TerminalSession({
         className="w-full flex-1 min-h-0 overflow-hidden"
         style={{ backgroundColor: XTERM_THEME.background }}
         onClick={() => {
-          if (onTextInput && typeHelper) onTextInput()
+          if (touchInput && typeHelper) openInput()
           else termRef.current?.focus()
         }}
       />
-      {onTextInput ? (
+      {touchInput ? (
         <TerminalKeyBar
           sendArrow={sendArrow}
           sendToTerminal={sendToTerminal}
-          onSubmitDraft={text => submitDictation(wsRef.current, text, !!termRef.current?.modes.bracketedPasteMode)}
-          activateTextInput={onTextInput}
+          activateTextInput={openInput}
           scrollControls={controls}
         />
       ) : (

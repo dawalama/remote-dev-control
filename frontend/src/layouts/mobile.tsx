@@ -1,6 +1,6 @@
 import { SessionErrors } from "@/components/session-errors"
 import { useState } from "react"
-import { Bot, ChevronDown, Compass, Menu, Mic, Plus, Server, Target, TerminalSquare } from "lucide-react"
+import { Bot, ChevronDown, Compass, Menu, Plus, Server, Target, TerminalSquare } from "lucide-react"
 import { useStateStore } from "@/stores/state-store"
 import { useProjectStore } from "@/stores/project-store"
 import { useUIStore } from "@/stores/ui-store"
@@ -40,7 +40,7 @@ import { Sheet } from "@/features/mobile/sheet"
 import { POST } from "@/lib/api"
 import { useTerminalPresetsStore } from "@/stores/terminal-presets-store"
 import { useWorkstreamVoice } from "@/hooks/use-workstream-voice"
-import { usePushToTalk } from "@/hooks/use-push-to-talk"
+import { HoldToTalk } from "@/components/hold-to-talk"
 import { VoiceActionBanner } from "@/components/voice-action-banner"
 import { useMountEffect } from "@/hooks/use-mount-effect"
 import type { BrowserSession, Action } from "@/types"
@@ -142,13 +142,6 @@ export function MobileLayout() {
     onSystemSettings: () => setSystemSettingsOpen(true),
     toast,
   })
-  const ptt = usePushToTalk({
-    onTranscript: (text) => {
-      submitTranscript(text)
-    },
-    onNotice: (msg, level) => toast(msg, level),
-  })
-
   // On-mount setup (strictly no useEffect)
   useMountEffect(() => {
     loadProjects()
@@ -282,39 +275,6 @@ export function MobileLayout() {
 
       {/* 2-second cancellable voice action banner */}
       <VoiceActionBanner />
-
-      {/* Floating voice transcription indicator */}
-      {voiceIndicator && ptt.status === "idle" && (
-        <div className="fixed top-14 left-1/2 -translate-x-1/2 z-[100] max-w-sm px-4 py-2 rounded-full bg-gray-850/95 border border-blue-500/50 shadow-xl backdrop-blur-md">
-          <div className="flex items-center gap-2">
-            <span className="w-2 h-2 rounded-full flex-shrink-0 bg-blue-500" />
-            <span className="text-xs text-gray-200 truncate">{voiceIndicator}</span>
-          </div>
-        </div>
-      )}
-
-      {/* Hold-to-Talk active recording / transcribing pill */}
-      {ptt.status !== "idle" && (
-        <div className="fixed bottom-16 left-1/2 -translate-x-1/2 z-[110] px-4 py-2 rounded-full bg-gray-900/95 border border-gray-700 shadow-2xl backdrop-blur-md pointer-events-none">
-          <div className="flex items-center gap-2 text-xs font-medium">
-            {ptt.status === "recording" ? (
-              <>
-                <span className={`w-2 h-2 rounded-full ${ptt.cancelling ? "bg-amber-400" : "bg-red-500 animate-pulse"}`} />
-                <span className={ptt.cancelling ? "text-amber-300" : "text-gray-100"}>
-                  {ptt.cancelling
-                    ? "Release to cancel"
-                    : `Listening · ${(ptt.durationMs / 1000).toFixed(1)}s · ← Slide to cancel`}
-                </span>
-              </>
-            ) : (
-              <>
-                <span className="w-2 h-2 rounded-full bg-blue-400 animate-ping" />
-                <span className="text-blue-200">Transcribing…</span>
-              </>
-            )}
-          </div>
-        </div>
-      )}
 
       {/* ── Live Tabs Pill Strip (Shell / Claude / Codex / agy tabs + quick launch) ── */}
       {(workstreamTerminals.length > 0 || !isHomebase) && (
@@ -572,44 +532,7 @@ export function MobileLayout() {
             <span className="text-[10px] leading-none tracking-tight">Services</span>
           </button>
 
-          {/* Hold-to-Talk Voice Button (single unambiguous gesture) */}
-          <button
-            type="button"
-            aria-label="Hold to talk"
-            {...ptt.buttonProps}
-            className={`relative flex flex-col items-center justify-center gap-0.5 py-1 min-h-[44px] touch-none select-none transition-colors ${
-              ptt.status === "recording"
-                ? ptt.cancelling
-                  ? "text-amber-400 font-semibold"
-                  : "text-red-400 font-semibold"
-                : ptt.status === "transcribing"
-                  ? "text-blue-400 font-semibold"
-                  : "text-gray-400 hover:text-gray-200 font-medium"
-            }`}
-          >
-            <span
-              className={`flex items-center justify-center w-7 h-7 rounded-full transition-all ${
-                ptt.status === "recording"
-                  ? ptt.cancelling
-                    ? "bg-amber-500/20 scale-95"
-                    : "bg-red-600 text-white scale-110 shadow-md"
-                  : ptt.status === "transcribing"
-                    ? "bg-blue-600/30 text-blue-300 animate-pulse"
-                    : ""
-              }`}
-            >
-              <Mic className="w-[18px] h-[18px]" strokeWidth={ptt.status !== "idle" ? 2.25 : 1.75} />
-            </span>
-            <span className="text-[10px] leading-none tracking-tight">
-              {ptt.status === "recording"
-                ? ptt.cancelling
-                  ? "Cancel"
-                  : "Release"
-                : ptt.status === "transcribing"
-                  ? "…"
-                  : "Hold"}
-            </span>
-          </button>
+          <HoldToTalk key={activeChannelId} navigation transcript={voiceIndicator} onTranscript={submitTranscript} />
         </div>
       </nav>
 

@@ -1,32 +1,32 @@
 import { useMountEffect } from "@/hooks/use-mount-effect"
-import { useState, useRef, useCallback } from "react"
+import { useState, useRef } from "react"
 import { X } from "lucide-react"
-import { useUIStore } from "@/stores/ui-store"
-import { useVoice } from "@/hooks/use-voice"
+import { useUIStore, type TextInputRequest } from "@/stores/ui-store"
+import { HoldButton } from "./hold-to-talk"
+import { Button } from "./ui/button"
+import { usePushToTalk } from "@/hooks/use-push-to-talk"
 
 const SELF_ATTR = "data-global-text-input"
-const TEXT_TYPES = new Set(["text", "search", "url", "email", "tel", "password", "number", ""])
-const AUTO_VOICE_KEY = "rdc_auto_voice"
+const TEXT_TYPES = new Set(["text", "search", "url", "email", "tel", "number", ""])
+
 
 /**
  * Global floating text input bar — appears at the TOP of the screen.
  *
- * On kiosk/mobile layouts, intercepts taps on ANY <input>/<textarea> in the
+ * On kiosk/mobile layouts, intercepts taps on lower-screen text fields in the
  * page so the on-screen keyboard never pushes or hides content.  We use
  * pointerdown + preventDefault to stop focus from ever reaching the native
  * element, then open our own input bar at the top of the screen.
  */
 export function GlobalTextInput() {
-  const open = useUIStore((s) => s.textInputOpen)
+  const request = useUIStore((s) => s.textInput)
   const typeHelper = useUIStore((s) => s.typeHelper)
   const layout = useUIStore((s) => s.layout)
   const openTextInput = useUIStore((s) => s.openTextInput)
-  const callback = useUIStore((s) => s.textInputCallback)
-  const initialValue = useUIStore((s) => s.textInputInitialValue)
   return (
     <>
       <InputInterceptor key={layout + typeHelper} layout={layout} typeHelper={typeHelper} openTextInput={openTextInput} />
-      {open && callback && <InputBar key={initialValue} />}
+      {request && <InputBar request={request} />}
     </>
   )
 }
@@ -46,7 +46,7 @@ function InputInterceptor({ layout, typeHelper, openTextInput }: {
         | HTMLInputElement
         | HTMLTextAreaElement
         | null
-      if (!el || el.closest(".xterm")) return
+      if (!el || el.disabled || el.readOnly || el.closest(".xterm")) return
 
       // Don't intercept our own input or elements that opt out
       if (el.hasAttribute(SELF_ATTR)) return
@@ -72,25 +72,20 @@ function InputInterceptor({ layout, typeHelper, openTextInput }: {
         el.closest("label")?.textContent?.trim() ||
         "Input"
 
-      const currentValue = el.value
-
-      openTextInput((typed) => {
-        // Feed value back to the original element using React-compatible setter
-        try {
+      openTextInput({
+        label: hint,
+        initialValue: el.value,
+        submit: (typed) => {
+          if (!el.isConnected) throw new Error("Input closed")
+          // Feed the value back through React's native input event path.
           const proto = tag === "TEXTAREA" ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype
-          const nativeSetter = Object.getOwnPropertyDescriptor(proto, "value")?.set
-          if (nativeSetter) {
-            nativeSetter.call(el, typed)
-            el.dispatchEvent(new Event("input", { bubbles: true }))
-          } else {
-            el.value = typed
-          }
-          // Simulate Enter to trigger onKeyDown submit handlers
+          const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set
+          if (setter) setter.call(el, typed)
+          else el.value = typed
+          el.dispatchEvent(new Event("input", { bubbles: true }))
           el.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }))
-        } catch {
-          // Element may have been unmounted
-        }
-      }, hint, currentValue, false, el)
+        },
+      })
     }
 
     // Capture phase so we intercept before React synthetic events
@@ -101,236 +96,109 @@ function InputInterceptor({ layout, typeHelper, openTextInput }: {
   return null
 }
 
-function InputBar() {
-  const callback = useUIStore((s) => s.textInputCallback)
+function resize(el: HTMLTextAreaElement | null) {
+  if (!el) return
+  el.style.height = "auto"
+  el.style.height = el.scrollHeight + "px"
+}
+
+function InputBar({ request }: { request: TextInputRequest }) {
+  const { label, action, initialValue = "" } = request
   const close = useUIStore((s) => s.closeTextInput)
   const layout = useUIStore((s) => s.layout)
-  const initialValue = useUIStore((s) => s.textInputInitialValue)
-  const appendSeq = useUIStore((s) => s.textInputAppendSeq)
-  const appendText = useUIStore((s) => s.textInputAppendText)
   const [text, setText] = useState(initialValue)
-  const [fading, setFading] = useState(false)
-  const [autoVoice, setAutoVoice] = useState(() => localStorage.getItem(AUTO_VOICE_KEY) === "1")
-  const inputRef = useRef<HTMLTextAreaElement>(null)
-  const barTapRef = useRef(false)
-
-  // ── Voice dictation into the text field ────────────────────────────
-  const onVoiceFinal = useCallback((transcript: string) => {
-    setText((prev) => {
-      const sep = prev && !prev.endsWith(" ") && !prev.endsWith("\n") ? " " : ""
-      return prev + sep + transcript
-    })
-    // Auto-resize and ensure focus so mobile Safari flushes the render
-    setTimeout(() => {
-      const el = inputRef.current
-      if (el) {
-        el.focus()
-        el.style.height = "auto"
-        el.style.height = el.scrollHeight + "px"
-        const len = el.value.length
-        el.setSelectionRange(len, len)
-      }
-    }, 0)
-  }, [])
-  const voice = useVoice({ onFinal: onVoiceFinal })
-
-  const [prevAppendSeq, setPrevAppendSeq] = useState(appendSeq)
-  if (appendSeq !== prevAppendSeq) {
-    setPrevAppendSeq(appendSeq)
-    if (appendText && appendSeq !== 0) {
-      setText((prev) => {
-        const sep = prev && !prev.endsWith(" ") && !prev.endsWith("\n") ? " " : ""
-        return prev + sep + appendText
-      })
-    }
-  }
+  const [notice, setNotice] = useState("")
+  const [sending, setSending] = useState(false)
+  const dialog = useRef<HTMLDialogElement>(null)
+  const input = useRef<HTMLTextAreaElement>(null)
+  const ptt = usePushToTalk({
+    onTranscript: (value) => {
+      setNotice("")
+      setText((prev) => prev + (prev && !/\s$/.test(prev) ? " " : "") + value)
+    },
+    onNotice: setNotice,
+  })
+  const busy = sending || ptt.status !== "idle"
 
   useMountEffect(() => {
-    const timer = autoVoice ? setTimeout(() => voice.start(), 150) : undefined
-    return () => clearTimeout(timer)
+    const el = dialog.current!
+    el.showModal()
+    resize(input.current)
+    if (!action || !initialValue) {
+      input.current?.focus()
+      input.current?.setSelectionRange(initialValue.length, initialValue.length)
+    }
+    return () => el.close()
   })
 
-  const resizeInput = useCallback((el: HTMLTextAreaElement | null) => {
-    inputRef.current = el
-    if (!el) return
-    el.style.height = "auto"
-    el.style.height = el.scrollHeight + "px"
-    if (appendSeq > 0 || initialValue) el.setSelectionRange(el.value.length, el.value.length)
-  }, [appendSeq, initialValue])
-
-  // ── Fade out then close ──────────────────────────────────────────────
-  const fadeClose = () => {
-    if (fading) return
-    voice.stop()
-    setFading(true)
-    setTimeout(() => {
-      setFading(false)
-      close()
-    }, 200)
-  }
-
-  if (!callback) return null
-
-  const send = () => {
-    if (!text) return
-    callback(text)
-    setText("")
-    fadeClose()
-  }
-
-  const clear = () => {
-    setText("")
-    setTimeout(() => {
-      const el = inputRef.current
-      if (el) {
-        el.style.height = "auto"
-        el.style.height = el.scrollHeight + "px"
-        el.focus()
-      }
-    }, 0)
-  }
-
-  const toggleAutoVoice = () => {
-    const next = !autoVoice
-    setAutoVoice(next)
-    localStorage.setItem(AUTO_VOICE_KEY, next ? "1" : "0")
-    if (next && !voice.listening) {
-      voice.start()
-      setTimeout(() => inputRef.current?.focus(), 100)
-    } else if (!next && voice.listening) {
-      voice.stop()
+  const send = async () => {
+    if (busy || !text.trim()) return
+    setSending(true)
+    try {
+      const error = await request.submit(text)
+      if (error) setNotice(error)
+      else if (useUIStore.getState().textInput === request) close()
+    } catch {
+      setNotice("Could not send. Check the destination before retrying.")
+    } finally {
+      setSending(false)
     }
   }
 
-  const isKiosk = layout === "kiosk"
-  const sz = isKiosk ? "h-10 px-3 text-sm" : "h-7 px-2 text-[11px]"
-  const iconSz = isKiosk ? "w-10 h-10 text-base" : "w-7 h-7 text-sm"
-
   return (
-    <div
+    <dialog
+      ref={dialog}
+      aria-label={label}
       data-global-text-input-bar
-      onPointerDown={(e) => {
-        // Flag that a tap happened within the bar (for blur handler on mobile)
-        if ((e.target as HTMLElement) !== inputRef.current) {
-          barTapRef.current = true
-        }
+      onCancel={(event) => {
+        event.preventDefault()
+        if (!sending) close()
       }}
-      className={`fixed left-0 right-0 top-0 z-[200] bg-gray-800 border-b border-gray-600 shadow-2xl transition-opacity duration-200 ${fading ? "opacity-0" : "opacity-100"} ${isKiosk ? "px-4 py-3" : "px-3 py-2"}`}
+      className="fixed inset-x-0 top-0 bottom-auto m-0 w-full max-w-none overflow-visible bg-gray-800 px-2 py-2 text-gray-100 shadow-2xl backdrop:bg-black/30"
     >
-      {/* Row 1: full-width textarea */}
-      <div className="max-w-6xl mx-auto">
-        <textarea
-          ref={resizeInput}
-          onBlur={(event) => {
-            if (event.relatedTarget?.closest("[data-global-text-input-bar]")) return
-            if (barTapRef.current) {
-              barTapRef.current = false
-              return
-            }
-            fadeClose()
-          }}
-          data-global-text-input
-          value={text}
-          onChange={(e) => {
-            setText(e.target.value)
-            const el = e.target
-            el.style.height = "auto"
-            el.style.height = el.scrollHeight + "px"
-          }}
-          onKeyDown={(e) => {
-            if (e.key === "Escape") {
-              fadeClose()
-            }
-            if (isKiosk || layout === "mobile") return
-            if (e.key === "Enter" && (e.ctrlKey || e.shiftKey)) {
-              return
-            }
-            if (e.key === "Enter") {
-              e.preventDefault()
-              send()
-            }
-          }}
-          placeholder={isKiosk || layout === "mobile" ? "Type or dictate…" : "Type here, Enter to send…"}
-          rows={1}
-          className={`w-full bg-gray-900 border border-gray-600 rounded text-gray-200 outline-none focus:border-blue-500 font-mono resize-none overflow-y-auto ${isKiosk ? "px-4 py-3 text-base" : "px-3 py-2 text-sm"}`}
-          style={{ maxHeight: "40vh" }}
-          autoFocus
-        />
-
-        {/* Row 2: compact action buttons */}
-        <div className="flex items-center gap-1.5 mt-1.5">
-          {/* Mic toggle */}
-          <button
-            className={`rounded flex items-center justify-center ${iconSz} ${
-              voice.listening
-                ? "bg-red-600 text-white animate-pulse"
-                : "bg-gray-700 text-gray-300"
-            }`}
-            onClick={() => {
-              voice.toggle()
-              setTimeout(() => inputRef.current?.focus(), 100)
-            }}
-            title={voice.listening ? "Stop dictation" : "Dictate"}
-          >
-            🎤
-          </button>
-
-          {/* Auto-voice toggle */}
-          <button
-            className={`rounded flex items-center gap-1 ${sz} ${
-              autoVoice
-                ? "bg-blue-600/80 text-white"
-                : "bg-gray-700 text-gray-500"
-            }`}
-            onClick={toggleAutoVoice}
-            title={autoVoice ? "Auto-voice ON — mic starts when input opens" : "Auto-voice OFF"}
-          >
-            <span className={`inline-block w-1.5 h-1.5 rounded-full ${autoVoice ? "bg-green-400" : "bg-gray-600"}`} />
-            Auto
-          </button>
-
-          <div className="flex-1" />
-
-          {/* Clear — only when there's text */}
-          {text && (
-            <button
-              className={`rounded bg-gray-700 text-gray-400 ${sz}`}
-              onClick={clear}
-            >
-              Clear
-            </button>
-          )}
-
-          {/* Send */}
-          <button
-            className={`rounded bg-blue-600 text-white font-medium ${sz}`}
-            onClick={send}
-          >
-            Send
-          </button>
-
-          {/* Close */}
-          <button
-            className={`rounded bg-gray-700 text-gray-400 ${sz}`}
-            onClick={fadeClose}
-            title="Close"
-          >
-            <X className={isKiosk ? "w-5 h-5" : "w-4 h-4"} />
-          </button>
+      <div className="mx-auto max-w-6xl">
+        <div className="flex items-center justify-between pl-1">
+          <span className="truncate text-sm font-medium">{label}</span>
+          <Button type="button" variant="utility" size="icon" aria-label="Cancel" disabled={sending} onClick={close}>
+            <X />
+          </Button>
         </div>
-
-        {/* Voice status line */}
-        {voice.interim && (
-          <p className="text-xs text-gray-500 italic mt-1 px-1 truncate">
-            {voice.interim}…
-          </p>
-        )}
-        {voice.error && (
-          <p className="text-xs text-red-400 mt-1 px-1">
-            {voice.error}
-          </p>
-        )}
+        <textarea
+          ref={(el) => {
+            input.current = el
+            resize(el)
+          }}
+          aria-label={action ? "Terminal draft" : label}
+          data-global-text-input
+          readOnly={sending}
+          value={text}
+          onChange={(event) => setText(event.target.value)}
+          onKeyDown={(event) => {
+            if (!action && layout === "desktop" && event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+              event.preventDefault()
+              void send()
+            }
+          }}
+          placeholder="Type or hold the mic to dictate…"
+          rows={1}
+          className="block max-h-[40dvh] w-full resize-none rounded border border-gray-600 bg-gray-900 p-2 text-base focus:border-blue-500"
+        />
+        <div className="mt-2 flex flex-wrap items-center gap-1">
+          {!sending && <HoldButton ptt={ptt} editor dictation />}
+          <div className="flex-1" />
+          {text && (
+            <Button variant="utility" size="toolbar" disabled={busy} onClick={() => {
+              setText("")
+              setNotice("")
+              input.current?.focus()
+            }}>Clear</Button>
+          )}
+          <Button variant="action" size="toolbar" disabled={busy || !text.trim()} onClick={send}>
+            {sending ? "Sending…" : action ?? "Send"}
+          </Button>
+        </div>
+        {notice && !busy && <p role="alert" className="mt-2 text-xs text-amber-300">{notice}</p>}
       </div>
-    </div>
+    </dialog>
   )
 }

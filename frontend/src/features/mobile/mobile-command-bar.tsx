@@ -1,8 +1,8 @@
-import { useState, useCallback, useRef } from "react"
+import { useState, useRef } from "react"
 import { useProjectStore } from "@/stores/project-store"
 import { useUIStore } from "@/stores/ui-store"
 import { api } from "@/lib/api"
-import { useVoice } from "@/hooks/use-voice"
+import { HoldToTalk } from "@/components/hold-to-talk"
 import { useOrchestrator } from "@/hooks/use-orchestrator"
 import { useChannelStore } from "@/stores/channel-store"
 import { onOrchestratorComplete } from "@/stores/state-store"
@@ -24,7 +24,6 @@ export function MobileCommandBar({
   const [loading, setLoading] = useState(false)
   const currentProject = useProjectStore((s) => s.currentProject)
   const toast = useUIStore((s) => s.toast)
-  const autoSubmitRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
 
   const orchestrator = useOrchestrator({
@@ -61,21 +60,6 @@ export function MobileCommandBar({
     }
   }
 
-  const handleVoiceFinal = useCallback((text: string) => {
-    setInput(text)
-    // Auto-submit after 600ms
-    if (autoSubmitRef.current) clearTimeout(autoSubmitRef.current)
-    autoSubmitRef.current = setTimeout(() => {
-      send(text)
-    }, 600)
-  }, []) // eslint-disable-line react-hooks/exhaustive-deps
-
-  const handleVoiceInterim = useCallback((text: string) => {
-    setInput(text)
-  }, [])
-
-  const voice = useVoice({ channel: "mobile", onFinal: handleVoiceFinal, onInterim: handleVoiceInterim })
-
   const handleUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
     if (!file) return
@@ -104,7 +88,7 @@ export function MobileCommandBar({
         onKeyDown={(e) => {
           if (e.key === "Enter") send()
         }}
-        placeholder={voice.listening ? "Listening..." : "Type a command..."}
+        placeholder="Type a command..."
         className="flex-1 bg-gray-900 border border-gray-600 rounded-lg px-3 py-2 text-sm text-gray-200 outline-none focus:border-blue-500"
         disabled={loading}
       />
@@ -130,17 +114,7 @@ export function MobileCommandBar({
       >
         🤖
       </button>
-      <button
-        className={`w-9 h-9 rounded-lg flex items-center justify-center text-lg ${
-          voice.listening
-            ? "bg-red-600 text-white animate-pulse"
-            : "bg-gray-700 text-gray-300"
-        }`}
-        onClick={voice.toggle}
-        title={voice.listening ? "Stop" : "Voice"}
-      >
-        🎤
-      </button>
+      {!loading && <HoldToTalk onTranscript={send} />}
     </div>
   )
 }

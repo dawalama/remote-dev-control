@@ -27,8 +27,6 @@ export function EmbeddedTerminal({ onOpenContext }: { onOpenContext: () => void 
   const readLogRef = useRef<(() => string) | null>(null)
   const [showLog, setShowLog] = useState(false)
   const [connected, setConnected] = useState(false)
-  const openTextInput = useUIStore((s) => s.openTextInput)
-  const sendRef = useRef<((data: string) => boolean) | null>(null)
   const redrawRef = useRef<(() => void) | null>(null)
 
   const setTerminalFocused = useTerminalStore((s) => s.setTerminalFocused)
@@ -101,11 +99,6 @@ export function EmbeddedTerminal({ onOpenContext }: { onOpenContext: () => void 
   const showingTerminal = showingTerminalId
     ? projectTerminals.find((t) => t.id === showingTerminalId)
     : null
-
-  const activateTextInput = () => {
-    const send = sendRef.current
-    openTextInput((text) => send?.(text.replace(/\n/g, "\r") + "\r"), "Terminal", "", true)
-  }
 
   const handleSpawn = useCallback(
     async (command?: string) => {
@@ -230,9 +223,9 @@ export function EmbeddedTerminal({ onOpenContext }: { onOpenContext: () => void 
           key={showingTerminalId}
           sessionId={showingTerminalId}
           project={showingTerminal?.project || currentProject || ""}
-          onTextInput={isTerminalStopped ? undefined : activateTextInput}
+          touchInput={!isTerminalStopped}
           onDisconnect={() => setConnected(false)}
-          onSendReady={(send) => { sendRef.current = send; setConnected(true) }}
+          onSendReady={() => setConnected(true)}
           onRedrawReady={handleRedrawReady}
         />
         {/* Overlay for stopped terminals */}

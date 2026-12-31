@@ -23,7 +23,7 @@ export function TerminalOverlay({
   const layout = useUIStore((s) => s.layout)
   const terminals = useStateStore((s) => s.terminals)
   const isWaiting = terminals.find((t) => t.id === sessionId)?.waiting_for_input
-  const openTextInput = useUIStore((s) => s.openTextInput)
+  const openInputRef = useRef<(() => void) | null>(null)
   const sendRef = useRef<((data: string) => boolean) | null>(null)
   const redrawRef = useRef<(() => void) | null>(null)
   const [contextPickerOpen, setContextPickerOpen] = useState(false)
@@ -43,11 +43,6 @@ export function TerminalOverlay({
   const sendToTerminal = useCallback((data: string) => {
     return sendRef.current?.(data) ?? false
   }, [])
-
-  const activateTextInput = useCallback(() => {
-    const name = sessionId ? `Terminal (${sessionId.slice(0, 8)})` : "Terminal"
-    openTextInput((text) => sendRef.current?.(text + "\r"), name, "", true)
-  }, [openTextInput, sessionId])
 
   const handleContextPick = (ctx: ContextSnapshot) => {
     // Send file paths directly — the agent reads them without MCP.
@@ -104,7 +99,7 @@ export function TerminalOverlay({
         <div className="flex shrink-0 flex-wrap justify-end gap-1 bg-gray-800 px-2 pb-1">
           <button
             className={`rounded btn-touch bg-gray-600 text-gray-300 ${layout === "kiosk" ? "px-4 py-2 text-sm" : "flex-1 min-h-10 px-1 text-xs"}`}
-            onClick={activateTextInput}
+            onClick={() => openInputRef.current?.()}
             title="Text input mode"
           >
             Txt
@@ -205,7 +200,8 @@ export function TerminalOverlay({
             sessionId={sessionId}
             project=""
             fontSize={11}
-            onTextInput={activateTextInput}
+            touchInput
+            openInputRef={openInputRef}
             onSendReady={handleSendReady}
             onRedrawReady={handleRedrawReady}
           />

@@ -7,6 +7,14 @@ interface Toast {
   type: "info" | "success" | "error" | "warning"
 }
 
+export interface TextInputRequest {
+  label: string
+  initialValue?: string
+  action?: "Submit to terminal" | "Insert into terminal"
+  // Return a message to keep the draft open on failure.
+  submit: (text: string) => void | Promise<string | undefined>
+}
+
 interface UIState {
   currentTab: TabId
   sidebarOpen: boolean
@@ -39,15 +47,7 @@ interface UIState {
   // Global text input — any component can register as the target
   typeHelper: boolean
   setTypeHelper: (enabled: boolean) => void
-  textInputOpen: boolean
-  textInputLabel: string
-  textInputCallback: ((text: string) => void) | null
-  textInputInitialValue: string
-  textInputKeepOpen: boolean
-  textInputTargetEl: HTMLElement | null
-  // Monotonically increasing counter + text to append (watched by GlobalTextInput)
-  textInputAppendSeq: number
-  textInputAppendText: string
+  textInput: TextInputRequest | null
 
   setTab: (tab: TabId) => void
   toggleSidebar: () => void
@@ -83,8 +83,7 @@ interface UIState {
   setProjectSettingsOpen: (open: boolean) => void
   setSystemSettingsOpen: (open: boolean) => void
   setWorkstreamSettingsOpen: (open: boolean) => void
-  openTextInput: (callback: (text: string) => void, label?: string, initialValue?: string, keepOpen?: boolean, targetEl?: HTMLElement | null) => void
-  appendTextInput: (text: string) => void
+  openTextInput: (request: TextInputRequest) => void
   closeTextInput: () => void
 }
 
@@ -123,14 +122,7 @@ export const useUIStore = create<UIState>((set, get) => ({
     localStorage.setItem("rdc_type_helper", enabled ? "on" : "off")
     set({ typeHelper: enabled })
   },
-  textInputOpen: false,
-  textInputLabel: "Terminal",
-  textInputCallback: null,
-  textInputInitialValue: "",
-  textInputKeepOpen: false,
-  textInputTargetEl: null,
-  textInputAppendSeq: 0,
-  textInputAppendText: "",
+  textInput: null,
 
   setTab: (tab) => {
     localStorage.setItem("rdc_tab", tab)
@@ -243,17 +235,8 @@ export const useUIStore = create<UIState>((set, get) => ({
   setSystemSettingsOpen: (open) => set({ systemSettingsOpen: open }),
   setWorkstreamSettingsOpen: (open) => set({ workstreamSettingsOpen: open }),
 
-  openTextInput: (callback, label, initialValue, keepOpen, targetEl) =>
-    set({ textInputOpen: true, textInputCallback: callback, textInputLabel: label || "Input", textInputInitialValue: initialValue || "", textInputKeepOpen: keepOpen || false, textInputTargetEl: targetEl || null }),
-
-  appendTextInput: (text) =>
-    set((s) => ({ textInputAppendSeq: s.textInputAppendSeq + 1, textInputAppendText: text })),
-
-  closeTextInput: () => {
-    const targetEl = get().textInputTargetEl
-    set({ textInputOpen: false, textInputCallback: null, textInputTargetEl: null })
-    if (targetEl && document.contains(targetEl)) {
-      setTimeout(() => targetEl.focus(), 250)
-    }
+  openTextInput: (request) => {
+    if (!get().textInput) set({ textInput: request })
   },
+  closeTextInput: () => set({ textInput: null }),
 }))

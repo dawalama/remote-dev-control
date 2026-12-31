@@ -1,10 +1,10 @@
-import { useState, useRef, useCallback } from "react"
+import { useState, useRef } from "react"
 import { onOrchestratorComplete } from "@/stores/state-store"
 import { useProjectStore } from "@/stores/project-store"
 import { useUIStore } from "@/stores/ui-store"
 import { api } from "@/lib/api"
 import { useOrchestrator } from "@/hooks/use-orchestrator"
-import { useVoice } from "@/hooks/use-voice"
+import { HoldToTalk } from "@/components/hold-to-talk"
 import { useChannelStore } from "@/stores/channel-store"
 import { ChatRenderer } from "@/features/chat/chat-renderer"
 import type { ChatMessage } from "@/features/chat/chat-renderer"
@@ -37,7 +37,6 @@ export function ChatCard({
   const [expanded, setExpanded] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
-  const autoSubmitRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   const currentProject = useProjectStore((s) => s.currentProject)
   const toast = useUIStore((s) => s.toast)
@@ -99,20 +98,6 @@ export function ChatCard({
     setExpanded(false)
   }
 
-  // Voice
-  const handleVoiceFinal = useCallback((text: string) => {
-    setInput(text)
-    if (autoSubmitRef.current) clearTimeout(autoSubmitRef.current)
-    autoSubmitRef.current = setTimeout(() => { send(text) }, 600)
-  }, []) // eslint-disable-line react-hooks/exhaustive-deps
-
-  const handleVoiceInterim = useCallback((text: string) => {
-    setInput(text)
-  }, [])
-
-  const voice = useVoice({ channel: "mobile", onFinal: handleVoiceFinal, onInterim: handleVoiceInterim })
-
-  // Upload
   const handleUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
     if (!file) return
@@ -180,7 +165,7 @@ export function ChatCard({
           value={input}
           onChange={(e) => setInput(e.target.value)}
           onKeyDown={(e) => { if (e.key === "Enter") send() }}
-          placeholder={voice.listening ? "Listening..." : "Message..."}
+          placeholder="Message..."
           className="flex-1 bg-gray-900 border border-gray-600 rounded-lg px-3 py-2 text-sm text-gray-200 outline-none focus:border-blue-500 min-w-0"
           disabled={loading}
         />
@@ -191,17 +176,7 @@ export function ChatCard({
         >
           📎
         </button>
-        <button
-          className={`w-8 h-8 rounded-lg flex items-center justify-center text-sm flex-shrink-0 ${
-            voice.listening
-              ? "bg-red-600 text-white animate-pulse"
-              : "bg-gray-700 text-gray-300"
-          }`}
-          onClick={voice.toggle}
-          title={voice.listening ? "Stop" : "Voice"}
-        >
-          🎤
-        </button>
+        {!loading && <HoldToTalk onTranscript={send} />}
         <button
           className="px-3 h-8 rounded-lg bg-blue-600 text-white text-sm font-medium disabled:opacity-50 flex-shrink-0"
           onClick={() => send()}

@@ -153,15 +153,19 @@ function executePhoneAction(action: Record<string, unknown>) {
       if (target === "command_bar" || target === "search") {
         useUIStore.getState().toggleCommandPalette()
       } else if (target === "terminal") {
-        useUIStore.getState().openTextInput(
-          (text: string) => {
-            const activeId = useTerminalStore.getState().activeTerminalId
-            if (activeId) {
-              POST(`/terminals/${activeId}/input`, { text })
-            }
+        const activeId = useTerminalStore.getState().activeTerminalId
+        if (!activeId) {
+          useUIStore.getState().toast("Select a terminal first", "warning")
+          break
+        }
+        useUIStore.getState().openTextInput({
+          label: "Terminal",
+          action: "Insert into terminal",
+          submit: async (text) => {
+            await POST(`/terminals/${activeId}/input`, { text })
+            return undefined
           },
-          "Terminal input",
-        )
+        })
       } else if (target === "browser_url") {
         useUIStore.getState().setTab("browser" as TabId)
       }
