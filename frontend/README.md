@@ -1,73 +1,36 @@
-# React + TypeScript + Vite
+# RDC dashboard
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+The desktop, mobile and kiosk layouts share a React and TypeScript frontend. For setup and sign-in, see [Quick setup](../SETUP.md). For controls and workflows, see the [human guide](../docs/human-guide.md).
 
-Currently, two official plugins are available:
+## Run locally
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Babel](https://babeljs.io/) (or [oxc](https://oxc.rs) when used in [rolldown-vite](https://vite.dev/guide/rolldown)) for Fast Refresh
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/) for Fast Refresh
+Start the RDC backend on port 8420. From `frontend/`, run the following with pnpm and Node.js 22. Use Node.js 22.18 or newer for direct TypeScript imports in the test suite.
 
-## React Compiler
-
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
-
-## Expanding the ESLint configuration
-
-If you are developing a production application, we recommend updating the configuration to enable type-aware lint rules:
-
-```js
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
-
-      // Remove tseslint.configs.recommended and replace with this
-      tseslint.configs.recommendedTypeChecked,
-      // Alternatively, use this for stricter rules
-      tseslint.configs.strictTypeChecked,
-      // Optionally, add this for stylistic rules
-      tseslint.configs.stylisticTypeChecked,
-
-      // Other configs...
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
+```bash
+pnpm install --frozen-lockfile
+pnpm run dev
 ```
 
-You can also install [eslint-plugin-react-x](https://github.com/Rel1cx/eslint-react/tree/main/packages/plugins/eslint-plugin-react-x) and [eslint-plugin-react-dom](https://github.com/Rel1cx/eslint-react/tree/main/packages/plugins/eslint-plugin-react-dom) for React-specific lint rules:
+Open the local URL printed by Vite. The development proxy targets `http://localhost:8420`. A source install served by RDC uses the built dashboard. Run `pnpm run build` after changing the UI or its version in `package.json`.
 
-```js
-// eslint.config.js
-import reactX from 'eslint-plugin-react-x'
-import reactDom from 'eslint-plugin-react-dom'
+## Check a change
 
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
-      // Enable lint rules for React
-      reactX.configs['recommended-typescript'],
-      // Enable lint rules for React DOM
-      reactDom.configs.recommended,
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
+```bash
+node --test tests/*.test.mjs
+pnpm run lint
+pnpm run build
 ```
+
+## Where behavior lives
+
+| Area | Start here |
+|---|---|
+| Workstream filtering across layouts | [Shared filter](src/features/channels/use-workstream-filter.ts) and [persisted preference](src/stores/channel-store.ts) |
+| Assignment and settings | [Workstream settings](src/features/channels/channel-settings.tsx), [project settings](src/features/modals/project-settings.tsx) and [assignment helpers](src/lib/project-assignment.ts) |
+| Live terminal input | [Terminal view](src/features/terminal/terminal-view.tsx), [touch keys](src/features/terminal/terminal-key-bar.tsx) and [dictation submission](src/features/terminal/submit-dictation.ts) |
+| Mobile and kiosk attachments | [Context picker](src/features/mobile/contexts-card.tsx) and [terminal overlay](src/features/mobile/terminal-overlay.tsx) |
+| Read-only output | [Shared reader](src/components/log-reader.tsx), [terminal history](src/features/terminal/terminal-log-view.tsx) and [Goal viewer](src/features/sessions/session-viewer.tsx) |
+
+The reader accepts plain text. The terminal adapter requests automatic rendering and passes PTY pages through [detached xterm replay](src/features/terminal/replay-terminal-log.ts) when needed. The Goal adapter requests recorded activity. See the [output API](../docs/ai-agent-guide.md#read-output-without-sending-input).
+
+When testing the reader, check a narrow portrait screen, landscape, kiosk Split and desktop. Scroll up, load an older page, search across pages and close search. The same passage should stay in view. Verify that **Go to bottom** gets the latest snapshot and that Goal refreshes leave readers in place when they scroll up.

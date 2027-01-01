@@ -1,6 +1,6 @@
 # Human Guide
 
-Complete guide for developers using RDC (Remote Dev Ctrl).
+This guide covers RDC v0.7.18. Run `rdc --version` to check the CLI on your host.
 
 ## Table of Contents
 
@@ -8,10 +8,10 @@ Complete guide for developers using RDC (Remote Dev Ctrl).
 2. [Starting the Server](#starting-the-server)
 3. [Dashboard](#dashboard)
 4. [Managing Projects & Workstreams](#managing-projects--workstreams)
-5. [Goal Sessions, Supervision & Proof Artifacts](#goal-sessions-supervision--proof-artifacts)
-6. [Terminals & Live Tabs](#terminals--live-tabs)
+5. [Terminals & Live Tabs](#terminals--live-tabs) · [Read and search logs](#read-and-search-terminal-history) · [Attachments](#manage-attachments)
+6. [Goal Sessions, Supervision & Proof Artifacts](#goal-sessions-supervision--proof-artifacts)
 7. [Actions (Services & Commands)](#actions)
-8. [Chat, HomeBase Briefs & Voice](#chat--homebase-briefs--voice)
+8. [Project Control, Briefs & Voice](#project-control--orchestrator)
 9. [Telegram Bot Integration](#telegram-bot-integration)
 10. [AI Agent & Model Wrappers](#ai-agent--model-wrappers)
 11. [MCP Integration](#mcp-integration)
@@ -22,30 +22,7 @@ Complete guide for developers using RDC (Remote Dev Ctrl).
 
 ## Installation
 
-### Automated
-
-```bash
-curl -sSL https://raw.githubusercontent.com/dawalama/remote-dev-control/main/install.sh | bash
-```
-
-The script installs all prerequisites (uv, pnpm), clones the repo, builds the frontend, and creates default config.
-
-### Manual
-
-```bash
-git clone https://github.com/dawalama/remote-dev-control.git
-cd remote-dev-control
-uv sync                    # or: pip install -e .
-cd frontend && pnpm install && pnpm run build && cd ..
-```
-
-### Verify
-
-```bash
-rdc --help
-rdc server start
-open http://localhost:8420
-```
+See [Quick Setup](../SETUP.md) for package installation, building from source and first sign-in. For a source checkout, activate the environment with `source .venv/bin/activate` before running the commands below.
 
 ---
 
@@ -71,7 +48,15 @@ rdc server stop
 rdc server restart
 ```
 
-The server initializes databases and directory structure on first start. No manual setup needed.
+RDC initializes its databases on first start. After a server restart, reload the dashboard and check **Services** and the live tabs before starting another copy of anything.
+
+| What was running | What happens when RDC restarts |
+|---|---|
+| Project service | Keeps running. RDC reconnects on startup. Use **Stop** in Services to shut it down deliberately. |
+| One-off command | Ends during a graceful server shutdown. Let long builds finish before restarting. |
+| Live terminal with a surviving relay | Reconnects to the existing process and its retained history. |
+
+These behaviors apply to restarting RDC on the same running host. Rebooting the host ends the processes.
 
 ---
 
@@ -97,7 +82,7 @@ Choose a layout in the desktop header or under **Menu → Layout** on mobile and
 
 ### Find active workstreams
 
-Select **Active** in the sidebar or **Active only** in the mobile or kiosk workstream picker. RDC checks all visible collections for running terminals, services, commands and active agents. Turn the filter off to return to the selected collection. Choosing a collection exits Active mode. Failed sessions appear under **Errors**.
+Select **Active** in the sidebar or **Active only** in the mobile or kiosk workstream picker. RDC checks all visible collections for running terminals, services, commands and active agents. The browser remembers **Active** when you open a workstream, switch layouts or reload. Choose **All** on desktop or tap **Active only** again on touch screens to return to the selected collection. Choosing a collection exits Active mode. Failed sessions appear under **Errors**.
 
 ### Clear the Control log
 
@@ -116,32 +101,44 @@ Each invitation works once and expires after five minutes or five incorrect PIN 
 
 ---
 
-## Managing Projects
+## Managing Projects & Workstreams
 
-### Register a Project
+A **project** is a registered folder. A **workstream** is a named place for conversations, Goals and tabs. A **collection** organizes related projects and workstreams. A workstream can link several projects in the same collection.
 
-```bash
-# From CLI
-rdc add ~/code/my-project --name my-project
+For example, `#launch` might link both `web` and `api`. When you open Project Settings from that workstream, check the project name before editing it. To rename `#launch` or change which projects it includes, open **Workstream Settings**.
 
-# With description
-rdc add ~/code/api --name api --desc "Main backend API"
-```
+### Register a project in a collection
 
-Or from the dashboard: Menu > Add Project.
-
-### Project Profiles
-
-RDC auto-detects your project's stack (language, framework, package manager) and stores a profile. View and edit in Project Settings (accessible from the dashboard sidebar or menu).
-
-### Collections
-
-Group related projects into collections for quick filtering:
+From inside the repository you want to register, run the following commands. Skip the first command if the collection exists.
 
 ```bash
-# Collections are managed from the dashboard
-# Menu > System Settings > Collections
+rdc collections add "My Client" --role client
+rdc collections list
+rdc add . --collection "My Client"
+rdc collections show "My Client"
 ```
+
+**Where is the ID?** The list shows each collection’s ID, name, role and project count. Use the ID in place of the quoted name if names are ambiguous. Add `--all` to include archived collections. Collection roles are `client`, `own`, `personal` and `unsorted` (default).
+
+`--collection` (or `-c`) needs a name or ID. If the name does not exist, RDC offers to create it. Declining cancels registration. Omit the option to use Unclassified. To specify a different folder and display name, use `rdc add ~/code/api --name api -c "My Client"`.
+
+### Choose the right settings
+
+On mobile and kiosk, open **Menu** for the selected project or workstream. On desktop, use the workstream and project settings controls. Check the name at the top before saving.
+
+| I want to… | Where to go |
+|---|---|
+| Group the sidebar by project | Choose **Group** on desktop. **Flat** restores the list. This only changes the view. |
+| Change a project’s profile, default terminal or services | Open **Project Settings** and choose **Profile**, **Terminal** or **Actions**. |
+| Connect an existing project to a workstream | Open **Workstream Settings → Linked projects**, choose the project, then **Link project**. Only projects in that collection are available. |
+| Disconnect a project but keep its registration | Choose **Unlink** next to the project. |
+| Rename a workstream or keep its messages out of the active list | Use **Rename** or **Archive** in Workstream Settings. |
+
+### Move between collections
+
+**Move one project.** In **Project Settings → General**, choose a collection and select **Move and save**. From the CLI, use `rdc collections move api "My Client"`. Dedicated workstreams follow the project. Shared workstreams stay behind and lose their link to that project.
+
+**Move a workstream.** In **Workstream Settings → Collection**, choose the destination and select **Move workstream**. Linked projects move too. To leave them in place, unlink them first. After the move, link projects from the destination collection.
 
 ---
 
@@ -163,14 +160,38 @@ From the workbench tab bar, click **New** (or **`+ Tab`** on mobile) to launch a
 - **Raw PTY accuracy** — Coalesced WebSocket streaming and native PTY line handling keep TUI input prompts (`agy`, Claude Code, Codex) responsive while output streams
 - **Redraw** refreshes the display without restarting the running process. **Restart** and **Kill** affect the process itself.
 
+### Read and search terminal history
+
+Open a live tab and choose **Log** on desktop, mobile or kiosk. This opens a read-only snapshot. You can select and copy text without sending keystrokes to the shell.
+
+1. Scroll up for older output. If the page is too short to scroll, choose **Load earlier** when available.
+2. Choose **Search** and type part of a line. The filter ignores capitalization. If earlier pages exist, use **Search all history** to include them. Close search to return to your reading position.
+3. Outside search, **Go to bottom** jumps to the end and requests the latest output. While searching, it jumps to the last matching line.
+4. Switch back to **Terminal** to type, answer a prompt or watch live output.
+
+RDC uses recognized structured agent events when available. For ordinary shells and interactive apps, it replays recorded output through xterm to reconstruct readable text. Full-screen redraws can still look different from the live display.
+
+A relay keeps its history in a private temporary file for the life of the terminal. Closing the session releases it. Older relays and low disk space can limit capture. If history is unavailable, RDC can show the current screen. **Clear log** in Control affects the conversation only.
+
 ### Mobile and kiosk terminal controls
 
-<img src="assets/rdc-mobile-terminal.png" width="320" alt="Mobile shell with scroll, Enter, Esc, More, and Hold controls" />
+<img src="assets/rdc-mobile-terminal.png" width="320" alt="Mobile terminal with the keyboard controls open" />
 
-- Tap or hold **▲ / ▼** to scroll, or swipe the terminal. RDC uses local scrollback in a shell, wheel events when an app requests them, and page keys for other full-screen apps.
-- Open **More** for cursor arrows, **PgUp**, **PgDn**, **Tab**, **C-c**, **y**, **n**, and **Paste**. Use cursor arrows to navigate command history.
-- Turn off **Type helper** under **More** or in the main menu to type directly. This preference stays in the browser. **Txt** still opens the floating editor on demand.
-- Hold the terminal mic, then release to review the draft. Edit it and tap **Send to terminal** to submit it with Enter, or **Cancel** to discard it.
+- **Scroll** with a swipe or hold **▲ / ▼**. Full-screen programs can handle scrolling themselves. If the program captures scrolling, open **Log** to read earlier output.
+- **More** opens cursor arrows, **PgUp**, **PgDn**, **Tab**, **Paste** and other keys. For command history, use the cursor arrows here. For a shortcut, choose **More → Ctrl + …** and tap a letter. For example, **C** sends Ctrl+C and can interrupt a running command.
+- **Select** opens selectable terminal text. Long-press and drag, tap **Copy selection**, then **Done** to return. **Copy all** copies the snapshot when nothing is selected. The process keeps running.
+- **More → Txt** opens the editor. Hold its mic to append dictation to the same draft. Turn off **Type helper** under **More** for direct typing. This setting stays in the browser.
+- **Hold** the terminal mic and release to review the draft. Edit it, then choose **Submit to terminal** to send the text followed by Enter. Cancel to discard the draft. If the connection drops before Enter, inspect the live terminal before retrying. The Control mic sends to Control instead.
+
+### Manage attachments
+
+On mobile or kiosk, open **Ctx** in a terminal. Tap an attachment to preview the screenshot or file. Search by name, sort by **Newest**, **Oldest** or **Name**, or choose **Load older attachments**.
+
+- **Edit** changes the title or assigned project. Choose **Save** to apply the change.
+- **Delete** permanently removes the attachment and its stored files after confirmation. To reorganize a file, change its project under **Edit**.
+- **Insert** immediately sends an instruction with the file path and Enter to the active terminal. Check that the intended agent is ready first. In the attachment list outside the terminal picker, use **Copy path** to paste it yourself.
+
+To share a photo in Control, use the camera beside the input. Check the selected workstream before uploading.
 
 ### Clean up session errors
 
@@ -230,14 +251,13 @@ Expand **Closed** below the list for done and cancelled runs. **Archived** holds
 4. **Ready for Review (`verifying`)** — Agent execution is finished. RDC automatically runs the project's independent verification command and captures Git diffs.
 5. **Accept or Continue** — Review the **Proof Artifact**, accept the outcome, or provide instructions for the next loop.
 
-### Proof Artifact & Evidence Viewer
+### Review the result and activity
 
-When a session reaches **Ready for Review**, the Session Viewer displays:
-- **Proof Artifact Tab**: Rendered Markdown outcome summary, changed file metrics, and verification status.
-- **Details & Evidence Tab**: Interactive Git diff viewer, verification command output (`npm run verify`, `pytest`), and visual media attachments.
-- **Timeline Tab**: Chronological audit log of all events and agent state changes.
-- **Raw Log Tab**: Complete ANSI terminal output stream for deep debugging.
-- **Live Terminal Toggle**: One-click fallback directly into the running PTY terminal whenever you want manual control.
+Open the Goal’s details. Choose **Log** to follow messages, published plans, tool results and file changes as they become available. While a run is active, the visible log checks for updates every five seconds. Scroll up to read without being pulled to the end.
+
+Tool output can be summarized. Older runs may only have saved text. For the terminal transcript, open the run’s terminal and use its own **Log** switch. To respond to an approval request, return to the live controls.
+
+Use **Timeline** to trace state changes. When the run is ready, check **Review** for the outcome, diff and verification evidence before accepting or asking for another pass.
 
 ---
 
@@ -290,7 +310,7 @@ brief me
 
 - **HomeBase** is the machine running the RDC server (repos, agents, terminals).
 - **Nodes** are paired phones, tablets, or browsers that supervise HomeBase remotely.
-- Say or type **`Brief me`** for a deterministic status summary (running sessions, what needs you, recommended next step) without waiting on an LLM for exact phrases.
+- Say or type **Brief me** to check what is running and what needs attention. Workstream and collection briefs include live agent tabs as well as Goal sessions.
 - Nodes allow you to review outcomes, inspect diffs, and accept or reject changes while away from your desk.
 
 ### Voice Control
@@ -312,7 +332,7 @@ RDC includes a native interactive Telegram Bot so you can supervise HomeBase and
 1. Create a bot with `@BotFather` on Telegram and copy your bot token.
 2. Store the token in the vault:
    ```bash
-   rdc config set-secret TELEGRAM_BOT_TOKEN "123456789:ABCdef..."
+   rdc config set-secret TELEGRAM_BOT_TOKEN
    ```
 3. In `~/.rdc/config.yml`, enable Telegram:
    ```yaml
@@ -416,11 +436,7 @@ lsof -i :8420
 
 ### Dashboard shows old version
 
-The server sets `no-cache` headers, but you can force-refresh:
-```bash
-# Rebuild frontend
-cd ~/remote-dev-control/frontend && pnpm run build
-```
+Compare `rdc --version` with the dashboard version. In a source checkout, run `.venv/bin/rdc --version` to check that installation specifically. The dashboard bundles its version at build time. Follow the [update steps](../SETUP.md#update-an-existing-installation), then reload the page.
 
 ### Terminals disconnecting
 
@@ -428,12 +444,7 @@ Terminal WebSocket connections auto-reconnect with exponential backoff (up to 10
 
 ### Database issues
 
-Databases auto-migrate on server start. If corruption occurs:
-```bash
-# Remove and let RDC recreate
-rm ~/.rdc/data/rdc.db
-rdc server restart
-```
+RDC runs migrations on startup. Check that `dbmate --version` works in the server environment. If a migration fails, preserve the database and the error message before troubleshooting. Deleting the database can erase saved work.
 
 ### Process won't start (port in use)
 

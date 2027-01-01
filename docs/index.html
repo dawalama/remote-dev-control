@@ -629,7 +629,7 @@
       <a href="#" class="brand">
         <span class="brand-dot"></span>
         <span>REMOTE CTRL</span>
-        <span class="version-pill mono">v0.7.5</span>
+        <span class="version-pill mono">v0.7.18</span>
       </a>
       <nav class="nav-links" aria-label="Primary">
         <a href="#how-it-works">How It Works</a>
@@ -714,7 +714,7 @@
         </div>
         <div class="showcase-caption">
           <span id="hero-view-caption">Ask Control what changed and how to try the fix.</span>
-          <span class="mono">Sample project · RDC v0.7.5</span>
+          <span class="mono">Sample project · Earlier dashboard preview</span>
         </div>
       </div>
     </div>
@@ -762,20 +762,20 @@
         <div class="grid-2">
           <article class="card">
             <span class="card-tag mono">⌘1 · Control + Live Tabs</span>
-            <h3>One project desk, unlimited live tabs</h3>
-            <p>Every project gets a persistent Control chat right next to live closable tabs for shells, Claude Code, Codex, Cursor, and service logs. Control can open new tabs, read their output, and run commands for you.</p>
+            <h3>Find the work that needs you</h3>
+            <p>Group projects into collections and link related repositories to a workstream. The Active filter remembers your choice. Ask Control to brief you on live agent tabs and background Goals.</p>
           </article>
 
           <article class="card">
             <span class="card-tag mono">Survives Refreshes &amp; Restarts</span>
-            <h3>Close your browser without killing your agents</h3>
-            <p>Each terminal runs behind a lightweight background relay on your machine. Close your laptop lid, refresh the page, or switch to your phone—your sessions stay alive and reconnect intact.</p>
+            <h3>Restart RDC without stopping your services</h3>
+            <p>Project services keep running when RDC restarts. Open a surviving terminal tab to reconnect, or choose Log to search its recorded output. One-off commands end on graceful shutdown.</p>
           </article>
 
           <article class="card">
             <span class="card-tag mono">⌘2 · Background Goals</span>
-            <h3>Auto-runs your tests and hands you a Git diff</h3>
-            <p>Hand off bigger tasks in an isolated Git worktree. RDC automatically runs your project's test or build check (retrying up to 3x on code tasks) and presents a clean summary and diff before you accept.</p>
+            <h3>Follow a Goal from plan to review</h3>
+            <p>Open the Goal log for reported plans, tool results and file changes. It updates every five seconds during a run. Check the diff and verification results before accepting the work.</p>
           </article>
 
           <article class="card">
@@ -818,7 +818,11 @@
           <ul class="feature-list">
             <li>
               <strong>Type directly or review a draft</strong>
-              <span>Open a live tab and hold the terminal mic to dictate. Edit the draft before sending it. For direct typing, turn off Type helper under More.</span>
+              <span>Hold the terminal mic, edit the draft and tap Submit to terminal to send it with Enter. For shortcuts, open More and choose Ctrl and a letter.</span>
+            </li>
+            <li>
+              <strong>Read and copy terminal output</strong>
+              <span>Choose Select to copy visible text or Log to search history. Go to bottom fetches the latest output without sending keys to the terminal.</span>
             </li>
             <li>
               <strong>Private by Default (Tailscale · Cloudflare · LAN)</strong>
@@ -826,7 +830,7 @@
             </li>
             <li>
               <strong>Ask Control or share a photo</strong>
-              <span>Hold the mic in the bottom bar to ask for a brief. Tap the camera beside the input to attach a whiteboard sketch or error screen to the workstream.</span>
+              <span>Hold the mic in the bottom bar to ask for a brief. Use the camera to share a photo with Control. Open Ctx in a terminal to preview, rename, reassign or delete uploads.</span>
             </li>
           </ul>
         </div>
@@ -863,8 +867,8 @@
       <div class="container">
         <div class="section-head">
           <div class="section-label">Quick Start</div>
-          <h2>Running locally—and on your phone—in under two minutes.</h2>
-          <p>Requires Python 3.11+ and <code>dbmate</code> (<code>brew install dbmate</code>) on macOS or Linux. Everything runs locally on your own hardware.</p>
+          <h2>Set up your host and connect your phone.</h2>
+          <p>Requires Python 3.11+ and <code>dbmate</code> (<code>brew install dbmate</code>) on macOS or Linux. Check your CLI with <code>rdc --version</code>. See the <a href="https://github.com/dawalama/remote-dev-control/blob/main/SETUP.md">setup guide</a> for upgrades and source builds.</p>
         </div>
 
         <div class="steps">
@@ -895,7 +899,7 @@
               <code id="step-3">rdc server start -d</code>
               <button type="button" class="copy-btn" data-copy-target="step-3">Copy</button>
             </div>
-            <p>Opens on <code>http://localhost:8420</code>. First-run admin token is saved to <code>~/.rdc/.initial-admin-token</code> (<code>0600</code>).</p>
+            <p>Open <code>http://localhost:8420</code> on the host. First-run admin token is saved to <code>~/.rdc/.initial-admin-token</code> (<code>0600</code>).</p>
           </div>
 
           <div class="step">

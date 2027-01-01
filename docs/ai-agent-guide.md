@@ -23,21 +23,27 @@ RDC is a command center for AI-assisted development:
 ## CLI Quick Reference
 
 ```bash
-# Project management
+rdc --version                         # Check the installed CLI
+rdc collections list --all            # Discover names and IDs, including archived entries
+rdc collections add "My Client" --role client
+rdc collections show "My Client"       # Check project membership
 rdc list                              # List registered projects
-rdc add <path> [-n name]              # Register a project
+rdc add <path> [-n name] -c "My Client"
+rdc collections move <name> "My Client"
 
 # Server
 rdc server start                      # Start server (foreground)
 rdc server start -d                   # Start as daemon
 rdc server status                     # Check if running
-rdc server stop                       # Stop
+rdc server stop                       # Stop RDC, leaving project services running
 
 # Secrets
-rdc config set-secret KEY VALUE       # Store API key
+rdc config set-secret KEY             # Human enters value at the hidden prompt
 ```
 
 ---
+
+For unattended registration, resolve an existing collection first. A missing name prompts for creation. Moving a project moves its dedicated workstreams and unlinks it from shared workstreams. [Review assignment behavior](human-guide.md#move-between-collections) before automating a move.
 
 ## REST API Reference
 
@@ -51,6 +57,18 @@ POST /projects                        → Create project
 GET  /projects/{name}/profile         → Stack detection, AI context
 ```
 
+### Collections and workstreams
+
+The API calls a workstream a channel. Resolve the project name and channel ID separately. A shared workstream can refer to multiple projects.
+
+| Request | Purpose |
+|---|---|
+| `GET /collections` | Look up IDs and project counts. Use `?include_archived=true` for archived collections. |
+| `POST /collections` | Create a collection with `name` and optional `role`. |
+| `POST /projects/{name}/move` | Set the destination using `collection_id`. Dedicated workstreams move with the project. Shared workstreams lose the link. |
+| `POST /channels/{channel_id}/projects` | Link a project in the same collection using `project_name`. |
+| `DELETE /channels/{channel_id}/projects/{project_name}` | Unlink the project and keep its registration. |
+
 ### Terminals
 
 ```
@@ -58,6 +76,18 @@ POST /terminals?project=X&command=Y   → {id} — Spawn terminal
 WS   /terminals/{id}/ws               → Binary PTY I/O stream
 DELETE /terminals/{id}                 → Kill terminal
 ```
+
+### Read output without sending input
+
+| Request | Response |
+|---|---|
+| `GET /terminals/{id}/output` | Plain text in `output` by default. |
+| `GET /terminals/{id}/output?render=auto` | `source: agent` gives readable activity. `source: xterm` gives terminal data to replay at the returned `cols` and `rows`. |
+| `GET /sessions/{id}/log?activity=true` | Goal activity in `log` from recorded events, with saved output as a fallback. The field can be null before activity is available. |
+
+Terminal pages start at the newest output. Pass `before=<start_byte>` for the preceding page and stop at zero. Prepend older pages in chronological order. The default `max_bytes` is 512,000 and the cap is 1,048,576. A positive `start_byte` means older bytes are available. `partial` indicates incomplete capture.
+
+The dashboard reads a terminal snapshot on demand. It checks an active Goal’s log every five seconds while visible. Structured Goal logs summarize tools and include reported messages, plans and file changes. An interactive terminal may only have a PTY transcript.
 
 ### Goal Sessions & Supervision
 
@@ -191,7 +221,9 @@ Terminals can run any command. Common presets:
 |--------|---------|----------|
 | Shell | `$SHELL` | General purpose |
 | Claude | `claude` | Claude Code agent |
+| Codex | `codex` | Interactive Codex agent |
 | Cursor | `cursor-agent` | Cursor AI agent |
+| agy | `agy` | Interactive agent |
 
 ### Attention Detection
 
@@ -199,7 +231,7 @@ The server monitors terminal output for patterns indicating the terminal needs u
 
 ### Session Persistence
 
-Terminal metadata (command, project, PID) is persisted to `~/.rdc/terminal_sessions.json`. Relay processes survive server restarts and are auto-rediscovered.
+Terminal metadata (command, project, PID) is persisted to `~/.rdc/terminal_sessions.json`. RDC rediscovers surviving relays on startup. New relays keep output in private temporary files until the terminal closes. Older relays can return a shorter buffer. For service and command lifetimes, see [restart behavior](human-guide.md#starting-the-server).
 
 ---
 

@@ -32,19 +32,19 @@ Screenshots show sample projects and terminal output.
 
 ## Why RDC?
 
-- **Surviving Live Tabs + Project Control**: One tabbed workbench per project—a persistent **Control** desk (`⌘1`), background **Goals** (`⌘2`), and live PTY tabs (`⌘T`) for shells, **Claude Code**, **Codex**, **Cursor**, and service logs that survive browser refreshes and server restarts.
-- **Verified Goals with Proof**: Delegate bounded work in an isolated Git worktree. RDC streams tool calls and diffs in real time, runs your project's test/build check automatically (retrying up to 3x on code tasks), and gives you a diff + test evidence before you accept.
-- **Voice and camera** — Hold the mic to ask Control for a brief. In a mobile or kiosk terminal, review the transcript before sending it. Use the camera beside the Control input to attach a photo to the active workstream.
-- **Read-only logs** — Open **Log** for a snapshot. RDC automatically uses recognized agent JSON streams when available and replays terminal output through xterm otherwise. Tap **Go to bottom** to fetch the latest output. A running Goal’s log checks for new messages, plans, tool summaries and file changes every five seconds.
-- **Terminal history** — New terminal relays keep output in a private temporary file for the lifetime of the session, including across RDC restarts. Closing the session releases its history. Capture stops if disk space runs low. Older relays can show only retained output.
-- **Services** — Restarting or stopping the RDC server leaves project services running. RDC reconnects to them on startup. To shut one down, select **Stop** in Services. One-shot commands still end on graceful server shutdown.
-- **Kiosk and mobile** — Open a live terminal from its tab. Tap **Select** to copy text while the terminal keeps running. Tap **Done** to return. For a keyboard shortcut, tap **More → Ctrl** and choose a letter. Tap **Log** for session history. Scroll up for earlier output or tap **Search** and choose **Search all history** to include older pages. Tap **Terminal** to return to the live session. Choose **Split** on a wide kiosk screen to keep the terminal beside Control, Goals, or Services. Under **More**, switch off **Type helper** for direct typing.
-- **Telegram** — Get approval notifications and voice briefs away from your desk.
-- **Local-First & Zero Repo Clutter**: Everything runs on your own machine with no vendor lock-in. Configs and artifacts live in `~/.rdc/` so RDC never dirties your repositories.
+- **Organize projects.** [Collections and workstreams](docs/human-guide.md#managing-projects--workstreams) let you work across related repositories. **Active** remembers your filter across layouts and reloads. Ask Control to **Brief me** for running Goals and live agent tabs.
+- **Review agent work.** Open a [Goal](docs/human-guide.md#goal-sessions-supervision--proof-artifacts) to follow reported plans, tool results and file changes. Review the diff and verification evidence before accepting.
+- **Read terminal history.** Switch from **Terminal** to [Log](docs/human-guide.md#read-and-search-terminal-history) to scroll, search and copy a snapshot. RDC uses structured agent output when available. **Go to bottom** fetches the latest text.
+- **Work from a phone or kiosk.** [Select text, send Ctrl shortcuts and review dictation](docs/human-guide.md#mobile-and-kiosk-terminal-controls). Use **Ctx** to [preview and organize attachments](docs/human-guide.md#manage-attachments). Wide kiosks can show a terminal beside Control, Goals or Services.
+- **Keep services running.** [Restarting RDC](docs/human-guide.md#starting-the-server) leaves project services running and reconnects surviving terminal relays. Use **Stop** in Services to shut down a service. One-off commands end on graceful shutdown.
+- **Get notified.** [Telegram](docs/human-guide.md#telegram-bot-integration) can deliver approvals and voice briefs while you’re away.
+- **Keep project settings local.** RDC stores project configuration under `~/.rdc/` so you can connect a repository without adding files to it.
 
 ---
 
 ## Quick Start
+
+Already running RDC? See [Update an existing installation](SETUP.md#update-an-existing-installation).
 
 ### 1. Install
 
@@ -112,12 +112,15 @@ See [docs/configuration.md](docs/configuration.md) for full auth, TLS, and proxy
 ```bash
 # Server
 rdc server start [-d] [--port 8420]     # Start server (foreground or daemon)
-rdc server status | restart | stop      # Inspect or manage running server
+rdc server status                       # Check the server
+rdc server restart                      # Reconnect surviving terminals and services
+rdc server stop                         # Stop RDC
 
 # Remote Access
 rdc remote enable --provider tailscale  # Private HTTPS via Tailscale Serve
 rdc remote enable --provider cloudflare # Cloudflare Tunnel + Caddy previews
-rdc remote status | disable             # Inspect or lock back to 127.0.0.1
+rdc remote status                       # Check remote access
+rdc remote disable                      # Return to local access
 
 # Collections
 rdc collections list [--all]            # Show IDs and counts. --all includes archived collections
@@ -129,14 +132,16 @@ rdc collections move my-project "My Client"
 rdc --version                           # Also available as rdc -V or rdc version
 rdc add . --collection "My Client"      # Use a collection name or ID
 rdc add <path> [-n name]                # Register a project
-rdc list | remove <name>                # List or unregister projects
+rdc list                                # List projects
+rdc remove <name>                       # Unregister a project
 rdc wrapper list                        # Check installed CLI agents (claude, codex, cursor)
 
 # Tokens & Secrets
 rdc token create <name> [--role admin]  # Create bearer token (admin | operator | viewer)
-rdc token list | revoke <id>            # Manage tokens (revoking cascades to paired devices)
+rdc token list                          # List tokens
+rdc token revoke <id>                   # Also revokes paired devices
 rdc config show                         # Display ~/.rdc/config.yml
-rdc config set-secret KEY VALUE         # Store secret in 0600 vault (age-encrypted if installed)
+rdc config set-secret KEY               # Enter the value at the hidden prompt
 ```
 
 Collection names are case-insensitive. If `rdc add -c` cannot find a collection,
@@ -194,6 +199,8 @@ Run the test suite with `uv run pytest -q` (and `pnpm --dir frontend run lint` f
 ## Documentation
 
 - [Project Site](https://dawalama.github.io/remote-dev-control/)
+- [Setup and upgrades](SETUP.md)
+- [AI Agent Guide](docs/ai-agent-guide.md)
 - [Human Guide](docs/human-guide.md)
 - [Configuration Reference](docs/configuration.md)
 - [MCP Setup](docs/mcp-setup.md)

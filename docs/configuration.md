@@ -15,7 +15,7 @@ server:
     key_file: null
 
 # LLM Providers
-# API keys should be stored in vault: rdc config set-secret KEY VALUE
+# API keys should be stored in vault: rdc config set-secret KEY
 providers:
   anthropic:
     type: anthropic
@@ -80,16 +80,13 @@ Authenticated `GET /stt/status` lists configured providers in priority order. It
 
 ## Secrets Vault
 
-API keys and sensitive values are stored encrypted in `~/.rdc/secrets.json`:
+Use **System Settings → API Keys** or run the command below with the key name. Enter the value at the hidden prompt. This keeps it out of the command history.
 
 ```bash
-# Store a secret
-rdc config set-secret ANTHROPIC_API_KEY sk-ant-...
-rdc config set-secret OPENAI_API_KEY sk-...
-rdc config set-secret X_BEARER_TOKEN ...
-
-# Secrets are automatically available to the server
+rdc config set-secret OPENAI_API_KEY
 ```
+
+RDC stores values in `~/.rdc/secrets.json`. Install `age` before saving keys for encryption at rest. Without `age`, the fallback uses reversible base64 encoding.
 
 ## Per-Project Configuration
 
@@ -112,7 +109,7 @@ Each registered project also stores runtime settings in the database:
 - **Agent settings & Routing Profile** — Provider overrides and multi-model tier routing (`balanced` / `max_quality` / `fast`)
 - **Stack profile** — Auto-detected language, framework, package manager
 
-Configure per-project settings via the dashboard (Project Settings) or CLI.
+Use **Project Settings → General** for collection assignment, **Profile** for the detected stack, **Terminal** for launch settings and **Actions** for services and commands. [Workstream Settings](human-guide.md#choose-the-right-settings) controls project links.
 
 ## Authentication
 
@@ -201,7 +198,7 @@ Routes are added and removed dynamically as processes start and stop.
 
 ### With Cloudflare Tunnel
 
-The recommended setup for remote access. See the [README](../README.md#remote-access-cloudflare-tunnel--caddy) for step-by-step setup.
+For Cloudflare setup options, run `rdc remote enable --help`. For private access from a phone, see the [Tailscale instructions](../README.md#3-connect-from-your-phone-recommended-tailscale).
 
 ```
 Internet → Cloudflare Tunnel → Caddy (:8888) → RDC (:8420) / Dev servers
