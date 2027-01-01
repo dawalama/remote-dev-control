@@ -7,7 +7,7 @@ from collections.abc import Iterator
 # Consume control strings (including hyperlinks and window titles) before CSI.
 # An incomplete sequence at the end of a streaming buffer is not printable text.
 _TOKEN = re.compile(
-    r"\x1b(?:[\]PX^_].*?(?:\x07|\x1b\\|\Z)|\[[0-?]*[ -/]*(?:[@-~]|\Z)|[ -/]*[@-~])"
+    r"\x1b(?:[\]PX^_].*?(?:\x07|\x1b\\|\Z)|\[[0-?]*[ -/]*(?:[@-~]|\Z)|[ -/]*[0-~])"
     r"|[\x00-\x1f\x7f]|[^\x00-\x1f\x7f]+", re.DOTALL
 )
 # Match whole UI rows, never keywords embedded in an answer or a command.
@@ -61,8 +61,8 @@ def _reading_lines(rows: list[list[str]]) -> Iterator[tuple[str, bool]]:
         if _BORDER.fullmatch(label):
             continue
         if label.startswith("│") and label.endswith("│") and label.count("│") == 2:
-            label = label[1:-1].strip()
-            line = label
+            line = label[1:-1].removeprefix(" ").rstrip()
+            label = line.strip()
         if len(label) <= 256 and _CONTROLS.fullmatch(label):
             continue
         yield line, False
@@ -94,23 +94,52 @@ def _concealed(args: list[str], hidden: bool) -> bool:
 
 
 def _render_rows(text: str, height: int) -> Iterator[list[list[str]]]:
-    rows: list[list[str]] = [[]]
-    y = x = top = 0
-    hidden = False
-    padding = len(text) * 2 + 1024
     height = max(1, min(height, 512))
+    rows: list[list[str]] = [[] for _ in range(height)]
+    history: list[list[str]] = []
+    y = x = 0
+    top, bottom = 0, height - 1
+    hidden = False
+    saved = (0, 0, False)
+    padding = len(text) * 2 + 1024
+
+    def scroll(count: int, *, reverse: bool = False):
+        # TUI agents keep a fixed footer while scrolling answers above it.
+        # Only lines leaving the region belong in the transcript.
+        count = min(count, bottom - top + 1)
+        blank = [[] for _ in range(count)]
+        if reverse:
+            rows[top:bottom + 1] = blank + rows[top:bottom + 1 - count]
+        else:
+            history.extend(line for line in rows[top:top + count] if line)
+            rows[top:bottom + 1] = rows[top + count:bottom + 1] + blank
+
     for match in _TOKEN.finditer(text.replace("\r\n", "\n")):
         token = match[0]
-        if token == "\n":
-            y += 1
-            top = max(top, y - height + 1)
-            x = 0
+        if token in ("\n", "\x1bD", "\x1bE"):
+            if y == bottom:
+                # Preserve ordinary blank lines, including inside code blocks.
+                history.append(rows.pop(top))
+                rows.insert(bottom, [])
+            else:
+                y = min(height - 1, y + 1)
+            if token != "\x1bD":
+                x = 0
+        elif token == "\x1bM":
+            if y == top:
+                scroll(1, reverse=True)
+            else:
+                y = max(0, y - 1)
         elif token == "\r":
             x = 0
         elif token == "\b":
             x = max(0, x - 1)
         elif token == "\t":
             x += 8 - x % 8
+        elif token in ("\x1b7", "\x1b[s"):
+            saved = (y, x, hidden)
+        elif token in ("\x1b8", "\x1b[u"):
+            y, x, hidden = saved
         elif token.startswith("\x1b["):
             op = token[-1]
             args = token[2:-1].split(";")
@@ -118,34 +147,72 @@ def _render_rows(text: str, height: int) -> Iterator[list[list[str]]]:
                 hidden = _concealed(args, hidden)
                 continue
             n = _distance(args[0])
-            if op in "CG":
-                x = x + n if op == "C" else n - 1
+            if op in "hl" and args[0] in ("?47", "?1047", "?1049"):
+                yield history + rows
+                history = []
+                rows = [[] for _ in range(height)]
+                top, bottom = 0, height - 1
+                y = x = 0
+            elif op == "r":
+                start = n - 1
+                end = _distance(args[1]) - 1 if len(args) > 1 and args[1] else height - 1
+                if start < end < height:
+                    top, bottom = start, end
+                    x = y = 0
+            elif op in "ST":
+                scroll(n, reverse=op == "T")
+            elif op in "LM" and top <= y <= bottom:
+                count = min(n, bottom - y + 1)
+                blank = [[] for _ in range(count)]
+                if op == "L":
+                    rows[y:bottom + 1] = blank + rows[y:bottom + 1 - count]
+                else:
+                    rows[y:bottom + 1] = rows[y + count:bottom + 1] + blank
+                x = 0
+            elif op in "CG`a":
+                x = x + n if op in "Ca" else n - 1
             elif op == "D":
                 x = max(0, x - n)
-            elif op in "AB":
-                y = max(top, y - n) if op == "A" else min(top + height - 1, y + n)
+            elif op in "ABEFed":
+                if op == "d":
+                    y = min(n, height) - 1
+                elif op in "AF":
+                    y = max(top if y >= top else 0, y - n)
+                else:
+                    y = min(bottom if y <= bottom else height - 1, y + n)
+                if op in "EF":
+                    x = 0
             elif op in "Hf":
-                y = top + min(n, height) - 1
+                y = min(n, height) - 1
                 x = _distance(args[1]) - 1 if len(args) > 1 else 0
-            elif op == "J" and (args[0] == "2" or (args[0] in ("", "0") and y == top and x == 0)):
-                # A clear starts a new frame, not a new transcript.
-                yield rows
-                rows = []
-                y -= top
-                top = 0
-            elif op in "KJ" and y < len(rows):
+            elif op == "J" and (args[0] == "2" or (args[0] in ("", "0") and y == 0 and x == 0)):
+                yield history + rows
+                history = []
+                rows = [[] for _ in range(height)]
+            elif op == "P":
+                del rows[y][x:x + n]
+            elif op == "@" and x < len(rows[y]):
+                count = min(n, padding)
+                rows[y][x:x] = [" "] * count
+                padding -= count
+            elif op == "X" and x < len(rows[y]):
+                count = min(n, len(rows[y]) - x)
+                rows[y][x:x + count] = [" "] * count
+            elif op in "KJ":
                 if args[0] == "2" and op == "K":
                     rows[y].clear()
                 elif args[0] in ("", "0"):
                     del rows[y][x:]
                     if op == "J":
-                        del rows[y + 1:]
-                elif args[0] == "1" and op == "K":
+                        for line in rows[y + 1:]:
+                            line.clear()
+                elif args[0] == "1":
                     count = min(x + 1, len(rows[y]))
                     rows[y][:count] = [" "] * count
+                    if op == "J":
+                        for line in rows[:y]:
+                            line.clear()
         elif token[0] >= " " and token != "\x7f":
-            if y >= len(rows):
-                rows.extend([] for _ in range(y - len(rows) + 1))
             row = rows[y]
             if x > len(row):
                 gap = min(x - len(row), padding)
@@ -171,7 +238,7 @@ def _render_rows(text: str, height: int) -> Iterator[list[list[str]]]:
                 else:
                     row[x:x + width] = [char] if width == 1 else [char, ""]
                 x += width
-    yield rows
+    yield history + rows
 
 
 def _clean_frame(rows: list[list[str]]) -> list[str]:
@@ -204,6 +271,7 @@ def _clean_frame(rows: list[list[str]]) -> list[str]:
 
 
 def clean_terminal_log(text: str, height: int = 24) -> str:
+    height = max(1, min(height, 512))
     transcript: list[str] = []
     for rows in _render_rows(text, height):
         frame = _clean_frame(rows)

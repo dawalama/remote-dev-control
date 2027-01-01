@@ -2,10 +2,10 @@ import type { IBuffer } from "@xterm/xterm"
 
 // Read resolved cells, never raw repaint instructions. A trimmed soft wrap
 // would turn "the " + "guide" into "theguide".
-function* readLines(buffer: IBuffer) {
+function* readLines(buffer: IBuffer, start = 0, endRow = buffer.length) {
   const cell = buffer.getNullCell()
   let line = ""
-  for (let row = 0; row < buffer.length; row++) {
+  for (let row = start; row < endRow; row++) {
     const current = buffer.getLine(row)
     if (!current) continue
     const next = buffer.getLine(row + 1)
@@ -44,10 +44,10 @@ export function readSelectionSnapshot(buffer: IBuffer) {
 
 export type SelectionReader = () => ReturnType<typeof readSelectionSnapshot>
 
-export function readTerminalLog(buffer: IBuffer): string {
+export function readTerminalLog(buffer: IBuffer, start = 0, end = buffer.length): string {
   const lines: string[] = []
   let fence = ""
-  for (const line of readLines(buffer)) {
+  for (const line of readLines(buffer, start, end)) {
     let text = line.text
     let label = text.trim()
     if (fence || /^(?:```|~~~)/.test(label)) {
@@ -68,7 +68,8 @@ export function readTerminalLog(buffer: IBuffer): string {
       continue
     }
     if (/^│[^│]*│$/.test(label)) {
-      text = label = label.slice(1, -1).trim()
+      text = label.slice(1, -1).replace(/^ /, "").trimEnd()
+      label = text.trim()
     }
     if (!label) {
       if (lines.length && lines.at(-1)) lines.push("")

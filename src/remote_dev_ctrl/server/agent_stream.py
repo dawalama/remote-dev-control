@@ -104,7 +104,7 @@ def _parse_claude_obj(obj: dict[str, Any]) -> tuple[list[NormalizedAgentEvent], 
                                 event_type="session.agent_message",
                                 data={
                                     "provider": "claude",
-                                    "text": _truncate(text, MAX_MESSAGE_CHARS),
+                                    "text": text,
                                 },
                                 step_label="Responding",
                             )
@@ -196,7 +196,15 @@ def _parse_codex_obj(obj: dict[str, Any]) -> tuple[list[NormalizedAgentEvent], s
     final_text: str | None = None
     ev_type = obj.get("type")
 
-    if ev_type in ("item.started", "item.completed"):
+    if ev_type in ("error", "turn.failed"):
+        error = obj.get("error")
+        message = error.get("message") if isinstance(error, dict) else obj.get("message")
+        if isinstance(message, str) and message.strip():
+            events.append(NormalizedAgentEvent("session.agent_error", {
+                "provider": "codex", "text": _truncate(message, MAX_MESSAGE_CHARS),
+            }))
+
+    if ev_type in ("item.started", "item.updated", "item.completed"):
         item = obj.get("item")
         if not isinstance(item, dict):
             return events, final_text
@@ -212,7 +220,7 @@ def _parse_codex_obj(obj: dict[str, Any]) -> tuple[list[NormalizedAgentEvent], s
                         event_type="session.agent_message",
                         data={
                             "provider": "codex",
-                            "text": _truncate(text, MAX_MESSAGE_CHARS),
+                            "text": text,
                         },
                         step_label="Responding",
                     )
@@ -232,7 +240,30 @@ def _parse_codex_obj(obj: dict[str, Any]) -> tuple[list[NormalizedAgentEvent], s
                     )
                 )
 
-        elif itype == "command_execution":
+        elif itype == "todo_list" and isinstance(item.get("items"), list):
+            steps = [
+                ("[x] " if step.get("completed") else "[ ] ") + step["text"].strip()
+                for step in item["items"]
+                if isinstance(step, dict) and isinstance(step.get("text"), str)
+            ]
+            if steps:
+                events.append(NormalizedAgentEvent("session.agent_plan", {
+                    "provider": "codex", "text": _truncate("\n".join(steps), MAX_MESSAGE_CHARS),
+                }, "Updating plan"))
+
+        elif itype in ("mcp_tool_call", "web_search") and ev_type != "item.updated":
+            name = item.get("tool") if itype == "mcp_tool_call" else "Web search"
+            data = {
+                "provider": "codex", "tool": str(name or "Tool"), "tool_use_id": item_id,
+                "summary": _truncate(str(item.get("query") or item.get("server") or ""), MAX_TOOL_SUMMARY_CHARS),
+            }
+            if ev_type == "item.started":
+                events.append(NormalizedAgentEvent("session.tool_use", data, "Using " + data["tool"]))
+            else:
+                data["is_error"] = item.get("status") == "failed" or bool(item.get("error"))
+                events.append(NormalizedAgentEvent("session.tool_result", data))
+
+        elif itype == "command_execution" and ev_type != "item.updated":
             cmd = _truncate(str(item.get("command") or ""), MAX_TOOL_SUMMARY_CHARS)
             if ev_type == "item.started":
                 events.append(
@@ -324,7 +355,7 @@ def parse_stream_line(line: str) -> tuple[list[NormalizedAgentEvent], str | None
     if isinstance(ev_type, str):
         if ev_type in ("assistant", "user", "result", "system"):
             return _parse_claude_obj(obj)
-        if ev_type.startswith(("item.", "turn.", "thread.")):
+        if ev_type == "error" or ev_type.startswith(("item.", "turn.", "thread.")):
             return _parse_codex_obj(obj)
 
     return [], None
@@ -343,6 +374,8 @@ class AgentStreamParser:
 
     def __init__(self) -> None:
         self._pending: str = ""
+        self._replaying_final = False
+        self._saw_events = False
         self.last_final_result: str | None = None
         self.live_step_label: str | None = None
         # agy step_update coalescing state
@@ -371,7 +404,7 @@ class AgentStreamParser:
         return [
             NormalizedAgentEvent(
                 event_type="session.agent_message",
-                data={"provider": "agy", "text": _truncate(text, MAX_MESSAGE_CHARS)},
+                data={"provider": "agy", "text": text},
                 step_label="Responding",
             )
         ]
@@ -535,7 +568,7 @@ class AgentStreamParser:
                 if final_text:
                     self.last_final_result = final_text
                 return parsed
-            if ev_type.startswith(("item.", "turn.", "thread.")):
+            if ev_type == "error" or ev_type.startswith(("item.", "turn.", "thread.")):
                 parsed, final_text = _parse_codex_obj(obj)
                 if final_text:
                     self.last_final_result = final_text
@@ -559,9 +592,19 @@ class AgentStreamParser:
 
         emitted: list[NormalizedAgentEvent] = []
         for line in lines:
-            parsed = self._parse_line_stateful(line)
-            if parsed:
-                emitted.extend(parsed)
+            # The goal wrapper replays its captured output for final-report
+            # extraction. It is not a second run of the same tools.
+            if line == "__RDC_FINAL_BEGIN__":
+                self._replaying_final = self._saw_events
+                continue
+            if line == "__RDC_FINAL_END__":
+                self._replaying_final = False
+                continue
+            if not self._replaying_final:
+                parsed = self._parse_line_stateful(line)
+                if parsed:
+                    self._saw_events = True
+                    emitted.extend(parsed)
         return emitted
 
     def flush(self) -> list[NormalizedAgentEvent]:

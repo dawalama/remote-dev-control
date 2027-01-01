@@ -1,3 +1,4 @@
+import { LogReader } from "@/components/log-reader"
 import { useRef, useState } from "react"
 import ReactMarkdown from "react-markdown"
 import remarkGfm from "remark-gfm"
@@ -125,12 +126,7 @@ export function SessionViewer({
   const [selectedTab, setSelectedTab] = useState<"artifact" | "summary" | "timeline" | "log" | null>(null)
   const tab: "artifact" | "summary" | "timeline" | "log" =
     selectedTab ?? (session && ["running", "waiting", "pending"].includes(session.status) ? "timeline" : "artifact")
-  const setTab = (next: "artifact" | "summary" | "timeline" | "log") => {
-    setSelectedTab(next)
-    if (next === "log" && log === null) {
-      void loadLog()
-    }
-  }
+  const setTab = setSelectedTab
   const [artifact, setArtifact] = useState<{ source: string; html: string } | null>(null)
   const [gitStatus, setGitStatus] = useState<SessionGitStatus | null>(null)
   const [showCommitBox, setShowCommitBox] = useState(false)
@@ -142,7 +138,6 @@ export function SessionViewer({
   const [showReviewTools, setShowReviewTools] = useState(false)
   const [showTerminal, setShowTerminal] = useState(false)
   const [events, setEvents] = useState<SessionEvent[] | null>(null)
-  const [log, setLog] = useState<string | null>(null)
   const [connected, setConnected] = useState(false)
   const [confirmCancel, setConfirmCancel] = useState(false)
   const [confirmDiscard, setConfirmDiscard] = useState(false)
@@ -191,8 +186,6 @@ export function SessionViewer({
   pinnedRunRef.current = pinnedRun
   const sessionStatusRef = useRef<string | null>(null)
   sessionStatusRef.current = session?.status ?? null
-  const tabRef = useRef(tab)
-  tabRef.current = tab
   const hasArtifactRef = useRef(false)
   hasArtifactRef.current = Boolean(artifact)
   const redrawRef = useRef<() => void>(() => {})
@@ -228,9 +221,6 @@ export function SessionViewer({
       if (isLive) {
         void loadSession()
         void loadEvents()
-        if (tabRef.current === "log") {
-          void loadLog()
-        }
         if (tick % 3 === 0) {
           void loadSupervision()
           void loadGitStatus()
@@ -377,13 +367,6 @@ export function SessionViewer({
       const data = await GET<SessionEvent[]>(`/sessions/${sessionId}/events?limit=100`)
       setEvents(data ?? [])
     } catch { setEvents([]) }
-  }
-
-  const loadLog = async () => {
-    try {
-      const data = await GET<{ log: string | null }>(`/sessions/${sessionId}/log?tail=500`)
-      setLog(data?.log || "No log available.")
-    } catch { setLog("Failed to load log.") }
   }
 
   const submitSteer = async () => {
@@ -1035,7 +1018,7 @@ export function SessionViewer({
             {session.status === "failed" ? "✕ Session Failed" : "⚠ Blocker Detected"}
           </span>
           <span className="flex-1 text-gray-200">
-            {activeBlocker || session.output_summary || "Open the raw log for details, then retry when ready."}
+            {activeBlocker || session.output_summary || "Open the log for details, then retry when ready."}
           </span>
           {gitStatus?.dirty && (
             <button
@@ -1424,13 +1407,13 @@ export function SessionViewer({
           </div>
 
           <div className="flex-shrink-0 border-t border-gray-700 bg-gray-800">
-            <SessionTabs sessionId={sessionId} tab={tab} setTab={setTab} artifact={artifact} events={events} log={log} session={session} evidence={evidence} loadSupervision={loadSupervision}
-              loadEvents={loadEvents} loadLog={loadLog} compact activeRun={activeRun} runCount={runCount} activeFollowup={activeFollowup} runDiff={runDiff} onSelectRun={selectRun} />
+            <SessionTabs sessionId={sessionId} tab={tab} setTab={setTab} artifact={artifact} events={events} session={session} evidence={evidence} loadSupervision={loadSupervision}
+              loadEvents={loadEvents} compact activeRun={activeRun} runCount={runCount} activeFollowup={activeFollowup} runDiff={runDiff} onSelectRun={selectRun} />
           </div>
         </>
       ) : (
-        <SessionTabs sessionId={sessionId} tab={tab} setTab={setTab} artifact={artifact} events={events} log={log} session={session} evidence={evidence} loadSupervision={loadSupervision}
-          loadEvents={loadEvents} loadLog={loadLog} activeRun={activeRun} runCount={runCount} activeFollowup={activeFollowup} runDiff={runDiff} onSelectRun={selectRun} />
+        <SessionTabs sessionId={sessionId} tab={tab} setTab={setTab} artifact={artifact} events={events} session={session} evidence={evidence} loadSupervision={loadSupervision}
+          loadEvents={loadEvents} activeRun={activeRun} runCount={runCount} activeFollowup={activeFollowup} runDiff={runDiff} onSelectRun={selectRun} />
       )}
 
       {/* 5. Bottom Contextual Next Steps Dock (1-Click Chips + Compact Follow-up Input) */}
@@ -1669,7 +1652,7 @@ function RunChanges({ instruction, files, compact }: { instruction: string; file
 // ── Tabbed content (used both as compact strip and full view) ──
 
 function SessionTabs({
-  sessionId, tab, setTab, artifact, events, log, session, evidence, loadSupervision, loadEvents, loadLog, compact,
+  sessionId, tab, setTab, artifact, events, session, evidence, loadSupervision, loadEvents, compact,
   activeRun = 0, runCount = 1, activeFollowup = null, runDiff = null, onSelectRun,
 }: {
   sessionId: string
@@ -1677,12 +1660,10 @@ function SessionTabs({
   setTab: (t: "artifact" | "summary" | "timeline" | "log") => void
   artifact: { source: string; html: string } | null
   events: SessionEvent[] | null
-  log: string | null
   session: SessionData
   evidence: SessionEvidence[]
   loadSupervision: () => Promise<void>
   loadEvents: () => void
-  loadLog: () => void
   compact?: boolean
   activeRun?: number
   runCount?: number
@@ -1701,7 +1682,6 @@ function SessionTabs({
             onClick={() => {
               setTab(t)
               if (t === "timeline" && events === null) loadEvents()
-              if (t === "log" && log === null) loadLog()
             }}
             className={`min-h-10 px-3 text-sm font-medium border-b-2 transition-colors ${
               tab === t ? "border-blue-500 text-white" : "border-transparent text-gray-500 hover:text-gray-300"
@@ -1757,7 +1737,8 @@ function SessionTabs({
 
       {/* Content */}
       <div className={
-        tab === "artifact" && showingFollowup && !compact
+        tab === "log" ? (compact ? "flex h-[35dvh] flex-col" : "flex min-h-0 flex-1 flex-col")
+          : tab === "artifact" && showingFollowup && !compact
           ? "flex min-h-0 flex-1 flex-col overflow-hidden"
           : `overflow-y-auto ${tab === "artifact" && !compact ? "flex min-h-0 flex-1 flex-col" : `px-3 py-2 ${compact ? "max-h-36" : "min-h-0 flex-1"}`}`
       }>
@@ -1783,7 +1764,7 @@ function SessionTabs({
         {tab === "summary" && (
           <div className="mx-auto max-w-4xl space-y-5 py-2 text-xs">
             <section><div className="mb-1 text-[10px] font-medium uppercase tracking-wide text-gray-500">Requested outcome</div><div className="whitespace-pre-wrap text-gray-200">{session.goal || session.description}</div></section>
-            <section className="rounded-lg border border-gray-700 bg-gray-900 p-4"><div className="mb-2 text-[10px] font-medium uppercase tracking-wide text-gray-500">Result</div><MarkdownText content={session.output_summary || (["running", "waiting", "pending"].includes(session.status) ? "Session in progress…" : "The agent did not record a concise outcome. Review the evidence below; use the raw log only for debugging.")} /></section>
+            <section className="rounded-lg border border-gray-700 bg-gray-900 p-4"><div className="mb-2 text-[10px] font-medium uppercase tracking-wide text-gray-500">Result</div><MarkdownText content={session.output_summary || (["running", "waiting", "pending"].includes(session.status) ? "Session in progress…" : "The agent did not record a concise outcome. Review the evidence below; check the activity log for details.")} /></section>
             <EvidenceSummary sessionId={sessionId} evidence={evidence} reviewMode={session.review_mode} onChanged={loadSupervision} />
           </div>
         )}
@@ -1798,11 +1779,25 @@ function SessionTabs({
         )}
 
         {tab === "log" && (
-          <div className="space-y-2"><p className="text-[10px] text-gray-500">Raw agent transcript for debugging. The readable outcome is under Summary.</p><pre className="whitespace-pre-wrap rounded bg-gray-950 p-3 font-mono text-[10px] text-gray-400">{log === null ? "Loading..." : log}</pre></div>
+          <GoalActivityLog sessionId={sessionId} status={session.status} />
         )}
       </div>
     </div>
   )
+}
+
+export function GoalActivityLog({ sessionId, status }: { sessionId: string; status: SessionStatusValue }) {
+  const running = ["pending", "running", "waiting", "verifying"].includes(status)
+  return <LogReader key={`${sessionId}-${running}`} label="Goal activity"
+    refreshMs={running ? 5000 : undefined}
+    empty={running ? "Waiting for agent activity…" : "No recorded activity."}
+    read={async (_before, signal) => {
+      const data = await api<{ log: string | null }>(
+        `/sessions/${encodeURIComponent(sessionId)}/log?activity=true`, { signal },
+      )
+      return { text: data.log ?? "" }
+    }}
+  />
 }
 
 function MarkdownText({ content }: { content: string }) {

@@ -21,6 +21,7 @@ Architecture:
 """
 
 import asyncio
+import codecs
 import enum
 import json
 import logging
@@ -235,6 +236,27 @@ class Session:
     handoff_brief: Optional[str] = None
 
 
+def _unread_output(term, buf: bytes, total: int, previous: int) -> bytes:
+    """Recover bursts that would otherwise fall out of the rolling PTY buffer."""
+    unread = total - previous
+    if unread <= 0:
+        return b""
+    history = getattr(term, "history", None)
+    if len(buf) < unread and history is not None:
+        try:
+            fd = history.fileno()
+            # A reattached relay may have an older history origin. Never guess
+            # offsets or allocate an unbounded amount on the monitor loop.
+            if os.fstat(fd).st_size == total:
+                count = min(unread, 4 * 1024 * 1024)
+                data = os.pread(fd, count, total - count)
+                if len(data) == count and data.endswith(buf):
+                    return data
+        except (OSError, ValueError):
+            pass  # History may have closed while the terminal was stopping.
+    return buf[-unread:]
+
+
 class SessionManager:
     """Manages agent sessions — creation, monitoring, event logging, and lifecycle."""
 
@@ -285,6 +307,29 @@ class SessionManager:
             }
             for r in rows
         ]
+
+    def get_activity_log(self, session_id: str) -> str:
+        """Read the whole goal, including prior turns, before the final log exists."""
+        from .agent_activity import render_activity
+        from .agent_stream import NormalizedAgentEvent
+
+        rows = self._db().execute(
+            """SELECT type, data FROM events WHERE mission_id = ?
+               AND type IN ('session.agent_message', 'session.agent_plan', 'session.agent_error',
+                            'session.tool_use', 'session.tool_result', 'session.file_change',
+                            'session.waiting_for_input', 'session.agent_exited')
+               ORDER BY timestamp, rowid""",
+            (session_id,),
+        )
+        events = []
+        for row in rows:
+            try:
+                data = json.loads(row["data"] or "{}")
+            except ValueError:
+                continue
+            if isinstance(data, dict):
+                events.append(NormalizedAgentEvent(row["type"], data))
+        return render_activity(events)
 
     def request_approval(self, session: Session, summary: str, terminal_id: str) -> str:
         """Create one durable pending approval for a detected terminal prompt."""
@@ -703,6 +748,7 @@ class SessionManager:
         output_seen = False  # Don't check completion until agent has produced output
         last_event_type: Optional[str] = None
         stream_parser = AgentStreamParser()
+        decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
 
         try:
             while session.status in (SessionStatus.RUNNING, SessionStatus.WAITING):
@@ -736,11 +782,10 @@ class SessionManager:
                     if not active_terms and session.status in (SessionStatus.RUNNING, SessionStatus.WAITING):
                         buf = bytes(term._output_buffer)
                         total = max(getattr(term, "_total_bytes", len(buf)), len(buf))
-                        unread = total - last_total
-                        if unread > 0 and buf:
-                            tail_chunk = strip_ansi(buf[-min(unread, len(buf)):].decode("utf-8", errors="replace"))
-                            self._emit_stream_events(session, stream_parser.feed(tail_chunk))
-                            self._emit_stream_events(session, stream_parser.flush())
+                        remaining = _unread_output(term, buf, total, last_total)
+                        tail_chunk = strip_ansi(decoder.decode(remaining, final=True))
+                        self._emit_stream_events(session, stream_parser.feed(tail_chunk))
+                        self._emit_stream_events(session, stream_parser.flush())
                         terminal_text = strip_ansi(buf.decode("utf-8", errors="replace"))
                         exit_match = _EXIT_SIGNAL_RE.search(terminal_text)
                         exit_code = int(exit_match.group(1)) if exit_match else None
@@ -791,10 +836,10 @@ class SessionManager:
 
                     idle_count = 0
                     output_seen = True
-                    chunk_bytes = buf[-min(new_bytes, len(buf)):]
+                    chunk_bytes = _unread_output(term, buf, total, last_total)
                     last_total = total
                     self._last_output_pos[pos_key] = total
-                    text = strip_ansi(chunk_bytes.decode("utf-8", errors="replace"))
+                    text = strip_ansi(decoder.decode(chunk_bytes))
 
                     # Parse structured NDJSON events (Claude stream-json / Codex --json / agy)
                     parsed_events = stream_parser.feed(text)

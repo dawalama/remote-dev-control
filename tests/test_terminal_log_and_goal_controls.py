@@ -215,3 +215,34 @@ def test_log_concealment_respects_sgr_resets_and_color_arguments():
     raw = "a\x1b[8mtest\x1b[38;2;0;28;0m界\x1b[28mb\x1b[38;5;8mc"
     assert _clean_terminal_log(raw) == "a      bc"
     assert _clean_terminal_log("\x1b[1;8mhidden\x1b[mvisible") == "      visible"
+
+
+def test_log_preserves_lines_scrolled_out_by_terminal_app():
+    raw = "first\r\nsecond\r\nthird\x1b[S\x1b[3;1Hfourth"
+    assert _clean_terminal_log(raw, height=3) == "first\nsecond\nthird\nfourth"
+    raw = "one\r\ntwo\r\nfooter\x1b[1;2r\x1b[2;1H\nthree\x1b[r"
+    assert _clean_terminal_log(raw, height=3) == "one\ntwo\nthree\nfooter"
+
+
+def test_log_cursor_save_restore_and_relative_moves():
+    raw = "summary\x1b7\x1b[3;1Hesc to cancel\x1b8 continues"
+    assert _clean_terminal_log(raw, height=3) == "summary continues"
+    raw = "first\x1b[s\x1b[3d\rthird\x1b[u!\x1b[Esecond"
+    assert _clean_terminal_log(raw) == "first!\nsecond\nthird"
+
+
+def test_log_alternate_screen_keeps_both_transcripts():
+    raw = "shell\x1b[?1049h\x1b[Hanswer\x1b[?1049l\r\nnext"
+    assert _clean_terminal_log(raw) == "shell\n\nanswer\n\nnext"
+
+
+def test_log_character_and_line_edits():
+    assert _clean_terminal_log("aXXbc\x1b[2G\x1b[2P") == "abc"
+    assert _clean_terminal_log("ac\x1b[2G\x1b[@b") == "abc"
+    assert _clean_terminal_log("first\r\nthird\x1b[2;1H\x1b[Lsecond") == "first\nsecond\nthird"
+    assert _clean_terminal_log("first\r\nold\r\nlast\x1b[2;1H\x1b[M") == "first\nlast"
+
+
+def test_log_preserves_indentation_in_framed_text():
+    raw = "│ Result       │\r\n│   nested     │\r\n│     item     │"
+    assert _clean_terminal_log(raw) == "Result\n  nested\n    item"

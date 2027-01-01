@@ -7416,7 +7416,9 @@ async def get_terminal(session_id: str):
 
 
 @app.get("/terminals/{session_id}/output")
-async def get_terminal_output(session_id: str, max_bytes: int = 512_000, before: int | None = None):
+async def get_terminal_output(
+    session_id: str, max_bytes: int = 512_000, before: int | None = None, render: str = "text",
+):
     """Read a page of the transcript. The previous page ends at start_byte."""
     from .terminal import get_terminal_manager
     from .terminal_history import read_page
@@ -7439,18 +7441,36 @@ async def get_terminal_output(session_id: str, max_bytes: int = 512_000, before:
         raw = replay[start:end]
 
     height = session.rows
-    cache = session._log_cache
-    if cache and cache[:3] == (start, end, height):
-        clean = cache[3]
+    source = "text"
+    decoded = raw.decode("utf-8", errors="ignore")
+    if render in ("auto", "xterm"):
+        from .agent_activity import stream_activity
+        activity = None
+        if render == "auto" and "{" in decoded:
+            command = session.command or ""
+            expected = "stream-json" in command or ("codex exec" in command and "--json" in command)
+            activity = await asyncio.to_thread(stream_activity, decoded, expected)
+        if activity is not None:
+            source, clean = "agent", activity
+        else:
+            source, clean = "xterm", decoded
     else:
-        clean = await asyncio.to_thread(_clean_terminal_log, raw.decode("utf-8", errors="ignore"), height)
-        if before is None:
-            session._log_cache = (start, end, height, clean)
+        # Older clients expect a ready-to-display text response.
+        cache = session._log_cache
+        if cache and cache[:3] == (start, end, height):
+            clean = cache[3]
+        else:
+            clean = await asyncio.to_thread(_clean_terminal_log, decoded, height)
+            if before is None:
+                session._log_cache = (start, end, height, clean)
     return {
         "id": session.id,
         "status": session.status.value,
         "total_bytes": total,
         "start_byte": start,
+        "source": source,
+        "cols": session.cols,
+        "rows": height,
         "truncated": start > 0,
         "partial": session.history_partial,
         "output": clean,
@@ -10867,14 +10887,25 @@ async def get_session(session_id: str):
 
 
 @app.get("/sessions/{session_id}/log")
-async def get_session_log(session_id: str, tail: int = 200):
-    """Get the session's terminal output log."""
+async def get_session_log(session_id: str, tail: int = 200, activity: bool = False):
+    """Prefer durable goal events when requested, with saved output for older runs."""
     from .config import get_rdc_home
+    if activity:
+        from .session_manager import get_session_manager
+        log = get_session_manager().get_activity_log(session_id)
+        if log:
+            return {"log": log, "source": "activity"}
+
     log_file = get_rdc_home() / "sessions" / f"{session_id}.log"
     if not log_file.exists():
         return {"log": None, "message": "No log file found for this session."}
     try:
         content = log_file.read_text(errors="replace")
+        if activity:
+            from .agent_activity import stream_activity
+            log = await asyncio.to_thread(stream_activity, content)
+            if log is not None:
+                return {"log": log, "source": "activity"}
         # Strip ANSI escape codes + control chars for readability
         from .utils import strip_ansi
         content = strip_ansi(content)
@@ -10885,7 +10916,7 @@ async def get_session_log(session_id: str, tail: int = 200):
         content = re.sub(r"\n{3,}", "\n\n", content)
         # Return tail lines
         lines = content.split("\n")
-        if len(lines) > tail:
+        if not activity and len(lines) > tail:
             lines = lines[-tail:]
         return {"log": "\n".join(lines), "lines": len(lines), "total_lines": len(content.split("\n"))}
     except Exception as e:
