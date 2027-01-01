@@ -1,3 +1,5 @@
+import { TerminalSelect } from "@/features/terminal/terminal-select"
+import type { SelectionReader } from "@/features/terminal/read-terminal-log"
 import { useState, useCallback, useRef } from "react"
 import { stripAnsi } from "@/lib/utils"
 import { useStateStore } from "@/stores/state-store"
@@ -24,6 +26,7 @@ export function EmbeddedTerminal({ onOpenContext }: { onOpenContext: () => void 
   const mode = useTerminalStore((s) => s.mode)
   const setMode = useTerminalStore((s) => s.setMode)
   const toast = useUIStore((s) => s.toast)
+  const selectionRef = useRef<SelectionReader | null>(null)
   const readLogRef = useRef<(() => string) | null>(null)
   const [showLog, setShowLog] = useState(false)
   const [connected, setConnected] = useState(false)
@@ -206,6 +209,9 @@ export function EmbeddedTerminal({ onOpenContext }: { onOpenContext: () => void 
         onModeChange={setMode}
       >
         <TerminalViewToggle showLog={showLog} onChange={setShowLog} />
+        {!showLog && <TerminalSelect key={showingTerminalId} reader={selectionRef}
+          className="btn-touch min-h-11 rounded-lg bg-gray-700 px-3 text-sm text-gray-200"
+        />}
       </TerminalToolbar>
       {isWaiting && (
         <div className="px-3 py-1 bg-yellow-900/60 flex items-center gap-2 flex-shrink-0">
@@ -219,6 +225,7 @@ export function EmbeddedTerminal({ onOpenContext }: { onOpenContext: () => void 
       >
         {/* Always render TerminalView to show buffered output */}
         <TerminalView
+          selectionRef={selectionRef}
           readLogRef={readLogRef}
           key={showingTerminalId}
           sessionId={showingTerminalId}

@@ -569,6 +569,9 @@
 
 /* Keep embedded browsers from autosizing text after xterm measures its grid. */
 pre.terminal-log {
+  -webkit-user-select: text;
+  user-select: text;
+  -webkit-touch-callout: default;
   font-family: "JetBrains Mono", monospace;
   font-size: 14px;
   line-height: 1.6;

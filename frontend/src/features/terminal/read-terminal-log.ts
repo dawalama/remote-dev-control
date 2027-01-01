@@ -2,11 +2,9 @@ import type { IBuffer } from "@xterm/xterm"
 
 // Read resolved cells, never raw repaint instructions. A trimmed soft wrap
 // would turn "the " + "guide" into "theguide".
-export function readTerminalLog(buffer: IBuffer): string {
-  const lines: string[] = []
+function* readLines(buffer: IBuffer) {
   const cell = buffer.getNullCell()
   let line = ""
-  let fence = ""
   for (let row = 0; row < buffer.length; row++) {
     const current = buffer.getLine(row)
     if (!current) continue
@@ -22,8 +20,35 @@ export function readTerminalLog(buffer: IBuffer): string {
     }
     if (next?.isWrapped) continue
 
-    let text = line.trimEnd()
+    yield { text: line.trimEnd(), row }
     line = ""
+  }
+}
+
+// Preserve prompts, indentation and blank lines exactly as displayed. Unlike
+// Log, selection must also include UI text the user may want to copy.
+export function readSelectionSnapshot(buffer: IBuffer) {
+  const lines: string[] = []
+  let start = 0
+  for (const { text, row } of readLines(buffer)) {
+    lines.push(text)
+    if (row < buffer.viewportY) start++
+  }
+  const before = lines.slice(0, start).join("\n")
+  return {
+    before: start ? before + "\n" : "",
+    current: lines.slice(start).join("\n").trimEnd(),
+    atBottom: buffer.viewportY === buffer.baseY,
+  }
+}
+
+export type SelectionReader = () => ReturnType<typeof readSelectionSnapshot>
+
+export function readTerminalLog(buffer: IBuffer): string {
+  const lines: string[] = []
+  let fence = ""
+  for (const line of readLines(buffer)) {
+    let text = line.text
     let label = text.trim()
     if (fence || /^(?:```|~~~)/.test(label)) {
       lines.push(text)

@@ -1,4 +1,4 @@
-import { readTerminalLog } from "./read-terminal-log"
+import { readTerminalLog, readSelectionSnapshot, type SelectionReader } from "./read-terminal-log"
 import { describeTerminalTab } from "./terminal-label"
 import { useStateStore } from "@/stores/state-store"
 import { scrollTarget } from "./scroll-target"
@@ -52,6 +52,7 @@ const XTERM_THEME = {
 }
 
 interface TerminalViewProps {
+  selectionRef?: React.RefObject<SelectionReader | null>
   readLogRef?: React.RefObject<(() => string) | null>
   sessionId: string
   project: string
@@ -99,6 +100,7 @@ function KioskTerminal(props: TerminalViewProps) {
 
 function TerminalSession({
   readLogRef,
+  selectionRef,
   touchInput,
   openInputRef,
   onDisconnect,
@@ -383,6 +385,7 @@ function TerminalSession({
     term.open(containerRef.current)
 
     termRef.current = term
+    if (selectionRef) selectionRef.current = () => readSelectionSnapshot(term.buffer.active)
     if (readLogRef) readLogRef.current = () => readTerminalLog(term.buffer.active)
     fitRef.current = fitAddon
     serializeRef.current = serializeAddon
@@ -506,6 +509,7 @@ function TerminalSession({
       screenEl.removeEventListener("touchstart", onTouchStart, true)
       screenEl.removeEventListener("touchmove", onTouchMove, true)
       if (readLogRef) readLogRef.current = null
+      if (selectionRef) selectionRef.current = null
       term.dispose()
       termRef.current = null
       fitRef.current = null

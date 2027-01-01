@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import xterm from "@xterm/xterm"
-import { readTerminalLog } from "../src/features/terminal/read-terminal-log.ts"
+import { readSelectionSnapshot, readTerminalLog } from "../src/features/terminal/read-terminal-log.ts"
 
 async function render(input, cols = 60, rows = 10) {
   const terminal = new xterm.Terminal({ cols, rows })
@@ -48,4 +48,22 @@ test("drops only the padding before a wide wrap", async () => {
 test("keeps explanatory prose and masks concealed cells", async () => {
   assert.equal(await render("Enter to confirm your changes."), "Enter to confirm your changes.")
   assert.equal(await render("a\x1b[8mtest\x1b[28mb"), "a    b")
+})
+
+
+test("selection preserves prompts and blanks, joins soft wraps and masks hidden text", async () => {
+  const term = new xterm.Terminal({ cols: 10, rows: 3 })
+  try {
+    await new Promise(done => term.write("start\r\n\r\n› test long command\r\na\x1b[8mtest\x1b[28mb", done))
+    const bottom = readSelectionSnapshot(term.buffer.active)
+    assert.equal(bottom.before + bottom.current, "start\n\n› test long command\na    b")
+    assert.equal(bottom.atBottom, true)
+    term.scrollToTop()
+    const top = readSelectionSnapshot(term.buffer.active)
+    assert.equal(top.atBottom, false)
+    assert.equal(top.before, "")
+    assert.equal(top.current, bottom.before + bottom.current)
+  } finally {
+    term.dispose()
+  }
 })

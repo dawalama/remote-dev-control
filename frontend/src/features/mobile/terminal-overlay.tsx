@@ -1,3 +1,5 @@
+import { TerminalSelect } from "@/features/terminal/terminal-select"
+import type { SelectionReader } from "@/features/terminal/read-terminal-log"
 import { useState, useRef, useCallback } from "react"
 import { ContextsCard } from "./contexts-card"
 import { TerminalView } from "@/features/terminal/terminal-view"
@@ -28,6 +30,7 @@ export function TerminalOverlay({
   const redrawRef = useRef<(() => void) | null>(null)
   const [contextPickerOpen, setContextPickerOpen] = useState(false)
   const [switcherOpen, setSwitcherOpen] = useState(false)
+  const selectionRef = useRef<SelectionReader | null>(null)
   const readLogRef = useRef<(() => string) | null>(null)
   const [showLog, setShowLog] = useState(false)
   const longPressTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -104,6 +107,9 @@ export function TerminalOverlay({
           >
             Txt
           </button>
+          <TerminalSelect key={sessionId} reader={selectionRef}
+            className={`rounded bg-gray-600 text-gray-300 btn-touch ${layout === "kiosk" ? "px-4 py-2 text-sm" : "flex-1 min-h-10 px-1 text-xs"}`}
+          />
           <button
             className={`rounded bg-gray-600 text-gray-300 btn-touch ${layout === "kiosk" ? "px-4 py-2 text-sm" : "flex-1 min-h-10 px-1 text-xs"}`}
             onClick={() => setContextPickerOpen(true)}
@@ -196,6 +202,7 @@ export function TerminalOverlay({
       <div className="flex-1 min-h-0 flex flex-col">
         <div className={showLog ? "hidden" : "flex-1 min-h-0"}>
           <TerminalView
+            selectionRef={selectionRef}
             readLogRef={readLogRef}
             sessionId={sessionId}
             project=""
