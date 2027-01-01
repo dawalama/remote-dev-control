@@ -169,6 +169,8 @@ Open a live tab and choose **Log** on desktop, mobile or kiosk. This opens a rea
 3. Outside search, **Go to bottom** jumps to the end and requests the latest output. While searching, it jumps to the last matching line.
 4. Switch back to **Terminal** to type, answer a prompt or watch live output.
 
+<img src="assets/rdc-mobile-log.png" width="320" alt="Mobile Log with Search and Go to bottom above the agent’s plan and test results" />
+
 RDC uses recognized structured agent events when available. For ordinary shells and interactive apps, it replays recorded output through xterm to reconstruct readable text. Full-screen redraws can still look different from the live display.
 
 A relay keeps its history in a private temporary file for the life of the terminal. Closing the session releases it. Older relays and low disk space can limit capture. If history is unavailable, RDC can show the current screen. **Clear log** in Control affects the conversation only.

@@ -18,6 +18,7 @@ Run **Claude Code**, **Codex**, **Cursor**, and interactive shells on your own M
 <p align="center">
   <img src="docs/assets/rdc-desktop-goals.png" alt="Goals Stream with work needing input first" width="100%" />
   <img src="docs/assets/rdc-kiosk.png" alt="Kiosk with a live terminal beside Control" width="100%" />
+  <img src="docs/assets/rdc-desktop-log.png" alt="Read-only Codex activity with tool results and file changes" width="100%" />
   <img src="docs/assets/rdc-desktop.png" alt="RDC Live Terminal Tab" width="100%" />
 </p>
 <p align="center">

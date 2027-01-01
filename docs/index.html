@@ -7,7 +7,7 @@
   <meta name="description" content="Keep Claude Code, Codex, and terminal sessions running on your own machine—and monitor, steer, or launch new tabs from your phone, browser, or Telegram." />
   <meta property="og:title" content="RDC — Remote Dev Ctrl" />
   <meta property="og:description" content="Your coding agents. Controlled from anywhere. Open-source remote workbench for Claude Code, Codex, Cursor, and terminal sessions." />
-  <meta property="og:image" content="https://dawalama.github.io/remote-dev-control/assets/rdc-desktop-control.png" />
+  <meta property="og:image" content="https://dawalama.github.io/remote-dev-control/assets/rdc-desktop-control.png?v=0.7.18" />
   <meta property="og:type" content="website" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -364,6 +364,15 @@
       background: rgba(255, 255, 255, 0.16);
     }
 
+    .view-switcher[aria-label="Mobile view"] .view-pill {
+      padding: 8px;
+    }
+
+    .screenshot-link {
+      display: block;
+      cursor: zoom-in;
+    }
+
     .window-frame img {
       display: block;
       width: 100%;
@@ -473,6 +482,7 @@
 
     .phone-frame img {
       display: block;
+      height: auto;
       width: 100%;
       border-radius: 22px;
     }
@@ -588,10 +598,14 @@
       color: var(--text);
     }
 
-    @media (max-width: 600px) {
+    @media (max-width: 740px) {
       .window-chrome .mono, .window-chrome .window-dots { display: none; }
+    }
+
+    @media (max-width: 600px) {
       .window-chrome { justify-content: center; padding: 8px 4px; }
-      .view-switcher { flex-wrap: wrap; justify-content: center; }
+      .view-switcher { flex-wrap: wrap; justify-content: center; border-radius: 16px; }
+      .mobile-split > div { min-width: 0; }
       .view-pill { padding: 7px 8px; }
     }
 
@@ -686,35 +700,47 @@
               <button
                 type="button"
                 class="view-pill active"
-                data-view-src="assets/rdc-desktop-control.png"
+                data-view-src="assets/rdc-desktop-control.png?v=0.7.18"
                 data-view-alt="Project Control with a checkout review, three live tabs, and Hold to talk"
                 data-view-caption="Ask Control what changed and how to try the fix."
               >Control</button>
               <button
                 type="button"
                 class="view-pill"
-                data-view-src="assets/rdc-desktop.png"
+                data-view-src="assets/rdc-desktop.png?v=0.7.18"
                 data-view-alt="Live shell showing a checkout test run, build, and diff summary"
                 data-view-caption="Inspect test results in a live shell beside the running services."
               >Terminal</button>
               <button type="button" class="view-pill"
-                data-view-src="assets/rdc-desktop-goals.png"
+                data-view-src="assets/rdc-desktop-log.png?v=0.7.18"
+                data-view-alt="Read-only Codex log showing the retry fix, changed files and test results"
+                data-view-caption="Search agent activity without interrupting the terminal."
+              >Log</button>
+              <button type="button" class="view-pill"
+                data-view-src="assets/rdc-desktop-goals.png?v=0.7.18"
                 data-view-alt="Goals Stream with four sample goals and status filters"
                 data-view-caption="See which goals need review and which are still running."
               >Goals</button>
               <button type="button" class="view-pill"
-                data-view-src="assets/rdc-kiosk.png"
+                data-view-src="assets/rdc-desktop-board.png?v=0.7.18"
+                data-view-alt="Goals Board with a checkout fix ready for review and a mobile check in progress"
+                data-view-caption="Compare work awaiting review, in progress, staged and accepted."
+              >Board</button>
+              <button type="button" class="view-pill"
+                data-view-src="assets/rdc-kiosk.png?v=0.7.18"
                 data-view-alt="Kiosk Split with the terminal on the left and Control on the right"
                 data-view-caption="Use Split on a wide kiosk to keep the terminal beside Control, Goals, or Services."
               >Kiosk</button>
             </div>
             <span class="mono">localhost:8420</span>
           </div>
-          <img id="hero-view-img" src="assets/rdc-desktop-control.png" alt="Project Control with a checkout review, three live tabs, and Hold to talk" />
+          <a class="screenshot-link" href="assets/rdc-desktop-control.png?v=0.7.18" target="_blank" rel="noopener" title="Open full-size screenshot">
+            <img id="hero-view-img" src="assets/rdc-desktop-control.png?v=0.7.18" alt="Project Control with a checkout review, three live tabs, and Hold to talk" width="1440" height="900" />
+          </a>
         </div>
         <div class="showcase-caption">
           <span id="hero-view-caption">Ask Control what changed and how to try the fix.</span>
-          <span class="mono">Sample project · Earlier dashboard preview</span>
+          <span class="mono">Sample project · RDC v0.7.18</span>
         </div>
       </div>
     </div>
@@ -795,18 +821,28 @@
             <button
               type="button"
               class="mobile-view-pill view-pill active"
-              data-mobile-src="assets/rdc-mobile.png"
+              data-mobile-src="assets/rdc-mobile.png?v=0.7.18"
               data-mobile-alt="Mobile Control with live tabs, camera attachment, and the Hold button"
-            >Control &amp; Tabs</button>
+            >Control</button>
             <button
               type="button"
               class="mobile-view-pill view-pill"
-              data-mobile-src="assets/rdc-mobile-terminal.png"
+              data-mobile-src="assets/rdc-mobile-terminal.png?v=0.7.18"
               data-mobile-alt="Mobile terminal with scroll controls, Enter, Esc, More, and the dictation mic"
-            >Live Terminal</button>
+            >Terminal</button>
+            <button type="button" class="mobile-view-pill view-pill"
+              data-mobile-src="assets/rdc-mobile-log.png?v=0.7.18"
+              data-mobile-alt="Mobile Log showing Search, Go to bottom and the agent’s checkout changes"
+            >Log</button>
+            <button type="button" class="mobile-view-pill view-pill"
+              data-mobile-src="assets/rdc-mobile-goals.png?v=0.7.18"
+              data-mobile-alt="Four checkout Goals on mobile with a fix ready for review"
+            >Goals</button>
           </div>
           <div class="phone-frame">
-            <img id="mobile-view-img" src="assets/rdc-mobile.png" alt="Mobile Control with live tabs, camera attachment, and the Hold button" />
+            <a class="screenshot-link" href="assets/rdc-mobile.png?v=0.7.18" target="_blank" rel="noopener" title="Open full-size screenshot">
+              <img id="mobile-view-img" src="assets/rdc-mobile.png?v=0.7.18" alt="Mobile Control with live tabs, camera attachment, and the Hold button" width="780" height="1688" />
+            </a>
           </div>
         </div>
         <div>
@@ -951,6 +987,7 @@
             other.setAttribute("aria-pressed", String(other === button));
           });
           image.src = button.getAttribute(`data-${prefix}-src`);
+          image.closest("a").href = image.src;
           image.alt = button.getAttribute(`data-${prefix}-alt`);
           if (caption) caption.textContent = button.getAttribute(`data-${prefix}-caption`);
         });
